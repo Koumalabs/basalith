@@ -195,5 +195,5 @@ route("POST", `${DB}/query`, explore(async (req, p) => {
   checkText(sql);
   // The text can change the structure even when it fails midway: the
   // project is read again in every case (write).
-  return write(p, (db) => runSQL(db, sql));
+  return write(p, (db) => runSQL(db, sql, req.signal));
 }));

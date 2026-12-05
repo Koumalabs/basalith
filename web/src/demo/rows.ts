@@ -3,6 +3,7 @@
 // catalog, every value a parameter), the same cuts (cell, row, page) and the
 // same total (exact count, or the estimate on a large table).
 import type { DbRowsQuery, DbRowsResult, DbStructure } from "../api-types";
+import { CELL_OVERHEAD, MAX_RESULT_BYTES } from "./batch";
 import { structureOf } from "./catalog";
 import { badQuery, readFailure, sqlState } from "./exerr";
 import { ident, type Db } from "./pg";
@@ -10,11 +11,8 @@ import { ident, type Db } from "./pg";
 export const MAX_PAGE_SIZE = 500;
 export const DEFAULT_PAGE_SIZE = 100;
 export const MAX_CELL_BYTES = 10240;
-// sql.go: each result of the editor (and a grid page) stops at 5 MB.
-export const MAX_RESULT_BYTES = 5 << 20;
+export { CELL_OVERHEAD, MAX_RESULT_BYTES };
 export const MAX_ROW_BYTES = MAX_RESULT_BYTES / 10;
-// sql.go: fixed cost of a cell, NULL included.
-export const CELL_OVERHEAD = 16;
 const ESTIMATE_ABOVE = 100000;
 const MAX_FILTERS = 50;
 const MAX_SORTS = 10;

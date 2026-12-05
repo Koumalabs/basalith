@@ -43,6 +43,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), demoIndex, demoFallback],
   // PGlite loads its wasm and data files by URL: pre-bundling breaks them.
   optimizeDeps: { exclude: ["@electric-sql/pglite"] },
+  // Each project's database runs in a module worker (src/demo/pg.worker.ts),
+  // which imports PGlite dynamically: the worker bundle is split, so ES.
+  worker: { format: "es" },
   build: {
     outDir: "../site/public/demo",
     emptyOutDir: true,

@@ -12,6 +12,9 @@ export type DemoRequest = {
   query: URLSearchParams;
   // Parsed JSON body; undefined when there is none.
   body: unknown;
+  // The client's request: aborted when the console cancels it (the editor's
+  // Stop). Only the SQL editor acts on it.
+  signal?: AbortSignal;
 };
 
 export type DemoResponse = { status: number; body?: unknown; headers?: Record<string, string> };
@@ -110,7 +113,7 @@ function toResponse(r: DemoResponse): Response {
 }
 
 // Answers one API request. url: a path ("/api/v1/...?x=1") or an absolute URL.
-export async function dispatch(method: string, url: string, body?: string | null): Promise<Response> {
+export async function dispatch(method: string, url: string, body?: string | null, signal?: AbortSignal): Promise<Response> {
   const u = new URL(url, "http://demo.invalid");
   const m = method.toUpperCase();
   const hit = find(m, u.pathname);
@@ -133,6 +136,7 @@ export async function dispatch(method: string, url: string, body?: string | null
       params: hit.params,
       query: u.searchParams,
       body: parsed,
+      signal,
     });
     return toResponse(res);
   } catch (e) {
@@ -157,6 +161,16 @@ function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
       reject(abortError());
     }
     signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return p;
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(abortError());
+    const onAbort = () => reject(abortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
 }
 
@@ -185,7 +199,8 @@ export function installFetch(opts: { delay?: () => number } = {}): void {
     if (init?.body !== undefined && init.body !== null) body = String(init.body);
     else if (req && req.body) body = await req.text();
     await wait(delay(), signal);
-    return dispatch(method, u.pathname + u.search, body);
+    // As a real fetch: an abort rejects at once, the handler goes on.
+    return untilAborted(dispatch(method, u.pathname + u.search, body, signal ?? undefined), signal);
   };
 }
 
