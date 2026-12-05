@@ -110,9 +110,25 @@ func (j Job) logf(format string, a ...any) {
 }
 
 // Run backs up dbs, applies the rotation, then uploads each successful dump.
+// The rotation keeps the most recent backup of every folder: use
+// RunComplete when dbs is the complete list of the databases.
 // A failure in one step does not stop the next ones, and an upload failure never
 // deletes the local file. Each failure is also written to Log.
 func (j Job) Run(ctx context.Context, dbs []string, now time.Time) Report {
+	return j.run(ctx, dbs, now, nil)
+}
+
+// RunComplete is Run when dbs lists every existing database: the rotation
+// also clears, past retention, the folders of deleted projects (Prune).
+func (j Job) RunComplete(ctx context.Context, dbs []string, now time.Time) Report {
+	live := make(map[string]bool, len(dbs))
+	for _, db := range dbs {
+		live[db] = true
+	}
+	return j.run(ctx, dbs, now, live)
+}
+
+func (j Job) run(ctx context.Context, dbs []string, now time.Time, live map[string]bool) Report {
 	release, err := j.lock()
 	if err != nil {
 		j.logf("%s", err)
@@ -133,7 +149,7 @@ func (j Job) Run(ctx context.Context, dbs []string, now time.Time) Report {
 	if r.DumpErr != nil && len(Failures(r.DumpErr)) == 0 {
 		j.logf("backups failed: %s", r.DumpErr)
 	}
-	r.Pruned, r.PruneErr = Prune(j.Dir, j.Retention, now)
+	r.Pruned, r.PruneErr = Prune(j.Dir, j.Retention, now, live)
 	if r.PruneErr != nil {
 		j.logf("rotation failed: %s", r.PruneErr)
 	}

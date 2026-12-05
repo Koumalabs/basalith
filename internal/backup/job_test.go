@@ -223,3 +223,14 @@ func TestTryLock(t *testing.T) {
 	require.NoError(t, err)
 	release()
 }
+
+func TestJob_RunCompleteClearsDeletedProjects(t *testing.T) {
+	j, _ := newJob(t, systemtest.New(t).On(dumpPrefix+"a", system.Result{Stdout: []byte("PGDMP-a")}, nil))
+	gone := seed(t, j.Dir, "gone", t0.Add(-30*24*time.Hour))
+	rep := j.Run(context.Background(), []string{"a"}, t0)
+	require.NoError(t, rep.PruneErr)
+	assert.FileExists(t, gone, "Run does not know the list is complete")
+	rep = j.RunComplete(context.Background(), []string{"a"}, t0.Add(time.Second))
+	require.NoError(t, rep.PruneErr)
+	assert.NoFileExists(t, gone)
+}

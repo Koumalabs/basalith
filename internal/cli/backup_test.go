@@ -26,7 +26,10 @@ type realBackups struct {
 	now time.Time
 }
 
-func (s realBackups) Run(ctx context.Context, dbs []string) backup.Report {
+func (s realBackups) Run(ctx context.Context, dbs []string, complete bool) backup.Report {
+	if complete {
+		return s.job.RunComplete(ctx, dbs, s.now)
+	}
 	return s.job.Run(ctx, dbs, s.now)
 }
 func (s realBackups) List(db string) ([]backup.Backup, error) {

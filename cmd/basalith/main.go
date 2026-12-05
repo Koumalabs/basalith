@@ -128,7 +128,10 @@ type backupService struct {
 	job backup.Job
 }
 
-func (s backupService) Run(ctx context.Context, dbs []string) backup.Report {
+func (s backupService) Run(ctx context.Context, dbs []string, complete bool) backup.Report {
+	if complete {
+		return s.job.RunComplete(ctx, dbs, time.Now())
+	}
 	return s.job.Run(ctx, dbs, time.Now())
 }
 

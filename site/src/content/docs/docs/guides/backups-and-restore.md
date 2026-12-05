@@ -16,7 +16,7 @@ Every night at 03:00 (server time, with up to 30 minutes of random delay), the t
 
 Each backup is a `pg_dump` custom-format dump, written to `/var/lib/basalith/backups/<database>/<database>-<YYYYMMDDTHHMMSSZ>.dump`. The time in the file name is in UTC.
 
-After each run, the backups older than the retention period are deleted, database by database. The most recent backup of each database is always kept, however old it is.
+After each run, the backups older than the retention period are deleted, database by database. The most recent backup of each existing database is always kept, however old it is. A deleted project has no such exception: see [When a database is deleted](#when-a-database-is-deleted).
 
 The console shows the schedule on each database's **Backups** page (under **Monitor**): `Every night at 03:00 · kept 14 days`. Right after the installation, it says `No backups yet. The first one runs tonight at 03:00.`
 
@@ -145,7 +145,7 @@ When a step after the swap fails (an account whose permissions could not be set 
 
 Deleting a database from the console offers to **Keep the backups** for the retention period, in `/var/lib/basalith/backups/<database>`. Unchecked, the folder is deleted with the database. While they are kept, you can restore them into a new project with `sudo basalith restore <database>`.
 
-The nightly rotation deletes the kept backups as they pass the retention period, except the most recent one, which it always keeps. Delete the folder yourself when you no longer need it. `sudo basalith doctor` lists these folders under **Old backups** (`folders without a project (project deleted?)`).
+The nightly rotation deletes the kept backups as they pass the retention period, the most recent one included, then removes the empty folder. Until then, `sudo basalith doctor` lists these folders under **Old backups** (`folders without a project (project deleted?)`). If the list of projects could not be read during a run, that run keeps every folder's most recent backup, as for an existing database.
 
 ## Turn the backups off
 

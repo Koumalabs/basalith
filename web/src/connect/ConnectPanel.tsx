@@ -204,7 +204,7 @@ export default function ConnectPanel({ name, connection, onClose, onSettings }: 
       <>
         <div className="flex flex-wrap items-center gap-2.5 text-t2">
           Account <span className="rounded-sm border border-line-2 bg-surface px-2.5 py-[5px] font-mono text-t1 [overflow-wrap:anywhere]">{name} · owner</span>
-          <span className="rounded-full border border-dashed border-line-2 px-2 py-px text-[12px] text-t3">other accounts will come with the Accounts page</span>
+          <span className="text-[12px] text-t3">Restricted accounts: the Accounts page of this database</span>
         </div>
 
         <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="Way to connect">

@@ -297,7 +297,7 @@ func TestPoolSet_MaxConnectionsWarnsAndRestarts(t *testing.T) {
 	f := newFakePool()
 	r := runPool(t, poolDeps(f), "yes\n", "set", "--max-connections", "300")
 	require.Equal(t, 0, r.code, r.err)
-	warn := strings.Index(r.out, "Postgres will restart: all databases will be cut off for a few seconds.")
+	warn := strings.Index(r.out, "Postgres will restart: requests through PgBouncer wait a few seconds, none is refused.")
 	require.GreaterOrEqual(t, warn, 0, r.out)
 	assert.Less(t, warn, strings.Index(r.out, "Continue? [y/N]"))
 	require.Len(t, f.applied, 1)
@@ -699,4 +699,20 @@ func TestPoolRequest_Hidden(t *testing.T) {
 	assert.NotContains(t, r.out, "request")
 	assert.Contains(t, r.out, "set")
 	assert.Contains(t, r.out, "show")
+}
+
+func TestRestartWarning(t *testing.T) {
+	tx := poolValues() // transaction, maximum 200
+	session := poolValues()
+	session.Mode = "session"
+	up := func(v poolsettings.Values, mode string, max int) poolsettings.Values {
+		v.Mode, v.MaxConnections = mode, max
+		return v
+	}
+	// Higher maximum: Postgres restarts first, under the old mode.
+	assert.Equal(t, poolRestartHeld, restartWarning(tx, up(tx, "session", 300)))
+	assert.Equal(t, poolRestart, restartWarning(session, up(session, "transaction", 300)))
+	// Lower maximum: PgBouncer takes the new mode first.
+	assert.Equal(t, poolRestart, restartWarning(tx, up(tx, "session", 150)))
+	assert.Equal(t, poolRestartHeld, restartWarning(session, up(session, "transaction", 150)))
 }

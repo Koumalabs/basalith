@@ -47,7 +47,7 @@ func TestPrune_KeepsLatest(t *testing.T) {
 	t.Run("only backup, 30 days old, kept", func(t *testing.T) {
 		dir := t.TempDir()
 		p := seed(t, dir, "a", t0.Add(-30*day))
-		removed, err := backup.Prune(dir, retention, t0)
+		removed, err := backup.Prune(dir, retention, t0, nil)
 		require.NoError(t, err)
 		assert.Empty(t, removed)
 		assert.FileExists(t, p)
@@ -59,7 +59,7 @@ func TestPrune_KeepsLatest(t *testing.T) {
 		for _, d := range []time.Duration{1, 13, 15, 30} {
 			ps = append(ps, seed(t, dir, "a", t0.Add(-d*day)))
 		}
-		removed, err := backup.Prune(dir, retention, t0)
+		removed, err := backup.Prune(dir, retention, t0, nil)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, ps[2:], removed)
 		assert.FileExists(t, ps[0])
@@ -72,7 +72,7 @@ func TestPrune_KeepsLatest(t *testing.T) {
 		dir := t.TempDir()
 		seed(t, dir, "a", t0.Add(-time.Hour))
 		p := seed(t, dir, "a", t0.Add(-retention))
-		removed, err := backup.Prune(dir, retention, t0)
+		removed, err := backup.Prune(dir, retention, t0, nil)
 		require.NoError(t, err)
 		assert.Empty(t, removed)
 		assert.FileExists(t, p)
@@ -87,7 +87,7 @@ func TestPrune_KeepsLatest(t *testing.T) {
 		put(t, foreign)
 		partial := filepath.Join(dir, "a", "a-20200101T000000Z.dump.partial")
 		put(t, partial)
-		_, err := backup.Prune(dir, retention, t0)
+		_, err := backup.Prune(dir, retention, t0, nil)
 		require.NoError(t, err)
 		assert.NoFileExists(t, old)
 		assert.FileExists(t, newest) // older than the retention, but the last of a
@@ -106,7 +106,7 @@ func TestPrune_KeepsLatest(t *testing.T) {
 		require.NoError(t, os.Symlink(victim, link))
 		// database folder that is a link to another folder
 		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "c")))
-		_, err := backup.Prune(dir, 24*time.Hour, t0)
+		_, err := backup.Prune(dir, 24*time.Hour, t0, nil)
 		require.NoError(t, err)
 		assert.FileExists(t, victim)
 		_, err = os.Lstat(link)
@@ -272,7 +272,7 @@ func TestRun_KeepsPreviousBackupOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, prev, last.Path)
-	_, err = backup.Prune(dir, time.Hour, t0)
+	_, err = backup.Prune(dir, time.Hour, t0, nil)
 	require.NoError(t, err)
 	assert.FileExists(t, prev, "the only backup is never deleted")
 }
@@ -469,9 +469,41 @@ func TestClockSkew_FutureBackupStaysLatest(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, future, last.Path)
-	removed, err := backup.Prune(dir, 14*day, t0)
+	removed, err := backup.Prune(dir, 14*day, t0, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{old}, removed)
 	assert.FileExists(t, future)
 	assert.FileExists(t, recent)
+}
+
+func TestPrune_DeletedProjects(t *testing.T) {
+	day := 24 * time.Hour
+	retention := 14 * day
+
+	t.Run("complete list: a deleted project's folder is cleared past retention", func(t *testing.T) {
+		dir := t.TempDir()
+		old := seed(t, dir, "gone", t0.Add(-30*day))
+		live := seed(t, dir, "a", t0.Add(-30*day))
+		removed, err := backup.Prune(dir, retention, t0, map[string]bool{"a": true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{old}, removed)
+		assert.NoDirExists(t, filepath.Join(dir, "gone"))
+		assert.FileExists(t, live, "an existing database keeps its most recent backup")
+	})
+
+	t.Run("complete list: recent backups of a deleted project stay", func(t *testing.T) {
+		dir := t.TempDir()
+		recent := seed(t, dir, "gone", t0.Add(-3*day))
+		_, err := backup.Prune(dir, retention, t0, map[string]bool{})
+		require.NoError(t, err)
+		assert.FileExists(t, recent)
+	})
+
+	t.Run("unknown list: every folder keeps its most recent backup", func(t *testing.T) {
+		dir := t.TempDir()
+		p := seed(t, dir, "gone", t0.Add(-30*day))
+		_, err := backup.Prune(dir, retention, t0, nil)
+		require.NoError(t, err)
+		assert.FileExists(t, p)
+	})
 }

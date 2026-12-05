@@ -93,7 +93,10 @@ var poolOptions = []poolOption{
 const (
 	poolNoOption = "Error: nothing to change: give at least one option (--size, --reserve, --mode, --clients, --max-connections)"
 	poolRestart  = "Postgres will restart: all databases will be cut off for a few seconds."
-	poolCancel   = "Canceled: nothing was changed."
+	// poolRestartHeld: in transaction mode, PgBouncer holds the requests
+	// during the restart (install.Pool, Result.Held).
+	poolRestartHeld = "Postgres will restart: requests through PgBouncer wait a few seconds, none is refused."
+	poolCancel      = "Canceled: nothing was changed."
 )
 
 // openPoolJournal opens the system log of "pool set" (tag
@@ -169,7 +172,8 @@ func newPoolSetCommand(deps Deps, open func(string) (PoolService, func(), error)
 		Use:   "set",
 		Short: "Change the connection pool settings",
 		Long: "Change the connection pool settings. The four PgBouncer settings are reloaded without a cut;\n" +
-			"the Postgres maximum (--max-connections) restarts Postgres and cuts all databases off for a few seconds.",
+			"the Postgres maximum (--max-connections) restarts Postgres. In transaction mode, requests through\n" +
+			"PgBouncer wait a few seconds and none is refused; in session mode, all databases are cut off for a few seconds.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPoolSet(cmd, deps, open, fl)
@@ -235,7 +239,7 @@ func runPoolSet(cmd *cobra.Command, deps Deps, open func(string) (PoolService, f
 	}
 	fmt.Fprintln(out)
 	if restart {
-		fmt.Fprintln(out, poolRestart)
+		fmt.Fprintln(out, restartWarning(before, want))
 	}
 	if !fl.yes {
 		fmt.Fprint(out, "Continue? [y/N] ")
@@ -465,4 +469,19 @@ func (r *poolRequestRun) refuse(id string, st poolsettings.State, msg string) {
 		r.writeFailed = true
 		fmt.Fprintln(r.log, "Error: result of request "+shortID(id)+" not written: "+err.Error())
 	}
+}
+
+// restartWarning is the warning shown before a Postgres restart. The mode
+// that counts is PgBouncer's at the restart: a higher maximum restarts
+// Postgres before PgBouncer takes the new settings, a lower one after
+// (install.Pool).
+func restartWarning(before, want poolsettings.Values) string {
+	mode := want.Mode
+	if want.MaxConnections > before.MaxConnections {
+		mode = before.Mode
+	}
+	if mode == "transaction" {
+		return poolRestartHeld
+	}
+	return poolRestart
 }

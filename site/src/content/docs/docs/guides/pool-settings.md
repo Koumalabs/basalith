@@ -62,7 +62,7 @@ sudo basalith pool set --mode session
 sudo basalith pool set --max-connections 200
 ```
 
-`pool set` prints a before and after table, then asks `Continue? [y/N]`. With `--max-connections`, the question is preceded by `Postgres will restart: all databases will be cut off for a few seconds.` An empty answer cancels. `--yes` skips the question, for scripts.
+`pool set` prints a before and after table, then asks `Continue? [y/N]`. With `--max-connections`, the question is preceded by a warning that matches the mode in force at the restart: `Postgres will restart: requests through PgBouncer wait a few seconds, none is refused.` in `transaction` mode, `Postgres will restart: all databases will be cut off for a few seconds.` in `session` mode. When you raise the maximum, Postgres restarts before PgBouncer takes a new mode; when you lower it, after. An empty answer cancels. `--yes` skips the question, for scripts.
 
 ### When a change is refused
 

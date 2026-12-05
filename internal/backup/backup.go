@@ -448,8 +448,13 @@ func ListAll(dir string) ([]Backup, error) {
 
 // Prune deletes, database by database, the backups strictly older than
 // retention, except the most recent of each database. The age comes from the
-// file name. Empty folders stay. Returns the deleted paths.
-func Prune(dir string, retention time.Duration, now time.Time) ([]string, error) {
+// file name. Returns the deleted paths.
+//
+// live is the complete list of the existing databases, or nil when it is not
+// known. With it, a folder whose database no longer exists (project deleted)
+// keeps nothing past retention, and the folder is removed once empty. Without
+// it, every folder keeps its most recent backup and empty folders stay.
+func Prune(dir string, retention time.Duration, now time.Time, live map[string]bool) ([]string, error) {
 	names, err := dbDirs(dir)
 	if err != nil {
 		return nil, err
@@ -467,16 +472,30 @@ func Prune(dir string, retention time.Duration, now time.Time) ([]string, error)
 			errs = append(errs, &Failure{DB: db, Err: err})
 			continue
 		}
-		for _, b := range l[min(1, len(l)):] {
+		orphan := live != nil && !live[db]
+		keep := min(1, len(l))
+		if orphan {
+			keep = 0
+		}
+		left := keep
+		for _, b := range l[keep:] {
 			if now.Sub(b.Time) <= retention {
+				left++
 				continue
 			}
 			// By root: dir/<db> replaced by a link never leads outside dir.
 			if err := root.Remove(db + "/" + filepath.Base(b.Path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, &Failure{DB: db, Err: err})
+				left++
 				continue
 			}
 			removed = append(removed, b.Path)
+		}
+		if orphan && left == 0 {
+			// Remove refuses a folder that still holds other files.
+			if err := root.Remove(db); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, &Failure{DB: db, Err: err})
+			}
 		}
 	}
 	return removed, errors.Join(errs...)

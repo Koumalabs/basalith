@@ -236,7 +236,8 @@ View or change the connection pool settings (PgBouncer and the Postgres maximum)
 ### basalith pool set
 
 Change the connection pool settings. The four PgBouncer settings are reloaded without a cut;
-the Postgres maximum (--max-connections) restarts Postgres and cuts all databases off for a few seconds.
+the Postgres maximum (--max-connections) restarts Postgres. In transaction mode, requests through
+PgBouncer wait a few seconds and none is refused; in session mode, all databases are cut off for a few seconds.
 
 ```sh
 basalith pool set [flags]
