@@ -69,7 +69,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: site/package-lock.json
+          # The site build also installs and builds the console demo (web/).
+          cache-dependency-path: |
+            site/package-lock.json
+            web/package-lock.json
       - run: npm ci
       - run: npm run check
       - run: npm test

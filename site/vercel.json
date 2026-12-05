@@ -6,6 +6,7 @@
       "permanent": false
     }
   ],
+  "rewrites": [{ "source": "/demo/:path*", "destination": "/demo/index.html" }],
   "headers": [
     {
       "source": "/(.*)",

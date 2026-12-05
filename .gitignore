@@ -6,3 +6,4 @@ internal/console/dist/*
 build/
 dist/
 /basalith
+site/public/demo/

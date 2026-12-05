@@ -1,0 +1,8 @@
+/* The console fills the window height (index.css: html, body, #root at
+   100%); in the demo, the banner takes its line above it. */
+:root {
+  --demo-banner-h: 32px;
+}
+.demo-console {
+  height: calc(100% - var(--demo-banner-h));
+}

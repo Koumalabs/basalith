@@ -2,6 +2,8 @@ export const SITE_DOMAIN = "basalith.dev";
 export const INSTALL_COMMAND = `curl -fsSL https://${SITE_DOMAIN}/install.sh | sh`;
 export const REPO_URL = "https://github.com/Koumalabs/basalith";
 export const DOCS_URL = "/docs/";
+// The console demo (web/vite.demo.config.ts), built into public/demo/.
+export const DEMO_URL = "/demo/";
 export const SECURITY_URL = `${REPO_URL}/blob/main/SECURITY.md`;
 export const INSTALL_SCRIPT_URL = `${REPO_URL}/releases/latest/download/install.sh`;
 // Flip to true at launch: removes noindex and adds the canonical link.

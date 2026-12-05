@@ -1,4 +1,5 @@
 ---
+import { DEMO_URL } from "../config";
 import InstallCommand from "./InstallCommand.astro";
 import Terminal from "./Terminal.astro";
 ---
@@ -12,7 +13,13 @@ import Terminal from "./Terminal.astro";
         everything before it changes anything.
       </p>
       <InstallCommand />
-      <div class="meta">Ubuntu or Debian, 1 GB of RAM. Free and open source (AGPL-3.0).</div>
+      <div class="meta">
+        <span>Ubuntu or Debian, 1 GB of RAM. Free and open source (AGPL-3.0).</span>
+        <a class="demo" href={DEMO_URL}>
+          Try the demo
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        </a>
+      </div>
     </div>
     <Terminal />
   </div>
@@ -44,9 +51,31 @@ import Terminal from "./Terminal.astro";
     max-width: 44ch;
   }
   .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 20px;
+    row-gap: 8px;
     margin-top: 14px;
     font-size: 14px;
     color: var(--t3);
+  }
+  .demo {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: var(--olivine);
+    font-weight: 500;
+    text-decoration: none;
+    border-radius: 4px;
+  }
+  .demo:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .demo:focus-visible {
+    outline: 2px solid var(--olivine);
+    outline-offset: 2px;
   }
   @media (max-width: 960px) {
     .hero {

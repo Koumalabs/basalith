@@ -60,7 +60,7 @@ export default function Login() {
       <Card className="w-[340px] max-w-[calc(100%-32px)] p-[26px]">
         <form onSubmit={submit} className="flex flex-col gap-3.5">
           <div className="mb-1 flex items-center gap-2.5">
-            <img src="/logo.svg" alt="" width={28} height={20} />
+            <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={28} height={20} />
             <b className="text-[16px] font-semibold">Basalith</b>
             <Tag className="ml-auto">console</Tag>
           </div>

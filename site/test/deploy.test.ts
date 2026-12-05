@@ -29,3 +29,14 @@ test("config builds the command from the domain", () => {
     "https://github.com/Koumalabs/basalith/releases/latest/download/install.sh",
   );
 });
+
+test("every /demo/ route serves the demo app, files first", () => {
+  const v = JSON.parse(readFileSync("vercel.json", "utf8"));
+  expect(v.rewrites).toContainEqual({ source: "/demo/:path*", destination: "/demo/index.html" });
+});
+
+test("the site build runs the demo build first", () => {
+  const p = JSON.parse(readFileSync("package.json", "utf8"));
+  expect(p.scripts.build).toBe("npm --prefix ../web ci && npm --prefix ../web run build:demo && astro build");
+  expect(p.scripts["build:site"]).toBe("astro build");
+});

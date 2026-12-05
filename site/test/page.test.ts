@@ -27,6 +27,13 @@ test("the page shows the install command twice and the hero title", () => {
   expect(html.match(/curl -fsSL https:\/\/basalith\.dev\/install\.sh \| sh/g)?.length).toBe(2);
   expect(html).toContain("Postgres for your serverless apps, on a server you own.");
 });
+test("the nav and the hero link to the demo", () => {
+  const html = builtHtml();
+  const nav = html.slice(html.indexOf('aria-label="Main"'), html.indexOf("</nav>"));
+  expect(nav).toMatch(/<a[^>]*href="\/demo\/"[^>]*>Demo<\/a>/);
+  expect(nav.indexOf(">Demo<")).toBeLessThan(nav.indexOf(">Docs<"));
+  expect(html).toMatch(/<a[^>]*href="\/demo\/"[^>]*>\s*Try the demo/);
+});
 test("terminal lines are visible without animation", () => {
   const css = builtCss();
   expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)[^}]*\.term-line[^}]*opacity:\s*1/);

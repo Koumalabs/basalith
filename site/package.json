@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "npm --prefix ../web ci && npm --prefix ../web run build:demo && astro build",
+    "build:site": "astro build",
     "check": "astro check",
     "test": "vitest run"
   },
