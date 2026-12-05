@@ -282,8 +282,8 @@ ACL SETUSER <nom> reset on #<sha256 du mot de passe>
   digest change. Le cache se vide alors (pas de persistance) : c'est accepté
   et dit dans le journal des changements de la version concernée. Les
   utilisateurs ACL survivent (fichier sur disque).
-- **Désinstallation** : conteneur, image, configuration, règle de limite de connexions, service de
-  journal, utilisateur système et règle de pare-feu ajoutés aux listes de
+- **Désinstallation** : conteneur, image, configuration, règle de limite de connexions,
+  utilisateur système et règle de pare-feu ajoutés aux listes de
   `internal/uninstall`.
 - **Certificat auto-signé (mode IP)** : la recette `tls: { ca: REDIS_CA }`
   doit être vérifiée avec Node (OpenSSL 3) dès le début de la construction.
