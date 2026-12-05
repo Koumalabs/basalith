@@ -3,12 +3,13 @@
 // only, when the first explorer request creates the worker.
 import type { PGlite } from "@electric-sql/pglite";
 import { execBatch } from "./batch";
+import { contribExtensions } from "./contrib";
 import { serializeError, type WorkerCall, type WorkerReply } from "./wire";
 
 let pg: Promise<PGlite> | null = null;
 const open = () =>
   (pg ??= import("@electric-sql/pglite").then(async ({ PGlite }) => {
-    const db = new PGlite();
+    const db = new PGlite({ extensions: await contribExtensions() });
     await db.waitReady;
     return db;
   }));

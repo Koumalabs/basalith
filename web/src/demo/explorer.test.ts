@@ -229,6 +229,10 @@ test("Structure section of shop: relations, indexes, functions, triggers, types,
 
   const ex = await call<DbExtensionList>("GET", `${SHOP}/extensions`);
   expect(ex.body.installed.map((e) => e.name)).toEqual(["plpgsql"]);
+  // The contrib subset of contrib.ts, as a real server lists its contrib.
+  expect(ex.body.available.map((e) => e.name)).toEqual([
+    "btree_gin", "btree_gist", "citext", "fuzzystrmatch", "hstore", "ltree", "pg_trgm", "tablefunc", "unaccent", "uuid-ossp",
+  ]);
   expect(ex.body.truncated).toBe(false);
 
   const c = await call<DbCatalog>("GET", `${SHOP}/catalog`);

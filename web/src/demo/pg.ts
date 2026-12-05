@@ -56,7 +56,8 @@ function asSeed(name: string): SeedName | null {
 async function engine(): Promise<Db> {
   if (workersAvailable() || import.meta.env.MODE !== "test") return inWorker();
   const { PGlite } = await loadLib();
-  const pg = new PGlite();
+  const { contribExtensions } = await import("./contrib");
+  const pg = new PGlite({ extensions: await contribExtensions() });
   await pg.waitReady;
   return inProcess(pg);
 }

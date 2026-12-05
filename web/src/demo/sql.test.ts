@@ -178,3 +178,10 @@ test("helpers: command names and positions", () => {
   expect(lineColumn("select 1;\nselec", 11)).toEqual({ line: 2, column: 1 });
   expect(lineColumn("select '\u4e2d';\n  x", 15)).toEqual({ line: 2, column: 3 });
 });
+
+test("a contrib extension listed as available installs from the editor", async () => {
+  const out = await run("create extension pg_trgm; select similarity('backup', 'backups') > 0.5 as close");
+  expect(out.error).toBeNull();
+  expect(out.results[1].rows).toEqual([["t"]]);
+  await run("drop extension pg_trgm");
+}, 60_000);
