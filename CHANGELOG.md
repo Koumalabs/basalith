@@ -41,6 +41,11 @@ No version has been published yet. This is what the repository contains.
   `--version`). Only clean `vX.Y.Z` versions are compared: a build whose version
   is a hash, and a development build, are not checked. The automatic return to
   the previous binary after a failed update is not affected.
+- **Console demo on the website**: basalith.dev/demo/ runs the real console
+  with fictional data, in the browser only (no server, nothing sent). Each
+  demo project has its own Postgres (PGlite) in which the Tables, Structure
+  and SQL pages run, under the project's role as on a real server. Changes are
+  lost on reload. Nothing of the demo is in the console Basalith ships.
 
 ### Changed
 
@@ -107,6 +112,10 @@ No version has been published yet. This is what the repository contains.
 - **Server page, Updates card**: a binary built from a commit (not a published
   version) showed "Installed: unknown". It now shows the commit, for example
   "Installed: 9d28bb9 (not a published version)". Nothing is compared to it.
+- **Services page, request services**: the `basalith-*-request.service` units
+  that a `.path` unit starts when the console sends a request are inactive
+  between two requests, by design. They showed a red "Stopped" badge; they are
+  now shown like the services a timer starts.
 
 ### Changed (Basalith in English, step 4)
 
