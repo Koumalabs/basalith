@@ -7,7 +7,8 @@
 // takes about 27 orders a day (2,000 orders over six months, more lately,
 // 2.1 lines each), blog about 16 comments a day, analytics about 600 events a
 // day (20,000 events over 30 days, sent in batches every 5 minutes). Reads are many more than writes, as on a real
-// site (product pages, post pages, dashboards).
+// site (product pages, post pages; for analytics, a wall dashboard that
+// refreshes its live counter every 3 s).
 
 // A normalized statement of a project. perHour: average calls per hour over
 // a day; meanMs: usual time; slowMs: time since the slowdown of its project
@@ -38,7 +39,7 @@ export const queryCatalog: DemoQuery[] = [
   { database: "analytics", queryId: "6093318845021774129", query: "INSERT INTO events (occurred_at, name, user_id, session_id, path, properties) SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::bigint[], $4::uuid[], $5::text[], $6::jsonb[])", perHour: 12, meanMs: 1.3, rowsPerCall: 2.1, cacheHit: 0.994 },
   { database: "analytics", queryId: "-4723990165120384467", query: "SELECT name, count(*) FROM events WHERE occurred_at >= $1 GROUP BY name ORDER BY count(*) DESC", perHour: 60, meanMs: 310, slowMs: 2380, rowsPerCall: 6, cacheHit: 0.71 },
   { database: "analytics", queryId: "3378120956643310982", query: "SELECT path AS page, count(DISTINCT session_id) AS visitors FROM events WHERE name = $1 AND occurred_at >= $2 GROUP BY 1 ORDER BY 2 DESC LIMIT $3", perHour: 30, meanMs: 640, slowMs: 870, rowsPerCall: 8, cacheHit: 0.78 },
-  { database: "analytics", queryId: "-907364128856627110", query: "SELECT count(*) FROM events WHERE occurred_at >= now() - $1::interval", perHour: 120, meanMs: 62, slowMs: 95, rowsPerCall: 1, cacheHit: 0.83 },
+  { database: "analytics", queryId: "-907364128856627110", query: "SELECT count(*) FROM events WHERE occurred_at >= now() - $1::interval", perHour: 1200, meanMs: 9, slowMs: 12, rowsPerCall: 1, cacheHit: 0.83 },
 ];
 
 export const queriesOf = (name: string) => queryCatalog.filter((q) => q.database === name);

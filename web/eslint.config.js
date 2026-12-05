@@ -7,6 +7,8 @@ export default tseslint.config(
   { ignores: ["node_modules", "../internal"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  // Scripts run by Node (scripts/demo-tour.mjs).
+  { files: ["scripts/**/*.mjs"], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
   {
     files: ["**/*.{ts,tsx}"],
     languageOptions: { globals: { ...globals.browser } },

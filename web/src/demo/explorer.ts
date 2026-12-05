@@ -70,21 +70,22 @@ export function onProject<T>(project: string, fn: (db: Db) => Promise<T>): Promi
 // pg_stat_user_indexes counts the reads since the server started; the demo
 // server has been up for days but its PGlite databases since the page load.
 // Each seed index gets the reads of those days (per day below, 0 for the one
-// no query uses), on top of what PGlite counted since.
+// no query uses), on top of what PGlite counted since. The indexes behind the
+// statements of data/queries.ts read as often as those statements run.
 const READS_PER_DAY: Record<string, Record<string, number>> = {
   shop: {
-    "public.customers_pkey": 41_200, "public.customers_email_key": 3_150, "public.customers_country_idx": 0,
+    "public.customers_pkey": 41_200, "public.customers_email_key": 1_000, "public.customers_country_idx": 0,
     "public.customers_lower_name_idx": 184, "public.products_pkey": 52_300, "public.products_sku_key": 912,
-    "public.products_tags_idx": 263, "public.orders_pkey": 38_100, "public.orders_customer_id_idx": 7_420,
+    "public.products_tags_idx": 263, "public.orders_pkey": 38_100, "public.orders_customer_id_idx": 2_160,
     "public.orders_placed_at_idx": 2_090, "public.orders_open_status_idx": 1_310, "public.order_items_pkey": 61_400,
   },
   blog: {
-    "public.authors_pkey": 2_610, "public.authors_email_key": 38, "public.posts_pkey": 9_830, "public.posts_slug_key": 14_200,
-    "public.posts_author_id_idx": 307, "public.posts_published_at_idx": 4_160, "public.comments_pkey": 905,
-    "public.comments_post_id_idx": 8_710,
+    "public.authors_pkey": 100_800, "public.authors_email_key": 38, "public.posts_pkey": 9_830, "public.posts_slug_key": 100_800,
+    "public.posts_author_id_idx": 307, "public.posts_published_at_idx": 74_400, "public.comments_pkey": 905,
+    "public.comments_post_id_idx": 93_600,
   },
   analytics: {
-    "public.events_pkey": 118, "public.events_occurred_at_idx": 5_340, "public.events_name_occurred_at_idx": 2_420,
+    "public.events_pkey": 118, "public.events_occurred_at_idx": 31_000, "public.events_name_occurred_at_idx": 2_420,
     "public.events_properties_idx": 86,
   },
 };

@@ -291,7 +291,7 @@ export function baseNow(p: DemoProject, now: number): BaseNow {
       state: "active",
       seconds,
       stateSeconds: seconds,
-      query: `SELECT name, count(*) FROM events WHERE created_at >= '${day}' GROUP BY name ORDER BY count(*) DESC`,
+      query: `SELECT name, count(*) FROM events WHERE occurred_at >= '${day}' GROUP BY name ORDER BY count(*) DESC`,
     });
   }
   return { running, blocked: [], readAt: iso(now) };

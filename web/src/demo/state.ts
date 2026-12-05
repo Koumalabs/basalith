@@ -176,7 +176,10 @@ export function recordSize(p: DemoProject, bytes: number, now = Date.now()): voi
 export function connectionsAt(p: DemoProject, t: number): number {
   if (p.peakConnections === 0) return 0;
   const m = Math.floor(t / MINUTE);
-  return Math.max(1, Math.round(p.peakConnections * (0.35 + 0.65 * daily(t)) + (noise(`conn:${p.name}`, m) - 0.5) * 2));
+  // At least one for the application (its pool always holds one while it
+  // has traffic), on top of what the accounts hold.
+  const accounts = p.accounts.reduce((n, x) => n + x.openConnections, 0);
+  return Math.max(1 + accounts, Math.round(p.peakConnections * (0.35 + 0.65 * daily(t)) + (noise(`conn:${p.name}`, m) - 0.5) * 2));
 }
 
 // Basalith project name rules (internal/engine/names.go): null when valid,
