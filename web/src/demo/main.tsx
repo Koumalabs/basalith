@@ -4,7 +4,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { installFetch } from "./router";
+import { installDownloads } from "./download";
 import "./session";
+import "./projects";
+import "./server";
+import "./status";
 import { SessionProvider } from "../session";
 import { AppRoutes } from "../routes";
 import { Banner } from "./Banner";
@@ -15,6 +19,7 @@ import "../index.css";
 import "./demo.css";
 
 installFetch();
+installDownloads();
 
 const basename = import.meta.env.BASE_URL.replace(/\/$/, "");
 

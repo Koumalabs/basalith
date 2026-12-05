@@ -103,6 +103,8 @@ function find(method: string, path: string) {
 function toResponse(r: DemoResponse): Response {
   const headers = new Headers(r.headers);
   if (r.status === 204 || r.body === undefined) return new Response(null, { status: r.status, headers });
+  // A file (certificate.pem): a text body with its own Content-Type.
+  if (typeof r.body === "string" && headers.has("Content-Type")) return new Response(r.body, { status: r.status, headers });
   headers.set("Content-Type", "application/json; charset=utf-8");
   return new Response(JSON.stringify(r.body), { status: r.status, headers });
 }
