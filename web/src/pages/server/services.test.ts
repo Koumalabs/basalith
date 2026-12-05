@@ -62,3 +62,25 @@ describe("restart count", () => {
     expect(stateText(running(n), [running(n)], AT)).toBe(text);
   });
 });
+
+// The console requests run a oneshot service started by a .path unit:
+// stopped between two requests is their normal state.
+describe("service started by a path unit", () => {
+  const path = svc({ id: "basalith-pool-request.path", active: "active", sub: "waiting" });
+
+  it("waiting for a request: ok, not Stopped", () => {
+    const s = svc({ id: "basalith-pool-request.service" });
+    expect(tone(s, [s, path])).toBe("ok");
+    expect(toneLabel(s, [s, path])).toBe("Waiting");
+  });
+
+  it("last request failed: Failed", () => {
+    const s = svc({ id: "basalith-pool-request.service", lastRun: ago(60), lastResult: "exit-code" });
+    expect(toneLabel(s, [s, path])).toBe("Failed");
+  });
+
+  it("without its path unit, a stopped service is still an error", () => {
+    const s = svc({ id: "basalith-pool-request.service" });
+    expect(toneLabel(s, [s])).toBe("Stopped");
+  });
+});
