@@ -150,7 +150,7 @@ Systèmes pris en charge en v1 (choix de l'assistant) : Ubuntu 24.04 et 26.04, D
 
 ## 10. Open source
 
-- **Licence : AGPL-3.0**. C'est une proposition de l'assistant, que le porteur n'a pas encore confirmée. Elle protège contre un hébergeur qui revendrait le projet en service sans rien partager, et laisse la porte ouverte à une offre hébergée.
+- **Licence : AGPL-3.0**. Choix confirmé par le porteur le 2026-12-05. Elle protège contre un hébergeur qui revendrait le projet en service sans rien partager, et laisse la porte ouverte à une offre hébergée.
 - **Accord de contribution (CLA)** pour les contributeurs externes, afin de garder la possibilité d'une offre commerciale (proposition, même statut).
 - Contenu du dépôt :
   - README avec démarrage rapide ;

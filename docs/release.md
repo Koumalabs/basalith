@@ -127,8 +127,8 @@ key.
     date)? How to answer an erasure request?
   - Does the license of the ICLA itself (ICLA 2.2) allow this adaptation, and
     is the attribution enough?
-- [ ] Confirm the choice of the **AGPL-3.0** license (it is a proposal that has
-  not been confirmed, see design section 10).
+- [x] Confirm the choice of the **AGPL-3.0** license (confirmed by the owner on
+  2026-12-05).
 - [ ] On GitHub (Settings, Actions, General): check **"Allow GitHub Actions to
   create and approve pull requests"**. Without this box, the image watch
   (`.github/workflows/image-watch.yml`) cannot open its pull requests. It uses
