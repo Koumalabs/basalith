@@ -1,6 +1,6 @@
 // Server status of the demo (internal/api/status.go, health.go): verdict and
 // curves, queries and errors of the period, per-project activity, recent
-// errors and slow queries. Task 3 adds /status/bases/{name}.
+// errors and slow queries. The Health page of a database: health.ts.
 import type {
   ErrorSummary,
   PeriodQuery,

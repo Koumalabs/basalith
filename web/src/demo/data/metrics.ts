@@ -30,10 +30,10 @@ function load(key: string, t: number): number {
 
 // Queries per second of a project at minute t (0 before it existed).
 export function projectQpsAt(p: DemoProject, t: number): number {
-  if (t < p.createdAt) return 0;
+  // Before it existed, or a database created in the demo: no traffic.
+  if (t < p.createdAt || unused(p)) return 0;
   const perHour = queriesOf(p.name).reduce((n, q) => n + q.perHour, 0);
-  // A project without known queries: a little traffic all the same.
-  return ((perHour || 90) / 3600) * load(`qps:${p.name}`, t);
+  return (perHour / 3600) * load(`qps:${p.name}`, t);
 }
 
 export function serverQpsAt(t: number): number {
@@ -49,9 +49,14 @@ export function queryMeanAt(q: DemoQuery, t: number): number {
   return q.meanMs;
 }
 
+// A database that nothing uses yet: created in the demo (even under the name
+// of a deleted seed project).
+export const unused = (p: DemoProject) => p.peakConnections === 0;
+
 // Calls of a query over [from, to].
 export function queryCalls(q: DemoQuery, from: number, to: number): number {
   const p = findProject(q.database);
+  if (p && unused(p)) return 0;
   const start = Math.max(from, p?.createdAt ?? from);
   if (to <= start) return 0;
   const f = sliceMean(start, to - start, (t) => load(`qps:${q.database}`, t));
@@ -140,7 +145,10 @@ function errorKinds(): ErrorKind[] {
   if (since !== null) {
     kinds.push({ ...kinds[4], key: "analytics-timeout-slow", perHour: 5, windows: [{ from: since }] });
   }
-  return kinds.filter((k) => findProject(k.database));
+  return kinds.filter((k) => {
+    const p = findProject(k.database);
+    return p !== undefined && !unused(p);
+  });
 }
 
 export type ErrorEvent = { at: number; kind: ErrorKind };

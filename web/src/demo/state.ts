@@ -4,6 +4,9 @@
 // reload. Values are fixed (seeded); times are relative to the page load
 // (`loadedAt`) or to the time of the request.
 import type {
+  AccountTableGrant,
+  AccountTableRef,
+  AccountWarning,
   AlertsOutcome,
   CertMode,
   DomainResult,
@@ -60,11 +63,13 @@ export type DemoHealth = {
   slowForMs?: number;
 };
 
-// A database account (Task 3 owns their routes; the pool budget counts their
-// connection caps here).
+// A database account (routes in accounts.ts; the pool budget counts their
+// connection caps here). tables: the rights of a custom account (empty for
+// read and write, which cover every table).
 export type DemoAccount = {
   name: string;
-  preset: "read" | "write";
+  preset: "read" | "write" | "custom";
+  tables: AccountTableGrant[];
   connLimit: number;
   openConnections: number;
   createdAt: number;
@@ -84,9 +89,16 @@ export type DemoProject = {
   share: number;
   health: DemoHealth;
   accounts: DemoAccount[];
+  // Tables and views an account can be given (engine.AccountTables), sorted
+  // by schema then name. Must match the PGlite seed (Task 4 can replace it).
+  relations: AccountTableRef[];
+  // Paths by which an account has more than its rights (AccountWarnings).
+  warnings: AccountWarning[];
 };
 
 const MB = 1024 * 1024;
+
+const tableRefs = (...names: string[]): AccountTableRef[] => names.map((table) => ({ schema: "public", table }));
 
 function seedProjects(): DemoProject[] {
   return [
@@ -95,23 +107,36 @@ function seedProjects(): DemoProject[] {
       peakConnections: 12, tables: 4, share: 0.56,
       health: { level: "ok", cause: "" },
       accounts: [
-        { name: "reporting", preset: "read", connLimit: 2, openConnections: 1, createdAt: loadedAt - 61 * DAY },
-        { name: "worker", preset: "write", connLimit: 5, openConnections: 2, createdAt: loadedAt - 97 * DAY },
+        { name: "reporting", preset: "read", tables: [], connLimit: 2, openConnections: 1, createdAt: loadedAt - 61 * DAY },
+        { name: "worker", preset: "write", tables: [], connLimit: 5, openConnections: 2, createdAt: loadedAt - 97 * DAY },
       ],
+      relations: tableRefs("customers", "order_items", "orders", "products"),
+      warnings: [],
     },
     {
       name: "blog", createdAt: loadedAt - 118 * DAY, sizeBytes: 58 * MB + 802_816, growthPerDay: 0.2 * MB,
       peakConnections: 4, tables: 3, share: 0.13,
       health: { level: "ok", cause: "" },
       accounts: [],
+      relations: tableRefs("authors", "comments", "posts"),
+      // Someone ran GRANT SELECT ON posts TO PUBLIC by hand: the Accounts
+      // page reports it and offers to restrict it.
+      warnings: [
+        {
+          kind: "public_grant", object: "public.posts", privileges: ["SELECT"], restrictable: true,
+          text: "On public.posts, any account can read rows",
+        },
+      ],
     },
     {
       name: "analytics", createdAt: loadedAt - 74 * DAY, sizeBytes: 2.14 * 1024 * MB, growthPerDay: 31 * MB,
       peakConnections: 7, tables: 1, share: 0.31,
       health: { level: "warning", cause: "slow", slowForMs: 26 * MINUTE },
       accounts: [
-        { name: "metabase", preset: "read", connLimit: 3, openConnections: 1, createdAt: loadedAt - 40 * DAY },
+        { name: "metabase", preset: "read", tables: [], connLimit: 3, openConnections: 1, createdAt: loadedAt - 40 * DAY },
       ],
+      relations: tableRefs("events"),
+      warnings: [],
     },
   ];
 }
@@ -121,8 +146,10 @@ export function sizeAt(p: DemoProject, t: number): number {
   return Math.max(8 * MB, Math.round(p.sizeBytes + ((t - loadedAt) / DAY) * p.growthPerDay));
 }
 
-// Average open connections of a project at minute t (daily cycle).
+// Average open connections of a project at minute t (daily cycle); none
+// for a database nothing uses yet (created in the demo).
 export function connectionsAt(p: DemoProject, t: number): number {
+  if (p.peakConnections === 0) return 0;
   const m = Math.floor(t / MINUTE);
   return Math.max(1, Math.round(p.peakConnections * (0.35 + 0.65 * daily(t)) + (noise(`conn:${p.name}`, m) - 0.5) * 2));
 }
