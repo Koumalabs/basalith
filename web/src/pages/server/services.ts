@@ -8,12 +8,13 @@ export const LOG_ERR = /error|fatal|panic|failed/i;
 
 const secondsSince = (iso: string, now: number) => (now - Date.parse(iso)) / 1000;
 
-// Service started by a timer of the inventory: stopped between two runs,
-// which is normal.
+// Service started by a timer or a path unit of the inventory (the console
+// requests: basalith-*-request.path): stopped between two runs, which is
+// normal.
 function timed(s: InventoryService, all: InventoryService[]): boolean {
   if (s.kind !== "service" || !s.id.endsWith(".service")) return false;
-  const timer = s.id.replace(/\.service$/, ".timer");
-  return all.some((o) => o.id === timer);
+  const base = s.id.replace(/\.service$/, "");
+  return all.some((o) => o.id === `${base}.timer` || o.id === `${base}.path`);
 }
 
 const lastFailed = (s: InventoryService) => s.lastResult !== "" && s.lastResult !== "success";

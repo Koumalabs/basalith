@@ -184,7 +184,7 @@ function FrameBody() {
     <div className="flex h-full flex-col text-[13px] text-t1">
       <header className="flex h-11 flex-none items-center gap-2 border-b border-line bg-bg-alt px-3 max-[720px]:gap-1.5 max-[720px]:px-2.5">
         <Link to="/" className="flex shrink-0 items-center gap-2 rounded-sm" aria-label="Basalith, home">
-          <img src="/logo.svg" alt="" width={28} height={20} />
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={28} height={20} />
           <b className="font-semibold max-[720px]:hidden">Basalith</b>
         </Link>
         <Slash />

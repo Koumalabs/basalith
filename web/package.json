@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:demo": "vite -c vite.demo.config.ts",
     "build": "tsc -b && vite build",
+    "build:demo": "tsc -b && vite build -c vite.demo.config.ts",
     "test": "vitest run",
     "lint": "eslint ."
   },
@@ -32,6 +34,7 @@
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@eslint/js": "9.39.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",
