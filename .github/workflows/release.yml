@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
 
       # actions/setup-node v7.1.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
 
@@ -91,7 +91,7 @@ jobs:
             fetch --force --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"
           echo "Type of refs/tags/${TAG}: $(git cat-file -t "refs/tags/${TAG}")"
 
-      # actions/setup-go v7.0.0
+      # actions/setup-go v7.1.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -108,12 +108,12 @@ jobs:
       # does not go out.
       - run: go test ./internal/release ./deploy/install ./deploy/release/...
 
-      # sigstore/cosign-installer v4.1.3
+      # sigstore/cosign-installer v4.1.4
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         with:
           cosign-release: v2.6.5
 
-      # anchore/sbom-action v0.24.3 (syft, for the SBOM)
+      # anchore/sbom-action v0.24.4 (syft, for the SBOM)
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56
 
       # goreleaser/goreleaser-action v7.3.0: creates a draft release.
