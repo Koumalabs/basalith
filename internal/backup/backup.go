@@ -446,15 +446,45 @@ func ListAll(dir string) ([]Backup, error) {
 	return out, nil
 }
 
+// DeletedMarker is the file MarkDeleted leaves in the backups folder of a
+// project Basalith deleted while keeping its backups.
+const DeletedMarker = ".deleted"
+
+// MarkDeleted records that Basalith deleted the project db and kept its
+// backups: from then on, Prune clears them past retention, the most recent
+// included, then the folder. Only Basalith writes it (never a marker a
+// database user can change, such as a database comment). A missing folder is
+// not an error; a symbolic link is refused.
+func MarkDeleted(dir, db string) error {
+	if err := checkDB(db); err != nil {
+		return err
+	}
+	st, err := os.Lstat(filepath.Join(dir, db))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a backups folder", filepath.Join(dir, db))
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.WriteFile(db+"/"+DeletedMarker, nil, 0o600)
+}
+
 // Prune deletes, database by database, the backups strictly older than
 // retention, except the most recent of each database. The age comes from the
 // file name. Returns the deleted paths.
 //
-// live is the complete list of the existing databases, or nil when it is not
-// known. With it, a folder whose database no longer exists (project deleted)
-// keeps nothing past retention, and the folder is removed once empty. Without
-// it, every folder keeps its most recent backup and empty folders stay.
-func Prune(dir string, retention time.Duration, now time.Time, live map[string]bool) ([]string, error) {
+// A folder holding DeletedMarker (MarkDeleted) has no such exception: its
+// backups go as they pass retention, and the folder once empty. Other empty
+// folders stay.
+func Prune(dir string, retention time.Duration, now time.Time) ([]string, error) {
 	names, err := dbDirs(dir)
 	if err != nil {
 		return nil, err
@@ -472,9 +502,10 @@ func Prune(dir string, retention time.Duration, now time.Time, live map[string]b
 			errs = append(errs, &Failure{DB: db, Err: err})
 			continue
 		}
-		orphan := live != nil && !live[db]
+		_, statErr := root.Lstat(db + "/" + DeletedMarker)
+		deleted := statErr == nil
 		keep := min(1, len(l))
-		if orphan {
+		if deleted {
 			keep = 0
 		}
 		left := keep
@@ -491,10 +522,12 @@ func Prune(dir string, retention time.Duration, now time.Time, live map[string]b
 			}
 			removed = append(removed, b.Path)
 		}
-		if orphan && left == 0 {
+		if deleted && left == 0 {
 			// Remove refuses a folder that still holds other files.
-			if err := root.Remove(db); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				errs = append(errs, &Failure{DB: db, Err: err})
+			if err := root.Remove(db + "/" + DeletedMarker); err == nil {
+				if err := root.Remove(db); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					errs = append(errs, &Failure{DB: db, Err: err})
+				}
 			}
 		}
 	}

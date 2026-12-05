@@ -22,7 +22,17 @@ The uninstall does not run while an update or another Basalith command that chan
 
 ## What is removed
 
-The systemd units, the containers, the images, the firewall rules Basalith set up, fail2ban, the configuration, the system accounts, then the binary.
+The systemd units, the containers, the images, the firewall rules Basalith set up, Basalith's fail2ban jail and filter, the configuration, the system accounts, then the binary.
+
+:::caution[The firewall]
+With UFW, only Basalith's rules are removed (none if the SSH ports cannot be found: the message says so, and you remove them yourself). Without UFW, Basalith's own firewall (nftables) goes, and the server is left with no firewall at all. The command says so and gives the commands to put one back:
+
+```sh
+sudo apt-get install ufw
+sudo ufw allow <SSH port>/tcp
+sudo ufw enable
+```
+:::
 
 An error on one item does not stop the others: they are all listed at the end.
 
@@ -35,6 +45,7 @@ An error on one item does not stop the others: they are all listed at the end.
   ```
 
   (or `docker.io`, depending on how Docker was installed).
+- **The fail2ban package**, installed by Basalith: only its jail and filter go. To remove the package: `sudo apt-get purge fail2ban`.
 - **What Basalith did not set up**: a certificate you provided (`Your certificate (...) was not touched.`), your own firewall rules, your containers. See [Uninstalling, with these modules](/docs/guides/alongside-other-services/#uninstalling-with-these-modules) for a server where modules were disabled, and for Basalith folders that are symbolic links.
 - **With `--keep-data`**:
   - the Postgres data and the backups, listed at the end under `Data kept, with its configuration:`;

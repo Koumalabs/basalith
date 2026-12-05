@@ -16,7 +16,7 @@ Every night at 03:00 (server time, with up to 30 minutes of random delay), the t
 
 Each backup is a `pg_dump` custom-format dump, written to `/var/lib/basalith/backups/<database>/<database>-<YYYYMMDDTHHMMSSZ>.dump`. The time in the file name is in UTC.
 
-After each run, the backups older than the retention period are deleted, database by database. The most recent backup of each existing database is always kept, however old it is. A deleted project has no such exception: see [When a database is deleted](#when-a-database-is-deleted).
+After each run, the backups older than the retention period are deleted, database by database. The most recent backup of each database is always kept, however old it is, except for a project deleted from the console: see [When a database is deleted](#when-a-database-is-deleted).
 
 The console shows the schedule on each database's **Backups** page (under **Monitor**): `Every night at 03:00 · kept 14 days`. Right after the installation, it says `No backups yet. The first one runs tonight at 03:00.`
 
@@ -128,8 +128,9 @@ What happens:
 
 1. The backup is restored into a temporary database. If this fails, the temporary database is dropped and `myapp` still holds its original data.
 2. The connections to `myapp` are cut (in PgBouncer and in Postgres), then, in one transaction, the old database is renamed `myapp_rold` and the restored one takes the name `myapp`. The project is never left without a database.
-3. PgBouncer resumes, then the old copy is deleted.
+3. PgBouncer resumes.
 4. The permissions of the database's restricted accounts are applied again on the restored database, and the command lists them (`Account permissions reapplied: ...`). Tables that are not in the backup are removed from the accounts that had them.
+5. The old copy is deleted. If the accounts could not be read before the swap, `myapp_rold` is kept instead, and the message says how to drop it.
 
 During the whole replacement, creating and deleting projects is blocked. At the end, the command prints `Database myapp replaced with the backup of <date>.` and the connection URLs, with `PASSWORD` in place of the password, which did not change (`sudo basalith project reset-password myapp` generates a new one).
 
@@ -145,7 +146,9 @@ When a step after the swap fails (an account whose permissions could not be set 
 
 Deleting a database from the console offers to **Keep the backups** for the retention period, in `/var/lib/basalith/backups/<database>`. Unchecked, the folder is deleted with the database. While they are kept, you can restore them into a new project with `sudo basalith restore <database>`.
 
-The nightly rotation deletes the kept backups as they pass the retention period, the most recent one included, then removes the empty folder. Until then, `sudo basalith doctor` lists these folders under **Old backups** (`folders without a project (project deleted?)`). If the list of projects could not be read during a run, that run keeps every folder's most recent backup, as for an existing database.
+When the console deletes a project and keeps its backups, it marks their folder. The nightly rotation then deletes them as they pass the retention period, the most recent one included, and removes the empty folder. Until then, `sudo basalith doctor` lists the folder under **Old backups** (`folders without a project (project deleted?)`). A project created again under the same name takes the folder back at its next backup.
+
+`sudo basalith project delete` does not mark the folder: its backups follow the usual rotation, which always keeps the most recent one. Delete the folder yourself when you no longer need it.
 
 ## Turn the backups off
 

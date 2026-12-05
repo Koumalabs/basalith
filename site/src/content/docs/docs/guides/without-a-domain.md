@@ -33,7 +33,7 @@ echo 'administrator password' | sudo basalith install --yes \
 
 The **Address** check then reads `203.0.113.10 is not on any network interface: normal behind NAT. Nothing here proves it reaches this server: test a connection after the installation`. This is not a failure. After the installation, connect from your computer to confirm that the address reaches this server.
 
-`--domain` and `--ip` exclude each other (`Give --domain or --ip, not both`). IPv6 addresses are given without brackets, for example `--ip 2001:db8::5`.
+`--domain` and `--ip` exclude each other (`Give --domain or --ip, not both`). IPv6 addresses can be given with or without brackets, for example `--ip 2001:db8::5`.
 
 ### Private addresses
 
@@ -60,7 +60,7 @@ With a domain and a Let's Encrypt certificate, applications verify the server (`
 
 ## Connect your applications
 
-Because the certificate is self-signed, a client that verifies the server by default refuses it. Each tool needs its own `sslmode`. The **Connect** page of the console gives the right connection strings: its Variables view asks for your tool (Prisma 7, Prisma 6, Drizzle, Other) and gives both URLs, and warns while the server has no domain.
+Because the certificate is self-signed, a client that verifies the server by default refuses it. Each tool needs its own `sslmode`. The **Connect** page of the console gives the right connection strings: its Variables view asks for your tool (Prisma 7, Prisma 6, Drizzle, Other) and gives both URLs, and warns while the server has no domain. **Other** gives `sslmode=require`: a plain node-postgres (`pg`) app needs `sslmode=no-verify` instead (see [TLS and certificate verification](/docs/guides/connect-an-app/#tls-and-certificate-verification)).
 
 | Tool | `sslmode` in the URL |
 |---|---|
@@ -102,7 +102,7 @@ This is a note, not an error: it never fails `doctor`, never blocks an update an
 
 ## Change the IP address
 
-Running the installation again with `--ip` and another address is refused: `Run sudo basalith install --ip <address> again. To change the address, edit BASALITH_PUBLIC_HOST in /etc/basalith/basalith.conf, then run sudo basalith install.` To move a server without a domain to a new address, for example `203.0.113.20`:
+Running the installation again with `--ip` and another address is refused with `The installation started is for <current address>.`, followed by `Run sudo basalith install --ip <current address> again. To change the address, edit BASALITH_PUBLIC_HOST in /etc/basalith/basalith.conf, then run sudo basalith install.` (the message shows the address already installed). To move a server without a domain to a new address, for example `203.0.113.20`:
 
 1. Edit `/etc/basalith/basalith.conf` and set the address:
 

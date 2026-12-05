@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Before you run the installer, check the server and prepare a domain, the ports at your hosting provider and a way back in. The installer checks all of this again before it changes anything, and explains each failure.
+Before you run the installer, check the server and prepare a domain, the ports at your hosting provider and a way back in. Before it changes anything, the installer checks the system, the resources, the ports, Docker and the DNS again, and explains each failure.
 
 ## The server
 
@@ -18,7 +18,7 @@ Before you run the installer, check the server and prepare a domain, the ports a
 
 A blank VPS is best, but Basalith can run alongside other services. The installer stops before changing anything if:
 
-- a program listens on a port Basalith is going to use: 5432 (Postgres), 6432 (the pooler), 7400 if the console is on, and 80 if the `certificate` module is on and you give a domain;
+- a program listens on a port Basalith is going to use: 5432 (Postgres), 6432 (the pooler), 7400 if the console is on, and 80 if the `certificate` module is on, with or without a domain (on a server without a domain that already runs a web server on port 80, install with `--without certificate`);
 - Postgres is already installed.
 
 A program on another port, and existing Docker containers, are not conflicts. If Docker is missing, the installer installs it; if Docker is older than version 24, remove it first.

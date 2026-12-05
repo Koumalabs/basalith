@@ -224,13 +224,12 @@ func TestTryLock(t *testing.T) {
 	release()
 }
 
-func TestJob_RunCompleteClearsDeletedProjects(t *testing.T) {
+func TestJob_BackupOfSameNameUnmarks(t *testing.T) {
 	j, _ := newJob(t, systemtest.New(t).On(dumpPrefix+"a", system.Result{Stdout: []byte("PGDMP-a")}, nil))
-	gone := seed(t, j.Dir, "gone", t0.Add(-30*24*time.Hour))
+	old := seed(t, j.Dir, "a", t0.Add(-30*24*time.Hour))
+	require.NoError(t, backup.MarkDeleted(j.Dir, "a"))
 	rep := j.Run(context.Background(), []string{"a"}, t0)
 	require.NoError(t, rep.PruneErr)
-	assert.FileExists(t, gone, "Run does not know the list is complete")
-	rep = j.RunComplete(context.Background(), []string{"a"}, t0.Add(time.Second))
-	require.NoError(t, rep.PruneErr)
-	assert.NoFileExists(t, gone)
+	assert.NoFileExists(t, filepath.Join(j.Dir, "a", backup.DeletedMarker), "project a exists again")
+	assert.NoFileExists(t, old, "past retention, behind a newer backup")
 }

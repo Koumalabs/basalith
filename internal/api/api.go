@@ -50,6 +50,9 @@ type BackupService interface {
 	// List returns the backups of db, from the most recent to the oldest.
 	List(db string) ([]backup.Backup, error)
 	RemoveAll(db string) error
+	// MarkDeleted: the project was deleted with its backups kept; the
+	// rotation clears them past retention (backup.MarkDeleted).
+	MarkDeleted(db string) error
 }
 
 // CertInfo: the certificate served by the pooler.

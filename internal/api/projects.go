@@ -350,6 +350,11 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"warning": msgBackupsKept})
 			return
 		}
+	} else if s.d.Backups != nil {
+		if err := s.d.Backups.MarkDeleted(name); err != nil {
+			// The backups stay, as asked; only their later cleanup is lost.
+			s.log.Warn("backups not marked for the rotation", "project", name, "err", redact(err.Error()))
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -534,12 +534,21 @@ type fakeBackups struct {
 	latestErr error
 	removeErr error
 	removed   []string
+	marked    []string
+	markErr   error
 	list      []backup.Backup
 	listErr   error
 }
 
 func (f *fakeBackups) Latest(string) (time.Time, bool, error) { return f.at, f.has, f.latestErr }
 func (f *fakeBackups) List(string) ([]backup.Backup, error)   { return f.list, f.listErr }
+func (f *fakeBackups) MarkDeleted(db string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.marked = append(f.marked, db)
+	return f.markErr
+}
+
 func (f *fakeBackups) RemoveAll(db string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -609,6 +618,11 @@ func TestDelete_KeepBackupsDefault(t *testing.T) {
 	assert.Equal(t, 204, e.call("DELETE", "/api/v1/projects/app", `{"confirm":"app"}`).Code)
 	assert.Equal(t, 204, e.call("DELETE", "/api/v1/projects/app", `{"confirm":"app","keepBackups":true}`).Code)
 	assert.Empty(t, b.removed)
+	assert.Equal(t, []string{"app", "app"}, b.marked, "kept backups are marked for the rotation")
+
+	// A marking failure keeps the deletion a success: the backups stay.
+	b.markErr = errors.New("read-only")
+	assert.Equal(t, 204, e.call("DELETE", "/api/v1/projects/app", `{"confirm":"app"}`).Code)
 }
 
 func TestDelete_RemoveBackups(t *testing.T) {
@@ -624,6 +638,7 @@ func TestDelete_RemoveBackups(t *testing.T) {
 	w := e.call("DELETE", "/api/v1/projects/app", `{"confirm":"app","keepBackups":false}`)
 	assert.Equal(t, 404, w.Code)
 	assert.Empty(t, b.removed)
+	assert.Empty(t, b.marked, "nothing marked when the deletion fails")
 }
 
 func TestDelete_RemoveBackupsFailureIsWarning(t *testing.T) {

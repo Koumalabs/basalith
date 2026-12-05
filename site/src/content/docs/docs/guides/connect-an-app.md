@@ -105,7 +105,7 @@ The server uses its IP address and a certificate it made itself. The connection 
 
 The same value applies to `DATABASE_URL` and `DIRECT_URL`. With `sslmode=require` alone, node-postgres, the Prisma 7 adapter and Drizzle fail with `self-signed certificate`.
 
-You do not have to remember this table: on a server without a domain, the Connect panel warns, asks which tool you use (**Tool**), and writes the matching `sslmode` in the URLs. The ORM view does the same for the ORM you pick.
+On a server without a domain, the Connect panel warns, asks which tool you use (**Tool**: Prisma 7, Prisma 6, Drizzle or Other), and writes the matching `sslmode` in the URLs. The ORM view does the same for the ORM you pick. **Other** gives `sslmode=require`, which suits psql and postgres.js: for a plain node-postgres (`pg`) app, change it to `sslmode=no-verify` yourself, or pick **Drizzle**, which uses `pg`.
 
 To verify the server anyway, download the server certificate (`basalith-server.pem`) from the Connect panel and use `sslmode=verify-full&sslrootcert=<path to basalith-server.pem>`; check that its fingerprint matches the one shown by `sudo basalith status`. This was not measured for every tool, and it gives nothing with Prisma: its Rust engines (Prisma 6 client, migration engine of Prisma 6 and 7) do not verify the certificate even with `verify-full`.
 

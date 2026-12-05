@@ -30,7 +30,7 @@ type fakeBackupSvc struct {
 	trace io.Writer // received at opening: command traces
 }
 
-func (f *fakeBackupSvc) Run(_ context.Context, dbs []string, _ bool) backup.Report {
+func (f *fakeBackupSvc) Run(_ context.Context, dbs []string) backup.Report {
 	f.got = dbs
 	if f.trace != nil {
 		io.WriteString(f.trace, "$ docker exec basalith-postgres pg_dump\n")

@@ -15,7 +15,7 @@ Connect to the server over SSH and run:
 curl -fsSL https://basalith.dev/install.sh | sh
 ```
 
-The script runs as root: read it first if you want (`curl -fsSL https://basalith.dev/install.sh | less`). It downloads the binary of the latest version, verifies its signature before running anything, then runs `sudo basalith install`.
+The script starts the installer as root, through `sudo`: read it first if you want (`curl -fsSL https://basalith.dev/install.sh | less`). It downloads the binary of the latest version, verifies its signature before running anything, then runs `sudo basalith install`.
 
 - It needs a terminal (the interface and the password are read there). Without one, it stops before downloading anything.
 - It refuses a "latest version" older than its own, as protection against a rollback. `BASALITH_VERSION=X.Y.Z` installs an older version, with a warning.

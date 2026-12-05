@@ -16,9 +16,7 @@ import (
 // BackupService is what the `backup` commands ask of the system.
 type BackupService interface {
 	// Run backs up dbs, applies the rotation, then sends to S3.
-	// complete: dbs lists every existing database, so the rotation may
-	// clear the folders of deleted projects (backup.Job.RunComplete).
-	Run(ctx context.Context, dbs []string, complete bool) backup.Report
+	Run(ctx context.Context, dbs []string) backup.Report
 	// List returns the backups of db (all databases if db is empty).
 	List(db string) ([]backup.Backup, error)
 }
@@ -115,7 +113,7 @@ func backupAll(ctx context.Context, deps Deps, stdout, stderr io.Writer) ([]stri
 		}
 	}
 
-	rep := svc.Run(ctx, dbs, !failed)
+	rep := svc.Run(ctx, dbs)
 	if errors.Is(rep.Fatal, backup.ErrBusy) {
 		return nil, rep.Fatal
 	}
