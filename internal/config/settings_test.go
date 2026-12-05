@@ -48,7 +48,7 @@ func TestParseSettings_RoundTrip(t *testing.T) {
 func TestParseSettings_UnknownModule(t *testing.T) {
 	_, err := ParseSettings(map[string]string{"BASALITH_MODULE_X": "on"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown module: BASALITH_MODULE_X (modules: certificate, firewall, protection, backups, console, alerts, updates)")
+	assert.Contains(t, err.Error(), "unknown module: BASALITH_MODULE_X (modules: certificate, firewall, protection, backups, cache, console, alerts, updates)")
 }
 
 func TestParseSettings_BadModuleValue(t *testing.T) {
@@ -442,4 +442,68 @@ func TestParseSettings_FrenchKeysIgnored(t *testing.T) {
 	_, err = ParseSettings(map[string]string{"BASALITH_MODULE_SAUVEGARDES": "off"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "BASALITH_MODULE_SAUVEGARDES")
+}
+
+func TestParseSettings_CacheDefaults(t *testing.T) {
+	s, err := ParseSettings(map[string]string{})
+	require.NoError(t, err)
+	assert.Equal(t, 6380, s.CachePort)
+	assert.Equal(t, 1000, s.CacheMaxClients)
+	assert.Equal(t, int64(0), s.CacheMaxMemory)
+	assert.False(t, s.Modules.On(modules.Cache))
+}
+
+func TestValidate_CachePortCollides(t *testing.T) {
+	for _, p := range []int{6432, 5432, 7400, 80, 443, 9000} {
+		s := DefaultSettings()
+		s.PublicHost = "db.exemple.com"
+		s.CachePort = p
+		s.ExtraPorts = []int{9000}
+		err := s.Validate()
+		require.Error(t, err, p)
+		assert.Contains(t, err.Error(), KeyCachePort, p)
+	}
+}
+
+func TestParseSettings_CacheBadValues(t *testing.T) {
+	for k, v := range map[string]string{KeyCacheMaxMemory: "1000", KeyCacheMaxClients: "0", KeyCachePort: "x"} {
+		_, err := ParseSettings(map[string]string{k: v})
+		require.Error(t, err, k)
+		assert.Contains(t, err.Error(), k)
+	}
+	s, err := ParseSettings(map[string]string{KeyCacheMaxMemory: "134217728", KeyCacheMaxClients: "50", KeyCachePort: "6400", "BASALITH_MODULE_CACHE": "on"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(134217728), s.CacheMaxMemory)
+	assert.Equal(t, 50, s.CacheMaxClients)
+	assert.Equal(t, 6400, s.CachePort)
+	assert.True(t, s.Modules.On(modules.Cache))
+}
+
+func TestCacheMaxMemoryFor(t *testing.T) {
+	assert.Equal(t, int64(107374182), CacheMaxMemoryFor(1<<30))
+	assert.Equal(t, int64(67108864), CacheMaxMemoryFor(256<<20))
+}
+
+func TestPut_CacheDefaultsNotWritten(t *testing.T) {
+	s := DefaultSettings()
+	vals := map[string]string{}
+	s.Put(vals)
+	for k := range vals {
+		assert.NotContains(t, k, "BASALITH_CACHE_")
+	}
+	assert.NotContains(t, vals, "BASALITH_MODULE_CACHE")
+	d := s.Digest()
+	s.CachePort = 6400
+	assert.NotEqual(t, d, s.Digest())
+	s = DefaultSettings()
+	s.CacheMaxMemory = 1 << 30
+	assert.NotEqual(t, d, s.Digest())
+	s = DefaultSettings()
+	s.CacheMaxClients = 10
+	assert.NotEqual(t, d, s.Digest())
+	s = DefaultSettings()
+	s.Modules[modules.Cache] = true
+	vals = map[string]string{}
+	s.Put(vals)
+	assert.Equal(t, "on", vals["BASALITH_MODULE_CACHE"])
 }

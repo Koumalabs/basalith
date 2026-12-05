@@ -1296,7 +1296,7 @@ func TestHealth_ModulesLine(t *testing.T) {
 	r := rs[0]
 	assert.Equal(t, "modules", r.ID)
 	assert.Equal(t, hostcheck.OK, r.Status)
-	assert.Equal(t, "certificate disabled · firewall disabled · protection, backups, console enabled · alerts disabled · updates enabled · alerts: Telegram configured, Discord not configured", r.Detail)
+	assert.Equal(t, "certificate disabled · firewall disabled · protection, backups enabled · cache disabled · console enabled · alerts disabled · updates enabled · alerts: Telegram configured, Discord not configured", r.Detail)
 	for _, r := range rs {
 		assert.NotContains(t, r.Title+r.Detail+r.Fix+strings.Join(r.FailureDetails, ""), "token-secret-xyz")
 	}

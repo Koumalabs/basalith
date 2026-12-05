@@ -34,6 +34,11 @@ type Config struct {
 	PostgresPassword    string
 	PoolerAdminPassword string
 	BackupDir           string
+	// ValkeyAdminPassword: password of the basalith-admin user of the cache,
+	// generated at install when the cache module is on. ValkeySocket: the
+	// Unix socket of Valkey.
+	ValkeyAdminPassword string
+	ValkeySocket        string
 	BackupRetentionDays int
 	S3                  S3Config
 }
@@ -172,7 +177,8 @@ func Load(path string) (Config, error) {
 	c.PgBouncerProjectsFile = opt("BASALITH_PGBOUNCER_PROJECTS_FILE", "/etc/basalith/pgbouncer/aliases/projects.ini")
 	vals := map[string]string{}
 	for _, k := range []string{KeyPublicHost, KeyACMEEmail, KeyAdminEmail, KeyTailscale, KeyPostgresPort, KeyPoolerPort,
-		KeyConsolePort, KeyTLSCertFile, KeyTLSKeyFile, KeyExtraPorts, KeyUpdatesTime, KeyUpdatesNetwork} {
+		KeyConsolePort, KeyTLSCertFile, KeyTLSKeyFile, KeyExtraPorts, KeyUpdatesTime, KeyUpdatesNetwork,
+		KeyCachePort, KeyCacheMaxMemory, KeyCacheMaxClients} {
 		vals[k] = get(k)
 	}
 	for _, k := range PoolKeys() {
@@ -220,6 +226,8 @@ func Load(path string) (Config, error) {
 
 	c.PostgresPassword = get("BASALITH_POSTGRES_PASSWORD")
 	c.PoolerAdminPassword = get("BASALITH_POOLER_ADMIN_PASSWORD")
+	c.ValkeyAdminPassword = get("BASALITH_VALKEY_ADMIN_PASSWORD")
+	c.ValkeySocket = opt("BASALITH_VALKEY_SOCKET", "/run/basalith/valkey/valkey.sock")
 	c.BackupDir = opt("BASALITH_BACKUP_DIR", "/var/lib/basalith/backups")
 	c.BackupRetentionDays = 14
 	if v := get("BASALITH_BACKUP_RETENTION_DAYS"); v != "" {

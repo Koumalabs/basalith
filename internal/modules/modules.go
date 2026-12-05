@@ -20,6 +20,7 @@ const (
 	Console     Name = "console"
 	Alerts      Name = "alerts"
 	Updates     Name = "updates"
+	Cache       Name = "cache"
 )
 
 // DefaultUpdatesHour is the default slot of the updates module (HH:MM,
@@ -28,7 +29,7 @@ const DefaultUpdatesHour = "04:00"
 
 // All gives the modules in display order.
 func All() []Name {
-	return []Name{Certificate, Firewall, Protection, Backups, Console, Alerts, Updates}
+	return []Name{Certificate, Firewall, Protection, Backups, Cache, Console, Alerts, Updates}
 }
 
 func names() string {
@@ -58,12 +59,13 @@ func (n Name) Key() string {
 // Set says which modules are active.
 type Set map[Name]bool
 
-// Defaults: everything is active except alerts, which need a channel; the
-// automatic security updates included (the owner's choice).
+// Defaults: everything is active except alerts, which need a channel, and the
+// cache, which is opt-in; the automatic security updates included (the owner's
+// choice).
 func Defaults() Set {
 	s := Set{}
 	for _, n := range All() {
-		s[n] = n != Alerts
+		s[n] = n != Alerts && n != Cache
 	}
 	return s
 }
@@ -131,6 +133,11 @@ func DescribeAt(n Name, hour string) Info {
 		i.WhenOn = "every night around 3:00"
 		i.WhenOff = "no automatic backup"
 		i.UserMustDo = "back up your databases yourself, if you want to"
+	case Cache:
+		i.Title = "Cache"
+		i.WhenOn = "a shared Valkey cache, one user per database, over TLS"
+		i.WhenOff = "no cache"
+		i.UserMustDo = NothingToDo
 	case Console:
 		i.Title = "Console"
 		i.WhenOn = "web interface, locally or over Tailscale"

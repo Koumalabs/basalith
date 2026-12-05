@@ -33,7 +33,7 @@ func TestModulesOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	off, err := modulesOff(f)
-	if err != nil || !slices.Equal(off, []modules.Name{modules.Certificate, modules.Alerts}) {
+	if err != nil || !slices.Equal(off, []modules.Name{modules.Certificate, modules.Cache, modules.Alerts}) {
 		t.Fatalf("view: %v, %v", off, err)
 	}
 
@@ -42,7 +42,7 @@ func TestModulesOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	off, err = modulesOff(f)
-	if err != nil || !slices.Equal(off, []modules.Name{modules.Firewall, modules.Alerts}) {
+	if err != nil || !slices.Equal(off, []modules.Name{modules.Firewall, modules.Cache, modules.Alerts}) {
 		t.Fatalf("conf: %v, %v", off, err)
 	}
 }

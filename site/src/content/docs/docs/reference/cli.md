@@ -177,7 +177,7 @@ basalith install [flags]
 | `--pooler-port <int>` | Pooler port open to the Internet (6432 by default). |
 | `--postgres-port <int>` | Postgres port, on 127.0.0.1 only (5432 by default). |
 | `--tailscale` | Also make the console reachable over Tailscale. |
-| `--without <strings>` | Module to disable (repeatable): certificate, firewall, protection, backups, console, alerts, updates. |
+| `--without <strings>` | Module to disable (repeatable): certificate, firewall, protection, backups, cache, console, alerts, updates. |
 | `--yes` | No interface: text mode, password read from the first line of the standard input. |
 
 ## basalith module
@@ -191,7 +191,7 @@ View, enable or disable the Basalith modules.
 ### basalith module disable
 
 Disable a module (only its steps are redone).
-Modules: certificate, firewall, protection, backups, console, alerts, updates.
+Modules: certificate, firewall, protection, backups, cache, console, alerts, updates.
 PgBouncer is never restarted: the apps stay connected.
 
 ```sh
@@ -207,7 +207,7 @@ basalith module disable <module> [flags]
 ### basalith module enable
 
 Enable a module (only its steps are redone).
-Modules: certificate, firewall, protection, backups, console, alerts, updates.
+Modules: certificate, firewall, protection, backups, cache, console, alerts, updates.
 PgBouncer is never restarted: the apps stay connected.
 
 ```sh

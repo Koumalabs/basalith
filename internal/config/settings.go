@@ -40,6 +40,12 @@ const (
 	KeyPoolClients      = "BASALITH_POOL_CLIENTS"
 	KeyPGMaxConnections = "BASALITH_PG_MAX_CONNECTIONS"
 
+	// Cache settings. Written only when not the default (Put).
+	// KeyCacheMaxMemory is in bytes; 0 means 10 % of the RAM, 64 MiB at least.
+	KeyCachePort       = "BASALITH_CACHE_PORT"
+	KeyCacheMaxMemory  = "BASALITH_CACHE_MAXMEMORY"
+	KeyCacheMaxClients = "BASALITH_CACHE_MAXCLIENTS"
+
 	moduleKeyPrefix = "BASALITH_MODULE_"
 )
 
@@ -49,6 +55,15 @@ func PoolKeys() []string {
 	return []string{KeyPoolSize, KeyPoolReserve, KeyPoolMode, KeyPoolClients, KeyPGMaxConnections}
 }
 
+// Cache memory sizing: a tenth of the RAM, 64 MiB at least.
+const cacheMinMemory int64 = 64 << 20
+
+// CacheMaxMemoryFor gives the default Valkey memory limit, in bytes, for a
+// server with ramBytes of RAM: 10 % of it, 64 MiB at least.
+func CacheMaxMemoryFor(ramBytes int64) int64 {
+	return max(ramBytes/10, cacheMinMemory)
+}
+
 // Settings are the settings chosen at install and reread as is
 // afterwards: basalith.conf is authoritative, never the server state.
 type Settings struct {
@@ -56,9 +71,14 @@ type Settings struct {
 	Tailscale                         bool
 	PostgresPort, PoolerPort          int
 	ConsolePort                       int
-	Modules                           modules.Set
-	TLSCertFile, TLSKeyFile           string
-	ExtraPorts                        []int
+	// Cache: port of the Valkey TLS listener, memory limit in bytes (0: auto,
+	// see CacheMaxMemoryFor) and maximum number of clients.
+	CachePort               int
+	CacheMaxMemory          int64
+	CacheMaxClients         int
+	Modules                 modules.Set
+	TLSCertFile, TLSKeyFile string
+	ExtraPorts              []int
 	// UpdatesHour: slot of the updates module (HH:MM). UpdatesNetwork: the
 	// update checks may go on the network.
 	UpdatesHour    string
@@ -70,7 +90,7 @@ type Settings struct {
 // DefaultSettings: the usual ports, all the modules except alerts,
 // security updates at 4 am, checked online.
 func DefaultSettings() Settings {
-	return Settings{PostgresPort: 5432, PoolerPort: 6432, ConsolePort: 7400, Modules: modules.Defaults(),
+	return Settings{PostgresPort: 5432, PoolerPort: 6432, ConsolePort: 7400, CachePort: 6380, CacheMaxClients: 1000, Modules: modules.Defaults(),
 		UpdatesHour: modules.DefaultUpdatesHour, UpdatesNetwork: true, Pool: poolsettings.Defaults()}
 }
 
@@ -83,6 +103,7 @@ func (s Settings) WithDefaultPorts() Settings {
 		def  int
 	}{
 		{&s.PostgresPort, d.PostgresPort}, {&s.PoolerPort, d.PoolerPort}, {&s.ConsolePort, d.ConsolePort},
+		{&s.CachePort, d.CachePort},
 	} {
 		if *p.port < 1 || *p.port > 65535 {
 			*p.port = p.def
@@ -127,6 +148,23 @@ func ParseSettings(vals map[string]string) (Settings, error) {
 	port(KeyPostgresPort, &s.PostgresPort)
 	port(KeyPoolerPort, &s.PoolerPort)
 	port(KeyConsolePort, &s.ConsolePort)
+	port(KeyCachePort, &s.CachePort)
+	if v := vals[KeyCacheMaxMemory]; v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < cacheMinMemory {
+			add(fmt.Sprintf("%s is \"%s\": it must be a number of bytes, 67108864 (64 MiB) or more", KeyCacheMaxMemory, quote(v)))
+		} else {
+			s.CacheMaxMemory = n
+		}
+	}
+	if v := vals[KeyCacheMaxClients]; v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 100000 {
+			add(fmt.Sprintf("%s is \"%s\": it must be an integer between 1 and 100000", KeyCacheMaxClients, quote(v)))
+		} else {
+			s.CacheMaxClients = n
+		}
+	}
 
 	if v := vals[KeyTailscale]; v != "" {
 		switch v {
@@ -292,6 +330,22 @@ func (s Settings) Validate() error {
 			}
 		}
 	}
+	if !valid(s.CachePort) {
+		add(KeyCachePort + " must be an integer between 1 and 65535")
+	} else {
+		for _, o := range []struct {
+			label string
+			port  int
+		}{
+			{"the " + KeyPoolerPort, s.PoolerPort}, {"the " + KeyPostgresPort, s.PostgresPort},
+			{"the " + KeyConsolePort, s.ConsolePort}, {"port 80", 80}, {"port 443", 443},
+		} {
+			if s.CachePort == o.port {
+				add(fmt.Sprintf("%s is %d, the same as %s: the cache needs its own port", KeyCachePort, s.CachePort, o.label))
+				break
+			}
+		}
+	}
 	if s.PoolerPort == 443 {
 		add(KeyPoolerPort + " is 443, reserved: choose another port")
 	}
@@ -338,6 +392,8 @@ func (s Settings) Validate() error {
 			add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
 		case p == s.PostgresPort:
 			add(fmt.Sprintf("%s contains %d, the Postgres port: Postgres is never opened to the Internet", KeyExtraPorts, p))
+		case p == s.CachePort:
+			add(fmt.Sprintf("%s contains %d, which is %s: the cache port is opened by the cache module itself", KeyExtraPorts, p, KeyCachePort))
 		case p == s.ConsolePort:
 			add(fmt.Sprintf("%s contains %d, the console port: the console is never opened to the Internet", KeyExtraPorts, p))
 		}
@@ -388,6 +444,10 @@ func (s Settings) Put(vals map[string]string) {
 		key, val, def string
 	}{
 		{modules.Updates.Key(), vals[modules.Updates.Key()], onOff(d.Modules.On(modules.Updates))},
+		{modules.Cache.Key(), vals[modules.Cache.Key()], onOff(d.Modules.On(modules.Cache))},
+		{KeyCachePort, strconv.Itoa(s.CachePort), strconv.Itoa(d.CachePort)},
+		{KeyCacheMaxMemory, strconv.FormatInt(s.CacheMaxMemory, 10), "0"},
+		{KeyCacheMaxClients, strconv.Itoa(s.CacheMaxClients), strconv.Itoa(d.CacheMaxClients)},
 		{KeyUpdatesTime, s.UpdatesHour, d.UpdatesHour},
 		{KeyUpdatesNetwork, onOff(s.UpdatesNetwork), onOff(d.UpdatesNetwork)},
 		{KeyPoolSize, strconv.Itoa(s.Pool.PoolSize), strconv.Itoa(d.Pool.PoolSize)},

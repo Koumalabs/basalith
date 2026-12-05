@@ -749,6 +749,7 @@ var moduleAdj = map[modules.Name][2]string{
 	modules.Firewall:    {"enabled", "disabled"},
 	modules.Protection:  {"enabled", "disabled"},
 	modules.Backups:     {"enabled", "disabled"},
+	modules.Cache:       {"enabled", "disabled"},
 	modules.Console:     {"enabled", "disabled"},
 	modules.Alerts:      {"enabled", "disabled"},
 	modules.Updates:     {"enabled", "disabled"},

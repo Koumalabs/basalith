@@ -1250,10 +1250,10 @@ func TestModules_AllCheckedExceptAlerts(t *testing.T) {
 	v := flat(m.render())
 	assert.Contains(t, m.render(), "[x] certificate  Let's Encrypt on port 80, renewed twice a day")
 	for _, n := range modules.All() {
-		assert.Contains(t, v, moduleRow(n, n != modules.Alerts))
+		assert.Contains(t, v, moduleRow(n, n != modules.Alerts && n != modules.Cache))
 	}
 	in := m.inputs(false)
-	assert.Empty(t, in.Without)
+	assert.Equal(t, []modules.Name{modules.Cache}, in.Without, "the cache is opt-in")
 	assert.ElementsMatch(t, []modules.Name{modules.Certificate, modules.Firewall, modules.Protection, modules.Backups, modules.Console, modules.Updates}, in.With)
 }
 
@@ -1292,7 +1292,7 @@ func TestModules_UncheckCertificateAsksPaths(t *testing.T) {
 	require.Equal(t, fieldPassword, m.input.field, "the console stays checked: the password is asked for")
 
 	in := m.inputs(false)
-	assert.Equal(t, []modules.Name{modules.Certificate}, in.Without)
+	assert.Equal(t, []modules.Name{modules.Certificate, modules.Cache}, in.Without)
 	assert.Equal(t, "/etc/ssl/fullchain.pem", in.CertFile)
 	assert.Equal(t, "/etc/ssl/privkey.pem", in.KeyFile)
 
@@ -1408,7 +1408,7 @@ func TestModules_InputsCarryWithout(t *testing.T) {
 	m = atModule(t, m, modules.Protection) // go back up
 	m = press(t, m, "space")
 	in := m.inputs(true)
-	assert.Equal(t, []modules.Name{modules.Protection, modules.Backups}, in.Without)
+	assert.Equal(t, []modules.Name{modules.Protection, modules.Backups, modules.Cache}, in.Without)
 	assert.NotContains(t, in.With, modules.Backups)
 }
 

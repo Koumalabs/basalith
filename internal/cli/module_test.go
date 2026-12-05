@@ -106,6 +106,7 @@ func TestModuleList_NoRoot(t *testing.T) {
 		"firewall     disabled    to do: open the pooler port (6432) and SSH yourself in your firewall or your hosting provider's\n"+
 		"protection   enabled     fail2ban on the pooler\n"+
 		"backups      enabled     every night around 3:00\n"+
+		"cache        disabled    to do: nothing\n"+
 		"console      enabled     web interface, locally or over Tailscale\n"+
 		"alerts       disabled    Telegram: configured · Discord: not configured\n"+
 		"updates      enabled     installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at 04:00\n", r.out)
@@ -325,7 +326,7 @@ func TestModule_UnknownName(t *testing.T) {
 	f := &fakeModules{}
 	r := runModule(t, moduleDeps(f), "", "enable", "xyz")
 	assert.Equal(t, 1, r.code)
-	assert.Contains(t, r.err, "unknown module: xyz (modules: certificate, firewall, protection, backups, console, alerts, updates)")
+	assert.Contains(t, r.err, "unknown module: xyz (modules: certificate, firewall, protection, backups, cache, console, alerts, updates)")
 	assert.False(t, f.opened)
 }
 

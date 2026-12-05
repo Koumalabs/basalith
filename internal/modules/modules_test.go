@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDefaults_AllOnExceptAlerts(t *testing.T) {
+func TestDefaults_AllOnExceptAlertsAndCache(t *testing.T) {
 	d := modules.Defaults()
 	for _, n := range modules.All() {
-		assert.Equal(t, n != modules.Alerts, d.On(n), string(n))
+		assert.Equal(t, n != modules.Alerts && n != modules.Cache, d.On(n), string(n))
 	}
-	assert.Equal(t, []modules.Name{modules.Alerts}, d.Off())
+	assert.Equal(t, []modules.Name{modules.Cache, modules.Alerts}, d.Off())
 }
 
 // The updates module is active by default (the owner's choice).
@@ -37,7 +37,7 @@ func TestDescribeAt_Updates(t *testing.T) {
 
 func TestParse_Unknown(t *testing.T) {
 	_, err := modules.Parse("x")
-	require.EqualError(t, err, "unknown module: x (modules: certificate, firewall, protection, backups, console, alerts, updates)")
+	require.EqualError(t, err, "unknown module: x (modules: certificate, firewall, protection, backups, cache, console, alerts, updates)")
 }
 
 func TestKey_EnglishName(t *testing.T) {
@@ -52,6 +52,7 @@ func TestDescribe_Texts(t *testing.T) {
 		modules.Firewall:    "Basalith rules: SSH, the pooler, Tailscale, and the ports of the list",
 		modules.Protection:  "fail2ban on the pooler",
 		modules.Backups:     "every night around 3:00",
+		modules.Cache:       "a shared Valkey cache, one user per database, over TLS",
 		modules.Console:     "web interface, locally or over Tailscale",
 		modules.Alerts:      "Telegram or Discord",
 		modules.Updates:     "installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at 04:00",
@@ -61,6 +62,7 @@ func TestDescribe_Texts(t *testing.T) {
 		modules.Firewall:    "open the pooler port and SSH yourself in your firewall or your hosting provider's",
 		modules.Backups:     "back up your databases yourself, if you want to",
 		modules.Protection:  "nothing",
+		modules.Cache:       "nothing",
 		modules.Console:     "nothing",
 		modules.Alerts:      "nothing",
 		modules.Updates:     "run sudo basalith upgrade when Basalith reports it",
@@ -103,7 +105,7 @@ func TestView_SetDefaultsMissing(t *testing.T) {
 	assert.False(t, s.On(modules.Certificate))
 	assert.True(t, s.On(modules.Alerts))
 	assert.True(t, s.On(modules.Updates), "missing: default value")
-	assert.Equal(t, []modules.Name{modules.Certificate}, s.Off())
+	assert.Equal(t, []modules.Name{modules.Certificate, modules.Cache}, s.Off())
 }
 
 // English names on the command line; the old French names are unknown
@@ -116,7 +118,7 @@ func TestParse_EnglishOnly(t *testing.T) {
 	}
 	for _, old := range []string{"certificat", "pare-feu", "sauvegardes", "alertes", "mises-a-jour"} {
 		_, err := modules.Parse(old)
-		require.EqualError(t, err, "unknown module: "+old+" (modules: certificate, firewall, protection, backups, console, alerts, updates)")
+		require.EqualError(t, err, "unknown module: "+old+" (modules: certificate, firewall, protection, backups, cache, console, alerts, updates)")
 	}
 }
 
@@ -127,6 +129,7 @@ func TestKey_EnglishConfKeys(t *testing.T) {
 		modules.Firewall:    "BASALITH_MODULE_FIREWALL",
 		modules.Protection:  "BASALITH_MODULE_PROTECTION",
 		modules.Backups:     "BASALITH_MODULE_BACKUPS",
+		modules.Cache:       "BASALITH_MODULE_CACHE",
 		modules.Console:     "BASALITH_MODULE_CONSOLE",
 		modules.Alerts:      "BASALITH_MODULE_ALERTS",
 		modules.Updates:     "BASALITH_MODULE_UPDATES",
@@ -180,4 +183,10 @@ func TestReadView_UpdatesTimeOnly(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, v.UpdatesTime, raw)
 	}
+}
+
+func TestDefaults_CacheOff(t *testing.T) {
+	assert.False(t, modules.Defaults().On(modules.Cache))
+	assert.Equal(t, "BASALITH_MODULE_CACHE", modules.Cache.Key())
+	assert.Contains(t, modules.Defaults().Off(), modules.Cache)
 }

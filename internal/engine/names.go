@@ -19,6 +19,7 @@ var reservedNames = map[string]bool{
 	"pgbouncer_auth":  true,
 	"pgbouncer_admin": true, // console PgBouncer (admin_users, auth_file)
 	"basalith":        true,
+	"default":         true, // the Valkey cache refuses it as a user name
 }
 
 // reservedPrefixes: prefixes of internal roles (basalith_x_<project>,
@@ -46,6 +47,19 @@ func ValidateProjectName(name string) error {
 	}
 	if strings.HasSuffix(name, MigrateSuffix) {
 		return fmt.Errorf("%w: %q ends with %s", ErrInvalidName, name, MigrateSuffix)
+	}
+	return nil
+}
+
+// ValidateCacheName checks that a name is usable as a cache user: the rules of
+// a project name, and neither "default" nor a name starting with "basalith"
+// (the Valkey users of Basalith itself).
+func ValidateCacheName(name string) error {
+	if !projectNameRe.MatchString(name) {
+		return fmt.Errorf("%w: %q must be 1 to 41 characters (lowercase letters, digits, _) and start with a letter", ErrInvalidName, name)
+	}
+	if name == "default" || strings.HasPrefix(name, "basalith") {
+		return fmt.Errorf("%w: %q is reserved for the cache", ErrInvalidName, name)
 	}
 	return nil
 }
