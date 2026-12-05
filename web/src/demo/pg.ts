@@ -9,7 +9,7 @@
 // back as a fresh connection would find it, like the Go explorer that opens
 // one connection per request.
 import type { PGlite } from "@electric-sql/pglite";
-import { findProject, onProjectDeleted, type DemoProject } from "./state";
+import { findProject, onProjectDeleted, recordSize, type DemoProject } from "./state";
 
 export type Db = PGlite;
 export type SeedName = "shop" | "blog" | "analytics";
@@ -110,7 +110,7 @@ export async function dropDatabase(name: string): Promise<void> {
 }
 
 // Runs fn with the database of name to itself, then ends any transaction fn
-// left open and resets the session settings (search_path...).
+// left open and resets the session (search_path, temporary tables...).
 export async function withDatabase<T>(name: string, fn: (db: PGlite) => Promise<T>): Promise<T> {
   const db = await ensureDatabase(name);
   const e = dbs.get(name)!;
@@ -118,7 +118,13 @@ export async function withDatabase<T>(name: string, fn: (db: PGlite) => Promise<
     try {
       return await fn(db);
     } finally {
-      if (!db.closed) await db.exec("ROLLBACK; RESET ALL;").catch(() => undefined);
+      // As a closed connection: open transaction rolled back, then settings,
+      // temporary tables, prepared statements and LISTENs gone (DISCARD ALL
+      // cannot run in the same message as the ROLLBACK).
+      if (!db.closed) {
+        await db.exec("ROLLBACK").catch(() => undefined);
+        await db.exec("DISCARD ALL").catch(() => undefined);
+      }
     }
   });
   e.tail = run.catch(() => undefined);
@@ -147,8 +153,43 @@ SELECT n.nspname::text AS schema, c.relname::text AS table
   const cnt = await db.query<{ n: number }>(`
 SELECT pg_catalog.count(*)::int AS n FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'p') AND ns.nspname NOT IN ('pg_catalog', 'information_schema') AND ns.nspname NOT LIKE 'pg_toast%'`);
+  const size = await db.query<{ n: number }>("SELECT pg_catalog.pg_database_size(pg_catalog.current_database())::float8 AS n");
   p.relations = rel.rows.map((r) => ({ schema: r.schema, table: r.table }));
   p.tables = cnt.rows[0]?.n ?? 0;
+  recordSize(p, size.rows[0].n);
+}
+
+// autovacuum's analyze rule (threshold 50 rows, scale factor 0.1): the tables
+// changed enough since their last ANALYZE are analyzed, so the row estimates
+// of the Tables page follow the writes as on a real server (where it happens
+// within a minute).
+async function autoAnalyze(db: PGlite): Promise<void> {
+  await db.query("SELECT pg_catalog.pg_stat_force_next_flush()");
+  const due = await db.query<{ name: string }>(`
+SELECT pg_catalog.quote_ident(s.schemaname::text) || '.' || pg_catalog.quote_ident(s.relname::text) AS name
+  FROM pg_catalog.pg_stat_user_tables s JOIN pg_catalog.pg_class c ON c.oid = s.relid
+ WHERE c.relkind = 'r' AND s.n_mod_since_analyze > 50 + 0.1 * GREATEST(c.reltuples, 0)`);
+  for (const r of due.rows) await db.exec(`ANALYZE ${r.name}`);
+}
+
+// After a write (rows or SQL editor), once its session is closed: what the
+// server would notice (row estimates, then table count, relations and size).
+export function afterWrite(name: string): Promise<void> {
+  if (!dbs.get(name)?.db) return Promise.resolve();
+  return withDatabase(name, async (db) => {
+    await autoAnalyze(db);
+    await syncProject(name, db);
+  });
+}
+
+// The database of name stopped under a request (PGlite exited): forgotten, so
+// that the next request opens it again (a seed database comes back seeded).
+export async function forgetDatabase(name: string): Promise<void> {
+  const e = dbs.get(name);
+  if (!e) return;
+  dbs.delete(name);
+  e.dropped = true;
+  await e.db?.close().catch(() => undefined);
 }
 
 onProjectDeleted((name) => void dropDatabase(name));

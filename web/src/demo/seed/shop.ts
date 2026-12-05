@@ -180,7 +180,7 @@ END
 $$;
 
 CREATE FUNCTION refresh_order_total() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   target bigint := CASE WHEN TG_OP = 'DELETE' THEN OLD.order_id ELSE NEW.order_id END;
 BEGIN
@@ -190,7 +190,7 @@ END
 $$;
 
 CREATE PROCEDURE restock(p_product_id bigint, p_quantity integer)
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF p_quantity <= 0 THEN
     RAISE EXCEPTION 'quantity must be positive, got %', p_quantity;

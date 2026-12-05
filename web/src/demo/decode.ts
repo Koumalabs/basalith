@@ -4,7 +4,8 @@
 // of the right type; null leaves the zero value. Anything else: the caller
 // answers 400 "Invalid request.".
 
-export type FieldType = "string" | "bool" | "int" | { array: Fields };
+// "any": any JSON value, checked by the caller (a Go map or a custom type).
+export type FieldType = "string" | "bool" | "int" | "any" | { array: Fields };
 export type Fields = Record<string, FieldType>;
 
 // The decoded fields: present ones only, under their declared name.
@@ -14,6 +15,7 @@ function field(v: unknown, t: FieldType): { ok: boolean; value?: unknown } {
   if (v === null) return { ok: true };
   if (t === "string") return { ok: typeof v === "string", value: v };
   if (t === "bool") return { ok: typeof v === "boolean", value: v };
+  if (t === "any") return { ok: true, value: v };
   if (t === "int") return { ok: typeof v === "number" && Number.isInteger(v), value: v };
   if (!Array.isArray(v)) return { ok: false };
   const out: Decoded[] = [];

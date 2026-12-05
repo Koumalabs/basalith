@@ -13,6 +13,7 @@ import {
   RESERVE_TIMEOUT_SECONDS,
   SERVER,
   SERVER_IDLE_TIMEOUT_SECONDS,
+  EMPTY_DB_BYTES,
   connectionsAt,
   emitProjectCreated,
   emitProjectDeleted,
@@ -27,7 +28,6 @@ import {
   type DemoProject,
 } from "./state";
 
-const MB = 1024 * 1024;
 const msgInvalidRequest = "Invalid request.";
 const msgConfirmMismatch = "The retyped name does not match: nothing was deleted.";
 // Placeholder of the password in the URLs given again after creation.
@@ -97,7 +97,7 @@ route("GET", "/api/v1/projects", () => {
 // database), no table, nothing connected yet.
 function newProject(name: string, now: number): DemoProject {
   return {
-    name, createdAt: now, sizeBytes: 7.6 * MB, growthPerDay: 0, peakConnections: 0, tables: 0, share: 0,
+    name, createdAt: now, sizeBytes: EMPTY_DB_BYTES, growthPerDay: 0, measured: [], peakConnections: 0, tables: 0, share: 0,
     health: { level: "ok", cause: "" }, accounts: [], relations: [], warnings: [],
   };
 }

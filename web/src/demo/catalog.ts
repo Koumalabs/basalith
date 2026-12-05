@@ -44,7 +44,7 @@ async function rows(db: Db, sql: string, params: unknown[] = []): Promise<Row[]>
 
 // --- SQL fragments of catalog.go and structure.go ------------------------------
 
-const catalogSearchPath = "SET search_path = pg_catalog, pg_temp";
+export const catalogSearchPath = "SET search_path = pg_catalog, pg_temp";
 
 const kindSQL = `CASE c.relkind
 	WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view'

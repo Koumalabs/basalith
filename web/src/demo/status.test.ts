@@ -102,7 +102,10 @@ test("GET status/projects: per-project calls/s; series only for a named project"
   expect(all.body.series).toBeUndefined();
   const one = await get<{ projects: Record<string, unknown>; series: Record<string, { sizeBytes: number[] }> }>("/api/v1/status/projects?project=shop&range=7d");
   expect(Object.keys(one.body.projects)).toEqual(["shop"]);
-  expect(one.body.series.shop.sizeBytes.at(-1)).toBeGreaterThan(400 * 1024 * 1024);
+  // The size of the shop seed in PGlite (about 9 MB), grown from an empty database.
+  const sizes = one.body.series.shop.sizeBytes.filter((x) => x !== null);
+  expect(sizes.at(-1)).toBeGreaterThan(9 * 1024 * 1024);
+  expect(sizes[0]).toBeLessThan(sizes.at(-1)!);
   expect((await get("/api/v1/status/projects?project=Bad")).status).toBe(400);
 });
 

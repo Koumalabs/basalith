@@ -1,15 +1,19 @@
 // Explorer routes of the demo (internal/api/explorer.go): the reads of the
 // Tables page, the Structure section and the editor's catalog, answered by
 // the project's PGlite database (pg.ts). Same routes, parameter checks, error
-// codes and messages, and empty arrays as the Go. Writes and the SQL editor:
-// Task 5, on the same helpers (explore, decodeBody).
+// codes and messages, and empty arrays as the Go. The row writes (mutate.ts)
+// and the SQL editor (sql.ts) too; after them, the project's row estimates,
+// table count, relations and size are read again (pg.ts afterWrite), as the
+// Go invalidates the table count.
 import type { DbIndexList, DbRowsQuery, DbStructure } from "../api-types";
 import * as cat from "./catalog";
 import { decodeStrict, type Fields } from "./decode";
 import { ExplorerError } from "./exerr";
-import { seedOf, withDatabase, type Db } from "./pg";
+import { BodyError, checkDeleteKeys, deleteRows, insertRow, keyList, msgNoKeys, stringMap, updateRow, valuesMap } from "./mutate";
+import { afterWrite, forgetDatabase, seedOf, withDatabase, type Db } from "./pg";
 import { fail, ok, route, type DemoRequest, type DemoResponse } from "./router";
 import { readRows, rowsQuery } from "./rows";
+import { checkText, LostDatabase, runSQL } from "./sql";
 import { SERVER, findProject, loadedAt, msgProjectNotFound, validateProjectName } from "./state";
 
 export const DB = "/api/v1/projects/{name}/db";
@@ -18,6 +22,9 @@ export const TBL = `${DB}/tables/{schema}/{table}`;
 // msgBadBody of explorer.go (not the "Invalid request." of the other routes).
 export const msgBadBody = "Invalid request: the body is not the expected JSON, check the fields sent.";
 const msgSchemaRequired = "Specify the schema in the URL, for example ?schema=public.";
+// maxDBBodyBytes and msgBodyTooLarge (the /db routes).
+const MAX_DB_BODY_BYTES = 1 << 20;
+const msgBodyTooLarge = "The request body is over 1 MB: send less data at a time.";
 
 // Thrown by a handler for an answer decided before the database (bad body,
 // missing parameter): the Go httpErr.
@@ -25,6 +32,9 @@ export const httpErr = (status: number, code: string, message: string) => new Ex
 
 // decodeBody: decodeJSON + badBody of explorer.go.
 export function decodeBody(req: DemoRequest, fields: Fields): Record<string, unknown> {
+  if (req.body !== undefined && new TextEncoder().encode(JSON.stringify(req.body)).length > MAX_DB_BODY_BYTES) {
+    throw httpErr(413, "body_too_large", msgBodyTooLarge);
+  }
   const d = decodeStrict(req.body, fields);
   if (!d) throw httpErr(400, "bad_request", msgBadBody);
   return d;
@@ -126,4 +136,64 @@ route("POST", `${TBL}/rows/query`, explore((req, p) => {
   const q = rowsQuery(body as DbRowsQuery);
   const { schema, table } = req.params;
   return onProject(p, (db) => readRows(db, schema, table, q));
+}));
+
+// --- Writes ---------------------------------------------------------------------
+
+// decodeWith: the body decoded, then its map fields (cellValue, key maps);
+// any Go decoding error is the same 400.
+function decodeWith<T>(req: DemoRequest, fields: Fields, read: (body: Record<string, unknown>) => T): T {
+  const body = decodeBody(req, fields);
+  try {
+    return read(body);
+  } catch (err) {
+    if (err instanceof BodyError) throw httpErr(400, "bad_request", msgBadBody);
+    throw err;
+  }
+}
+
+// A write on the project's database, then what the server notices after it,
+// failed or not. A database that stopped under the request is forgotten.
+async function write<T>(project: string, fn: (db: Db) => Promise<T>): Promise<T> {
+  let out: T;
+  try {
+    out = await onProject(project, fn);
+  } catch (err) {
+    if (err instanceof LostDatabase) await forgetDatabase(project);
+    else if (findProject(project)) await afterWrite(project);
+    throw err;
+  }
+  await afterWrite(project);
+  return out;
+}
+
+route("POST", `${TBL}/rows`, explore((req, p) => {
+  const values = decodeWith(req, { values: "any" }, (b) => valuesMap(b.values));
+  const { schema, table } = req.params;
+  return write(p, (db) => insertRow(db, schema, table, values));
+}));
+
+route("PATCH", `${TBL}/rows`, explore((req, p) => {
+  const { key, set } = decodeWith(req, { key: "any", set: "any" }, (b) => ({ key: stringMap(b.key), set: valuesMap(b.set) }));
+  const { schema, table } = req.params;
+  return write(p, (db) => updateRow(db, schema, table, key, set));
+}));
+
+route("DELETE", `${TBL}/rows`, explore((req, p) => {
+  const keys = decodeWith(req, { keys: "any" }, (b) => keyList(b.keys));
+  if (keys.length === 0) throw httpErr(400, "bad_request", msgNoKeys);
+  checkDeleteKeys(keys);
+  const { schema, table } = req.params;
+  return write(p, (db) => deleteRows(db, schema, table, keys));
+}));
+
+// --- SQL editor -----------------------------------------------------------------
+
+route("POST", `${DB}/query`, explore(async (req, p) => {
+  const body = decodeBody(req, { sql: "string" });
+  const sql = (body.sql as string | undefined) ?? "";
+  checkText(sql);
+  // The text can change the structure even when it fails midway: the
+  // project is read again in every case (write).
+  return write(p, (db) => runSQL(db, sql));
 }));

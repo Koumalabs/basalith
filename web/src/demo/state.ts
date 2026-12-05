@@ -78,10 +78,15 @@ export type DemoAccount = {
 export type DemoProject = {
   name: string;
   createdAt: number;
-  // Size at the load; grows slowly with time (sizeAt).
+  // Size at the load; grows slowly with time (sizeAt). Equal to what the
+  // PGlite seed measures (pg_database_size), so the size shown before the
+  // database is loaded is the one the SQL editor finds afterwards.
   sizeBytes: number;
-  // Bytes per day of growth.
+  // Bytes per day of growth (from an empty database at createdAt).
   growthPerDay: number;
+  // Sizes read from the project's PGlite database (pg.ts syncProject), oldest
+  // first: from the first one on, they are the size (sizeAt).
+  measured: { at: number; bytes: number }[];
   // Average open connections at the busiest hour (connectionsAt).
   peakConnections: number;
   tables: number;
@@ -98,14 +103,19 @@ export type DemoProject = {
   warnings: AccountWarning[];
 };
 
-const MB = 1024 * 1024;
+// pg_database_size of an empty PGlite database, and of each seed once
+// loaded (seed/*.ts, then ANALYZE): a new project starts at EMPTY_DB_BYTES.
+export const EMPTY_DB_BYTES = 7_627_707;
+const SEED_BYTES = { shop: 9_470_479, blog: 8_495_631, analytics: 13_640_207 };
+// The growth that leads from an empty database at its creation to its size now.
+const growth = (bytes: number, ageDays: number) => (bytes - EMPTY_DB_BYTES) / ageDays;
 
 const tableRefs = (...names: string[]): AccountTableRef[] => names.map((table) => ({ schema: "public", table }));
 
 function seedProjects(): DemoProject[] {
   return [
     {
-      name: "shop", createdAt: loadedAt - 142 * DAY, sizeBytes: 412 * MB + 371_712, growthPerDay: 1.9 * MB,
+      name: "shop", createdAt: loadedAt - 142 * DAY, sizeBytes: SEED_BYTES.shop, growthPerDay: growth(SEED_BYTES.shop, 142), measured: [],
       peakConnections: 12, tables: 4, share: 0.56,
       health: { level: "ok", cause: "" },
       accounts: [
@@ -116,7 +126,7 @@ function seedProjects(): DemoProject[] {
       warnings: [],
     },
     {
-      name: "blog", createdAt: loadedAt - 118 * DAY, sizeBytes: 58 * MB + 802_816, growthPerDay: 0.2 * MB,
+      name: "blog", createdAt: loadedAt - 118 * DAY, sizeBytes: SEED_BYTES.blog, growthPerDay: growth(SEED_BYTES.blog, 118), measured: [],
       peakConnections: 4, tables: 3, share: 0.13,
       health: { level: "ok", cause: "" },
       accounts: [],
@@ -131,7 +141,7 @@ function seedProjects(): DemoProject[] {
       ],
     },
     {
-      name: "analytics", createdAt: loadedAt - 74 * DAY, sizeBytes: 2.14 * 1024 * MB, growthPerDay: 31 * MB,
+      name: "analytics", createdAt: loadedAt - 74 * DAY, sizeBytes: SEED_BYTES.analytics, growthPerDay: growth(SEED_BYTES.analytics, 74), measured: [],
       peakConnections: 7, tables: 1, share: 0.31,
       health: { level: "warning", cause: "slow", slowForMs: 26 * MINUTE },
       accounts: [
@@ -143,9 +153,22 @@ function seedProjects(): DemoProject[] {
   ];
 }
 
-// Size of a project at time t (the slow growth of its data).
+// Size of a project at time t: the last size read from its database at or
+// before t, otherwise the slow growth of its data.
 export function sizeAt(p: DemoProject, t: number): number {
-  return Math.max(8 * MB, Math.round(p.sizeBytes + ((t - loadedAt) / DAY) * p.growthPerDay));
+  for (let i = p.measured.length - 1; i >= 0; i--) if (p.measured[i].at <= t) return p.measured[i].bytes;
+  return Math.max(EMPTY_DB_BYTES, Math.round(p.sizeBytes + ((t - loadedAt) / DAY) * p.growthPerDay));
+}
+
+// At most this many sizes are kept per project, one per minute.
+const MAX_MEASURED = 240;
+
+// recordSize: the size read from the project's database now.
+export function recordSize(p: DemoProject, bytes: number, now = Date.now()): void {
+  const last = p.measured.at(-1);
+  if (last && Math.floor(last.at / MINUTE) === Math.floor(now / MINUTE)) p.measured.pop();
+  p.measured.push({ at: now, bytes });
+  if (p.measured.length > MAX_MEASURED) p.measured.shift();
 }
 
 // Average open connections of a project at minute t (daily cycle); none
