@@ -62,6 +62,32 @@ export function copiesFromStdin(sql: string): boolean {
   return /\bcopy\b[^;]*\bfrom\s+stdin\b/i.test(withoutLiterals(sql));
 }
 
+// --- SET SESSION AUTHORIZATION --------------------------------------------------
+//
+// On a real server the editor's session belongs to a role without
+// superuser rights: SET SESSION AUTHORIZATION to any other role is refused.
+// PGlite's session is always authenticated as its superuser, which may: the
+// text is looked at before running (comments put aside, strings kept, since
+// set_config and EXECUTE take them) and answered with Postgres' refusal. A
+// statement built at run time still gets through; it lasts until the end of
+// the request (pg.ts withDatabase puts the session back).
+function withoutComments(sql: string): string {
+  return sql.replace(/('(?:[^']|'')*'|"(?:[^"]|"")*"|(\$[A-Za-z_0-9]*\$)[\s\S]*?\2)|--[^\n]*|\/\*[\s\S]*?\*\//g, (_m, kept: string | undefined) => kept ?? " ");
+}
+const roleName = (raw: string) =>
+  raw.startsWith('"') ? raw.slice(1, -1).replaceAll('""', '"') : raw.startsWith("'") ? raw.slice(1, -1).replaceAll("''", "'") : raw.toLowerCase();
+
+// The role a text asks SET SESSION AUTHORIZATION for (DEFAULT and RESET,
+// which stay on the session's role, excepted), or null.
+export function sessionAuthorizationTarget(sql: string): string | null {
+  const text = withoutComments(sql);
+  const set = /\bset\s+(?:session\s+|local\s+)?session(?:\s+|_)authorization\s*(?:=|\bto\b)?\s*("(?:[^"]|"")*"|'(?:[^']|'')*'|[^\s;'"]+)/i.exec(text);
+  if (set && roleName(set[1]).toLowerCase() !== "default") return roleName(set[1]);
+  const conf = /\bset_config\s*\(\s*'session_authorization'\s*,\s*'((?:[^']|'')*)'/i.exec(text);
+  if (conf) return conf[1].replaceAll("''", "'");
+  return null;
+}
+
 // resolveTypes names each column's type with format_type; if the query fails
 // (the text left its transaction in error), the types stay "oid N".
 async function resolveTypes(db: Db, results: Result[], oids: number[][]): Promise<void> {
@@ -121,6 +147,13 @@ export async function runSQL(db: Db, sql: string, signal?: AbortSignal): Promise
     results: [], truncated: false, elapsedMs: Math.floor(performance.now() - start), error: { message, code: "57014" },
   });
   if (copiesFromStdin(sql)) return stopped(msgTimeout);
+  const role = sessionAuthorizationTarget(sql);
+  if (role !== null) {
+    return {
+      results: [], truncated: false, elapsedMs: Math.floor(performance.now() - start),
+      error: { message: `permission denied to set session authorization "${role}"`, code: "42501" },
+    };
+  }
   let batch: Batch;
   try {
     batch = await db.batch(sql, { signal, timeoutMs: EDITOR_TIMEOUT_MS });

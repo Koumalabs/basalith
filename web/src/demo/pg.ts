@@ -14,8 +14,26 @@
 // worker, PGlite cannot cancel a statement) is forgotten: the next request
 // opens it again from its seed, and the visitor's changes to it are gone.
 // onDatabaseReset tells the demo banner.
+//
+// The session runs under the project's role, as the real explorer's
+// connections do (internal/explorer/sql.go): the role owns the database and
+// every object of the seed, and is no superuser, so CREATE ROLE, ALTER SYSTEM
+// and the like are refused with Postgres' own errors. The accounts of the
+// Accounts page are roles of that database with their rights (syncAccount).
+// What only the server may do (seeding, ANALYZE, account roles, the reads
+// that follow a write) goes through asAdmin, which the visitor's requests
+// never reach. PGlite's single session is always authenticated as the
+// bootstrap superuser, so SET SESSION AUTHORIZATION could climb back: the
+// editor refuses it (sql.ts), and every request ends by putting the session
+// back under the project's role.
+//
+// At most MAX_OPEN databases stay open (each holds a PGlite heap of tens of
+// MB, a phone tab would not survive many): opening another closes the least
+// recently used. A closed database comes back from its seed (empty for a
+// database created in the demo) like one ended by Stop: if the visitor had
+// changed it, the banner says so.
 import { inProcess, inWorker, workersAvailable, type Db } from "./db";
-import { findProject, onProjectDeleted, recordSize, type DemoProject } from "./state";
+import { findProject, onProjectDeleted, recordSize, type DemoAccount, type DemoProject } from "./state";
 
 export type { Db };
 export type SeedName = "shop" | "blog" | "analytics";
@@ -28,9 +46,17 @@ type Entry = {
   // Tail of the requests of this database: each waits for the previous one.
   tail: Promise<unknown>;
   dropped: boolean;
-  // Ended under a request (closed by Stop, the timeout or a crash).
+  // Ended under a request (closed by Stop, the timeout, a crash, or to free
+  // memory).
   ended?: boolean;
+  // Written to (rows, the SQL editor) since it opened.
+  changed?: boolean;
 };
+
+// Databases kept open at once; dbs is in order of use, least recent first.
+export const MAX_OPEN = 2;
+// PGlite's bootstrap superuser, the session's authenticated user.
+const ADMIN = "postgres";
 
 const SEEDS: readonly SeedName[] = ["shop", "blog", "analytics"];
 const dbs = new Map<string, Entry>();
@@ -64,18 +90,27 @@ async function engine(): Promise<Db> {
 
 async function open(name: string, entry: Entry): Promise<Db> {
   const db = await engine();
+  const role = ident(name);
+  // engine.Create: the project's role, LOGIN and nothing more, owns its
+  // database (and so the public schema, owned by pg_database_owner).
+  await db.exec(`CREATE ROLE ${role} WITH LOGIN; ALTER DATABASE ${ident(ADMIN)} OWNER TO ${role}`);
   if (entry.seed) {
+    // Created by the project's role: every object of the seed is its own.
+    await db.exec(`SET SESSION AUTHORIZATION ${role}`);
     await db.exec(await seedSQL(entry.seed));
+    await db.exec(`SET SESSION AUTHORIZATION ${ident(ADMIN)}`);
     await publicGrants(db, findProject(name));
     // reltuples: the row estimates the Tables page and the editor show.
     await db.exec("ANALYZE");
   }
+  for (const a of findProject(name)?.accounts ?? []) await applyAccount(db, name, a);
+  await syncProject(name, db);
+  await db.exec(`SET SESSION AUTHORIZATION ${role}`);
   if (entry.dropped) {
     await db.close();
     throw new Error(`database ${name} was dropped while it opened`);
   }
   entry.db = db;
-  await syncProject(name, db);
   return db;
 }
 
@@ -89,20 +124,46 @@ async function publicGrants(db: Db, p: DemoProject | undefined): Promise<void> {
   }
 }
 
+// The entry of the database of name, created (open started) on first use, and
+// marked as the most recently used; opening one more than MAX_OPEN closes the
+// least recently used.
+function entryOf(name: string): Entry {
+  const e = dbs.get(name);
+  if (e) {
+    dbs.delete(name);
+    dbs.set(name, e);
+    return e;
+  }
+  const entry = { seed: asSeed(name), tail: Promise.resolve(), dropped: false } as Entry;
+  entry.ready = open(name, entry);
+  // A failed open is not kept: the next request tries again.
+  entry.ready.catch(() => {
+    if (dbs.get(name) === entry) dbs.delete(name);
+  });
+  dbs.set(name, entry);
+  for (const [other, o] of dbs) {
+    if (dbs.size <= MAX_OPEN) break;
+    if (other !== name) evict(other, o);
+  }
+  return entry;
+}
+
+// Closes the database of name to free memory, once the requests already
+// queued on it are done; the next request opens it again from its seed.
+function evict(name: string, e: Entry): void {
+  dbs.delete(name);
+  e.tail = e.tail.then(async () => {
+    if (e.ended) return;
+    e.ended = true;
+    const db = await e.ready.catch(() => null);
+    await db?.close().catch(() => undefined);
+    if (e.changed) for (const f of resetListeners) f(name, e.seed, "memory");
+  });
+}
+
 // The database of project name, created (and seeded) on first use.
 export function ensureDatabase(name: string): Promise<Db> {
-  let e = dbs.get(name);
-  if (!e) {
-    const entry = { seed: asSeed(name), tail: Promise.resolve(), dropped: false } as Entry;
-    entry.ready = open(name, entry);
-    // A failed open is not kept: the next request tries again.
-    entry.ready.catch(() => {
-      if (dbs.get(name) === entry) dbs.delete(name);
-    });
-    dbs.set(name, entry);
-    e = entry;
-  }
-  return e.ready;
+  return entryOf(name).ready;
 }
 
 // True once the database of name is open (no load is started).
@@ -127,14 +188,16 @@ export async function dropDatabase(name: string): Promise<void> {
   await e.db?.close();
 }
 
-// Runs fn with the database of name to itself, then ends any transaction fn
-// left open and resets the session (search_path, temporary tables...).
-export async function withDatabase<T>(name: string, fn: (db: Db) => Promise<T>): Promise<T> {
-  const db = await ensureDatabase(name);
-  const e = dbs.get(name)!;
+// Runs fn with the database of name to itself, under the project's role, then
+// ends any transaction fn left open and resets the session (search_path,
+// temporary tables...), back under the project's role whatever fn did.
+export function withDatabase<T>(name: string, fn: (db: Db) => Promise<T>): Promise<T> {
+  const e = entryOf(name);
   const run = e.tail.then(async (): Promise<T> => {
-    // Ended by a request queued before this one: opened again from the seed.
+    // Ended by a request queued before this one, or closed to free memory:
+    // opened again from the seed.
     if (e.ended) return withDatabase(name, fn);
+    const db = await e.ready;
     try {
       return await fn(db);
     } finally {
@@ -145,11 +208,21 @@ export async function withDatabase<T>(name: string, fn: (db: Db) => Promise<T>):
       if (!db.closed) {
         await db.exec("ROLLBACK").catch(() => undefined);
         await db.exec("DISCARD ALL").catch(() => undefined);
+        await db.exec(`SET SESSION AUTHORIZATION ${ident(name)}`).catch(() => undefined);
       }
     }
   });
   e.tail = run.catch(() => undefined);
   return run;
+}
+
+// withDatabase as the server itself (PGlite's superuser): for the demo API's
+// own work, never for a visitor's statement.
+function asAdmin<T>(name: string, fn: (db: Db) => Promise<T>): Promise<T> {
+  return withDatabase(name, async (db) => {
+    await db.exec(`SET SESSION AUTHORIZATION ${ident(ADMIN)}`);
+    return fn(db);
+  });
 }
 
 // pgx.Identifier.Sanitize: double quotes, inner quotes doubled, NUL removed.
@@ -196,8 +269,10 @@ SELECT pg_catalog.quote_ident(s.schemaname::text) || '.' || pg_catalog.quote_ide
 // After a write (rows or SQL editor), once its session is closed: what the
 // server would notice (row estimates, then table count, relations and size).
 export function afterWrite(name: string): Promise<void> {
-  if (!dbs.get(name)?.db) return Promise.resolve();
-  return withDatabase(name, async (db) => {
+  const e = dbs.get(name);
+  if (!e?.db) return Promise.resolve();
+  e.changed = true;
+  return asAdmin(name, async (db) => {
     await autoAnalyze(db);
     await syncProject(name, db);
   });
@@ -214,7 +289,9 @@ export async function forgetDatabase(name: string): Promise<void> {
 
 // --- Databases ended under a request --------------------------------------------
 
-type ResetListener = (name: string, seed: SeedName | null) => void;
+// why: "stop" for a database ended under a request, "memory" for one closed
+// to keep MAX_OPEN open (only told when the visitor had written to it).
+type ResetListener = (name: string, seed: SeedName | null, why: "stop" | "memory") => void;
 const resetListeners = new Set<ResetListener>();
 
 // Called when the database of a project was ended (Stop, timeout, crash) and
@@ -228,7 +305,7 @@ function ended(name: string, e: Entry): void {
   if (e.ended) return;
   e.ended = true;
   if (dbs.get(name) === e) dbs.delete(name);
-  for (const f of resetListeners) f(name, e.seed);
+  for (const f of resetListeners) f(name, e.seed, "stop");
 }
 
 onProjectDeleted((name) => void dropDatabase(name));
@@ -245,5 +322,94 @@ export async function resetDatabases(): Promise<void> {
 export async function revokePublic(name: string, object: string, privileges: string[]): Promise<void> {
   if (!dbs.has(name)) return; // opening counts: wait for it
   const [schema, table] = object.split(".");
-  await withDatabase(name, (db) => db.exec(`REVOKE ${privileges.join(", ")} ON ${ident(schema)}.${ident(table)} FROM PUBLIC`));
+  await asAdmin(name, (db) => db.exec(`REVOKE ${privileges.join(", ")} ON ${ident(schema)}.${ident(table)} FROM PUBLIC`));
+}
+
+// --- Accounts as roles ----------------------------------------------------------
+
+const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+// The account a of project as a role of its open database (created, or
+// changed: its rights set again), or the role dropped when a is null. A
+// database not open yet creates its accounts when it opens.
+export async function syncAccount(project: string, name: string, a: DemoAccount | null): Promise<void> {
+  if (!dbs.has(project)) return; // opening counts: wait for it
+  await asAdmin(project, async (db) => {
+    if (a) return applyAccount(db, project, a);
+    const role = ident(`${project}.${name}`);
+    if (await roleExists(db, `${project}.${name}`)) await db.exec(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+  });
+}
+
+async function roleExists(db: Db, role: string): Promise<boolean> {
+  return (await db.query("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1", [role])).rows.length > 0;
+}
+
+// engine.CreateAccount and grantAccount, as superuser on the session: the
+// role (accountRoleSQL), its marker, CONNECT, then the rights of its preset on
+// what the project covers (its schemas, tables, views and sequences, not those
+// of an extension), and the owner's default privileges for Read and Write.
+async function applyAccount(db: Db, project: string, a: DemoAccount): Promise<void> {
+  const name = `${project}.${a.name}`;
+  const id = ident(name);
+  const owner = ident(project);
+  const attrs = `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT ${a.connLimit}`;
+  const stmts: string[] = [];
+  if (await roleExists(db, name)) stmts.push(`DROP OWNED BY ${id}`, `ALTER ROLE ${id} WITH ${attrs}`);
+  else stmts.push(`CREATE ROLE ${id} ${attrs}`);
+  stmts.push(
+    `COMMENT ON ROLE ${id} IS ${lit(`basalith-account:v2:${project}:${a.preset}`)}`,
+    `GRANT CONNECT ON DATABASE ${ident(ADMIN)} TO ${id}`,
+  );
+  const cov = await coverage(db);
+  if (a.preset === "custom") {
+    const schemas = new Set<string>();
+    const insert = new Set<string>();
+    for (const t of a.tables) {
+      const privs = (["select", "insert", "update", "delete"] as const).filter((k) => t[k]).map((k) => k.toUpperCase());
+      stmts.push(`GRANT ${privs.join(", ")} ON TABLE ${ident(t.schema, t.table)} TO ${id}`);
+      schemas.add(t.schema);
+      if (t.insert) insert.add(ident(t.schema, t.table));
+    }
+    for (const s of schemas) stmts.push(`GRANT USAGE ON SCHEMA ${ident(s)} TO ${id}`);
+    for (const q of cov.sequences) if (q.table && insert.has(q.table)) stmts.push(`GRANT USAGE, SELECT ON SEQUENCE ${q.name} TO ${id}`);
+  } else {
+    const write = a.preset === "write";
+    const tbl = write ? "SELECT, INSERT, UPDATE, DELETE" : "SELECT";
+    const seq = write ? "SELECT, USAGE" : "SELECT";
+    for (const s of cov.schemas) stmts.push(`GRANT USAGE ON SCHEMA ${s} TO ${id}`);
+    for (const t of cov.tables) stmts.push(`GRANT ${tbl} ON TABLE ${t} TO ${id}`);
+    for (const q of cov.sequences) stmts.push(`GRANT ${seq} ON SEQUENCE ${q.name} TO ${id}`);
+    stmts.push(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT ${tbl} ON TABLES TO ${id}`,
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT ${seq} ON SEQUENCES TO ${id}`,
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT USAGE ON SCHEMAS TO ${id}`,
+    );
+  }
+  await db.exec(stmts.join(";\n"));
+}
+
+// What an account can cover (engine's readCoverage, simplified): the schemas
+// and relations outside the system ones and extensions, quoted; each sequence
+// with the table that owns it, if any.
+async function coverage(db: Db): Promise<{ schemas: string[]; tables: string[]; sequences: { name: string; table: string | null }[] }> {
+  const user = `n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'`;
+  const notExt = (cls: string, oid: string) =>
+    `NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = '${cls}'::pg_catalog.regclass AND d.objid = ${oid} AND d.deptype = 'e')`;
+  const schemas = await db.query<{ n: string }>(`
+SELECT pg_catalog.quote_ident(n.nspname) AS n FROM pg_catalog.pg_namespace n
+ WHERE ${user} AND ${notExt("pg_catalog.pg_namespace", "n.oid")} ORDER BY 1`);
+  const rels = await db.query<{ n: string; kind: string; owner: string | null }>(`
+SELECT pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname) AS n, c.relkind::text AS kind,
+       (SELECT pg_catalog.quote_ident(tn.nspname) || '.' || pg_catalog.quote_ident(t.relname)
+          FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_class t ON t.oid = d.refobjid JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
+         WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+           AND d.deptype IN ('a', 'i') LIMIT 1) AS owner
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND ${user} AND ${notExt("pg_catalog.pg_class", "c.oid")} ORDER BY 1`);
+  return {
+    schemas: schemas.rows.map((r) => r.n),
+    tables: rels.rows.filter((r) => r.kind !== "S").map((r) => r.n),
+    sequences: rels.rows.filter((r) => r.kind === "S").map((r) => ({ name: r.n, table: r.owner })),
+  };
 }

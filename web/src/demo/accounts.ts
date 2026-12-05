@@ -15,7 +15,7 @@ import type {
   UpdatedAccount,
 } from "../api-types";
 import { decodeStrict, type Decoded, type Fields } from "./decode";
-import { revokePublic } from "./pg";
+import { revokePublic, syncAccount } from "./pg";
 import { generatePassword, invalidRequest, isResponse, pathProject, poolerURL } from "./projects";
 import { fail, noContent, ok, route, type DemoRequest, type DemoResponse } from "./router";
 import { MIGRATE_SUFFIX, type DemoAccount, type DemoProject } from "./state";
@@ -143,7 +143,7 @@ route("GET", PATH, (req) => {
   return ok(accountsList(p));
 });
 
-route("POST", PATH, (req) => {
+route("POST", PATH, async (req) => {
   const name = req.params.name;
   const p = pathProject(req);
   if (isResponse(p) && p.status === 400) return p;
@@ -169,11 +169,13 @@ route("POST", PATH, (req) => {
     connLimit: spec.connLimit, openConnections: 0, createdAt: Date.now(),
   };
   p.accounts.push(a);
+  // The role in the database, if it is open (otherwise when it opens).
+  await syncAccount(p.name, acct, a);
   const body: CreatedAccount = { credentials: accountCredentials(p.name, acct, generatePassword()), account: accountBody(p, a) };
   return { status: 201, body };
 });
 
-route("PUT", `${PATH}/{account}`, (req) => {
+route("PUT", `${PATH}/{account}`, async (req) => {
   const x = pathAccount(req);
   if (isResponse(x) && x.status === 400) return x;
   const d = decodeStrict(req.body, specFields);
@@ -193,6 +195,7 @@ route("PUT", `${PATH}/{account}`, (req) => {
   a.tables = spec.preset === "custom" ? spec.tables : [];
   a.connLimit = spec.connLimit;
   a.openConnections = Math.min(a.openConnections, a.connLimit);
+  await syncAccount(x.p.name, a.name, a);
   const body: UpdatedAccount = { account: accountBody(x.p, a) };
   return ok(body);
 });
@@ -208,7 +211,7 @@ route("POST", `${PATH}/{account}/reset-password`, (req) => {
   return ok(body);
 });
 
-route("DELETE", `${PATH}/{account}`, (req) => {
+route("DELETE", `${PATH}/{account}`, async (req) => {
   const x = pathAccount(req);
   if (isResponse(x) && x.status === 400) return x;
   const d = decodeStrict(req.body, { confirm: "string" });
@@ -219,6 +222,7 @@ route("DELETE", `${PATH}/{account}`, (req) => {
   const role = `${x.p.name}.${x.name}`;
   if (i < 0) return fail(404, "account_not_found", `delete account ${q(role)}: account not found: ${q(role)}`);
   x.p.accounts.splice(i, 1);
+  await syncAccount(x.p.name, x.name, null);
   return noContent();
 });
 

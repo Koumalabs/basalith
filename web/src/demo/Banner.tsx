@@ -3,12 +3,16 @@ import { onDatabaseReset } from "./pg";
 
 // One line above the console: this is a demo, and where to get the real one.
 // Its height is --demo-banner-h (demo.css), which the console's box subtracts.
-// When a project's database had to be reloaded to stop a query (pg.ts), the
-// line says so until dismissed: the visitor's changes there are gone.
+// When a project's database had to be reloaded to stop a query, or was closed
+// to free memory after the visitor wrote to it (pg.ts), the line says so until
+// dismissed: the visitor's changes there are gone.
 export function Banner() {
   const [reset, setReset] = useState<string | null>(null);
-  useEffect(() => onDatabaseReset((name, seed) => {
-    setReset(`The ${name} database went back to ${seed ? "its starting data" : "empty"} to stop the query: your changes to it are gone.`);
+  useEffect(() => onDatabaseReset((name, seed, why) => {
+    const back = seed ? "its starting data" : "empty";
+    setReset(why === "stop"
+      ? `The ${name} database went back to ${back} to stop the query: your changes to it are gone.`
+      : `The demo keeps two databases open: ${name} was closed and went back to ${back}, your changes to it are gone.`);
   }), []);
 
   return (
