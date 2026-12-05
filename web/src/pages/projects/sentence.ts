@@ -1,5 +1,5 @@
 import type { Project, ServerInfo, StatusBase, StatusLevel, StatusReason } from "../../api-types";
-import { formatElapsed, formatMs, formatRatio, formatSize } from "../../format";
+import { formatElapsed, formatMs, formatRatio, formatSize, formatServerClock } from "../../format";
 import { causeTarget, watchList } from "./rank";
 
 // What a struggling database is doing, from its cause.
@@ -124,6 +124,6 @@ export function headerLine(projects: Project[], server: ServerInfo): string {
   const n = projects.length;
   if (n === 0) return "No databases yet";
   const total = formatSize(projects.reduce((s, p) => s + p.sizeBytes, 0));
-  const backups = server.backupsEnabled ? `backed up every night at ${server.backupTime}` : "backups turned off";
+  const backups = server.backupsEnabled ? `backed up every night at ${formatServerClock(server.backupTime, server.utcOffsetMinutes)}` : "backups turned off";
   return `${count(n)}, ${total} in total, ${backups}`;
 }

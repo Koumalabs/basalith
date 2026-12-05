@@ -34,3 +34,13 @@ func TestServer_BackupTime(t *testing.T) {
 	require.Equal(t, 200, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"backupTime":"03:00"`)
 }
+
+func TestServer_UTCOffset(t *testing.T) {
+	e := newPEnv(t)
+	prev := utcOffsetMinutes
+	t.Cleanup(func() { utcOffsetMinutes = prev })
+	utcOffsetMinutes = func() int { return 60 }
+	w := e.call("GET", "/api/v1/server", "")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"utcOffsetMinutes":60`)
+}

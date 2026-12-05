@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { api, ApiError } from "../../api";
 import type { ProjectBackups } from "../../api-types";
-import { formatBackupDate, formatSize } from "../../format";
+import { formatBackupDate, formatSize, formatServerClock } from "../../format";
 import { Button, Callout, Card, PageError, Table, Td, Th } from "../../ui";
 import { BasePage } from "./BasePage";
 import CopyButton from "./CopyButton";
@@ -56,7 +56,7 @@ function BackupsView({ name }: { name: string }) {
       {data && server && (
         <>
           {data.enabled ? (
-            <p className="mt-0 mb-2.5 text-t2">{`Every night at ${server.backupTime} · kept ${data.retentionDays} ${data.retentionDays === 1 ? "day" : "days"}`}</p>
+            <p className="mt-0 mb-2.5 text-t2">{`Every night at ${formatServerClock(server.backupTime, server.utcOffsetMinutes)} · kept ${data.retentionDays} ${data.retentionDays === 1 ? "day" : "days"}`}</p>
           ) : (
             <Callout tone="warn" role="note" title="Backups are off" className="my-3.5">
               <span className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -68,7 +68,7 @@ function BackupsView({ name }: { name: string }) {
           {data.backups.length === 0 ? (
             <p className="m-0 text-t2">
               {data.enabled
-                ? `No backups yet. The first one runs tonight at ${server.backupTime}.`
+                ? `No backups yet. The first one runs tonight at ${formatServerClock(server.backupTime, server.utcOffsetMinutes)}.`
                 : "No backups yet."}
             </p>
           ) : (

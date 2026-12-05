@@ -116,6 +116,14 @@ No version has been published yet. This is what the repository contains.
   that a `.path` unit starts when the console sends a request are inactive
   between two requests, by design. They showed a red "Stopped" badge; they are
   now shown like the services a timer starts.
+- **Backup time in the browser's time**: the console showed the nightly backup
+  time in server time next to backup dates in browser time, so a visitor in
+  another time zone saw two clocks on one page. `GET /api/v1/server` now
+  gives `utcOffsetMinutes`, and the console shows "04:00 your time (03:00
+  server time)" when the clocks differ. Security updates still say
+  "(server time)".
+- **Narrow screens**: the Accounts table scrolls instead of breaking names
+  mid-word, and the Domain page wraps its values instead of cutting them.
 
 ### Changed (Basalith in English, step 4)
 

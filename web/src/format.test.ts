@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAgo, formatBackupDate, formatCalendarDate, formatDateTime, formatDay, formatInt, formatNumber, LOCALE, formatClock, formatDuration, formatElapsed, formatMs, formatPercent, formatRatio, formatSince, formatSize, isBackupStale } from "./format";
+import { formatAgo, formatBackupDate, formatCalendarDate, formatDateTime, formatDay, formatInt, formatNumber, LOCALE, formatClock, formatDuration, formatElapsed, formatMs, formatPercent, formatRatio, formatServerClock, formatSince, formatSize, isBackupStale } from "./format";
 
 describe("formatSize", () => {
   const table: [number, string][] = [
@@ -133,5 +133,21 @@ describe("formatCalendarDate", () => {
     expect(formatCalendarDate(2099, 2, 12)).toBe("Feb 12, 2099");
     expect(formatCalendarDate(2026, 12, 31)).toBe("Dec 31, 2026");
     expect(formatCalendarDate(2027, 1, 1)).toBe("Jan 1, 2027");
+  });
+});
+
+describe("formatServerClock", () => {
+  it("same clock as the browser, or offset unknown: the time alone", () => {
+    expect(formatServerClock("03:00", 60, 60)).toBe("03:00");
+    expect(formatServerClock("03:00", undefined, 60)).toBe("03:00");
+  });
+  it("another clock: browser time first, server time in brackets", () => {
+    expect(formatServerClock("03:00", 0, 60)).toBe("04:00 your time (03:00 server time)");
+    expect(formatServerClock("03:00", 0, -300)).toBe("22:00 your time (03:00 server time)");
+    expect(formatServerClock("23:30", -240, 330)).toBe("09:00 your time (23:30 server time)");
+  });
+  it("a value that is not HH:MM is shown as it is", () => {
+    expect(formatServerClock("", 0, 60)).toBe("");
+    expect(formatServerClock("3h", 0, 60)).toBe("3h");
   });
 });

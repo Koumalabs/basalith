@@ -76,7 +76,7 @@ export function serverInfo(now = Date.now()): ServerInfo {
     backupDir: SERVER.backupDir,
     backupRetentionDays: SERVER.backupRetentionDays,
     backupsEnabled: state.modules.backups,
-    backupTime: SERVER.backupTime,
+    backupTime: SERVER.backupTime, utcOffsetMinutes: 0,
     certificate: certificate(),
   };
 }

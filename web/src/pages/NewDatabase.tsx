@@ -7,6 +7,7 @@ import { ConnVariables, DirectView, OrmGuideView, ServerCertificate } from "../c
 import { refreshBases } from "../layout/baseList";
 import type { Orm } from "../snippets";
 import { Button, Callout, ChoiceCard, Input, PageError, Sheet, Steps, buttonClass } from "../ui";
+import { formatServerClock } from "../format";
 
 export const NAME_RE = /^[a-z][a-z0-9_]{0,40}$/;
 
@@ -199,7 +200,7 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
               [
                 "Backups",
                 server
-                  ? server.backupsEnabled ? `every night around ${server.backupTime}` : "not backed up: Backups module turned off"
+                  ? server.backupsEnabled ? `every night around ${formatServerClock(server.backupTime, server.utcOffsetMinutes)}` : "not backed up: Backups module turned off"
                   : "…",
               ],
             ].map(([k, v]) => (

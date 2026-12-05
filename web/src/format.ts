@@ -122,6 +122,20 @@ export function formatClock(iso: string): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// A schedule the server keeps in its own time (HH:MM, e.g. the nightly backup),
+// shown next to dates in browser time: browser time first, server time in
+// brackets when the two clocks differ. Offsets in minutes east of UTC;
+// serverOffset undefined (older server): the time alone.
+export function formatServerClock(hhmm: string, serverOffset: number | undefined,
+  browserOffset: number = -new Date().getTimezoneOffset()): string {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!m || serverOffset === undefined || serverOffset === browserOffset) return hhmm;
+  const day = 24 * 60;
+  const t = (((Number(m[1]) * 60 + Number(m[2]) - serverOffset + browserOffset) % day) + day) % day;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(t / 60))}:${pad(t % 60)} your time (${hhmm} server time)`;
+}
+
 // Elapsed time, for "for …": "18 min", "2 h 19 min", "2 h", "3 d".
 // Rounded down.
 export function formatElapsed(ms: number): string {

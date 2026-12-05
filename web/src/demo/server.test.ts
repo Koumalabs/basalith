@@ -38,7 +38,7 @@ test("GET server: the fictional server", async () => {
   const { body } = await get<ServerInfo>("/api/v1/server");
   expect(body).toMatchObject({
     publicHost: "db.example.com", poolerPort: 6432, poolerTLS: true, postgresVersion: "18.7", maxConnections: 120,
-    backupsEnabled: true, backupTime: "03:00", backupRetentionDays: 14, certificate: { mode: "letsencrypt" },
+    backupsEnabled: true, backupTime: "03:00", utcOffsetMinutes: 0, backupRetentionDays: 14, certificate: { mode: "letsencrypt" },
   });
   expect(Date.parse(body.certificate.notAfter!)).toBeGreaterThan(Date.now() + 30 * 86400_000);
   expect(body.cpuPercent).toBeGreaterThan(0);

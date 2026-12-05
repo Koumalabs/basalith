@@ -1,6 +1,13 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
+
+// utcOffsetMinutes: offset of the server's local time (the clock of its
+// systemd timers) from UTC, in minutes. A variable for tests.
+var utcOffsetMinutes = func() int { _, off := time.Now().Zone(); return off / 60 }
 
 type serverBody struct {
 	PublicHost      string   `json:"publicHost"`
@@ -17,7 +24,9 @@ type serverBody struct {
 	BackupDays      int      `json:"backupRetentionDays"`
 	BackupsEnabled  bool     `json:"backupsEnabled"`
 	BackupTime      string   `json:"backupTime"`
-	Certificate     CertInfo `json:"certificate"`
+	// UTCOffsetMinutes: the console shows server-time schedules in the browser's time.
+	UTCOffsetMinutes int      `json:"utcOffsetMinutes"`
+	Certificate      CertInfo `json:"certificate"`
 }
 
 func (s *server) getServer(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +42,7 @@ func (s *server) getServer(w http.ResponseWriter, r *http.Request) {
 		MaxConnections: info.MaxConnections, VercelRegion: s.d.VercelRegion,
 		BackupDir: s.d.BackupDir, BackupDays: s.d.BackupRetentionDays,
 		BackupsEnabled: s.d.BackupsEnabled, BackupTime: s.d.BackupTime,
+		UTCOffsetMinutes: utcOffsetMinutes(),
 	}
 	if s.d.CertStatus != nil {
 		b.Certificate = s.d.CertStatus(r.Context())

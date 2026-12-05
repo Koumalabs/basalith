@@ -422,7 +422,7 @@ function AccountsView({ name }: { name: string }) {
       )}
       {data && (
         <div className="mt-2 overflow-x-auto rounded-md border border-line-2 bg-surface">
-          <Table aria-label="Accounts">
+          <Table aria-label="Accounts" className="min-w-[640px]">
             <thead>
               <tr>
                 <Th>Name</Th>

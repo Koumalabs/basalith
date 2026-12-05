@@ -153,10 +153,11 @@ describe("surfaces", () => {
   });
 
   // Finding from task 4: the cut value is readable in full on hover, with an ellipsis.
-  it("KeyValue: value cut with an ellipsis and readable in full (title)", () => {
+  it("KeyValue: value cut with an ellipsis from sm, wrapped on narrow screens, readable in full (title)", () => {
     render(<KeyValue rows={[{ k: "Host", v: "db.example.com", action: <button>Copy</button> }, { k: "Port", v: <b>6432</b> }]} />);
     const v = screen.getByText("db.example.com");
-    expect(v).toHaveClass("truncate");
+    expect(v).toHaveClass("sm:truncate", "[overflow-wrap:anywhere]");
+    expect(v).not.toHaveClass("truncate");
     expect(v).toHaveAttribute("title", "db.example.com");
     // The cell (flex) cuts nothing: the inner element carries the ellipsis.
     expect(v.parentElement).toHaveClass("min-w-0");

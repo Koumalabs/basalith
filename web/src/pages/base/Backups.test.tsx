@@ -5,7 +5,7 @@ import Backups from "./Backups";
 import { legacyClasses } from "../../testkit/legacy";
 import { json, renderRoute, UNKNOWN_BASE } from "./testkit";
 
-const server = { publicHost: "db.exemple.fr", poolerPort: 6543, backupTime: "02:30", backupsEnabled: true };
+let server: Record<string, unknown> = { publicHost: "db.exemple.fr", poolerPort: 6543, backupTime: "02:30", backupsEnabled: true };
 const two = {
   backups: [
     { file: "monapp-20261114T023000Z.dump", at: "2026-11-14T02:30:00Z", sizeBytes: 3 * 1024 * 1024 },
@@ -72,6 +72,19 @@ describe("Backups", () => {
     mockFetch();
     page();
     expect(await screen.findByText("Every night at 02:30 · kept 7 days")).toBeInTheDocument();
+  });
+
+  it("policy: a server on another clock shows the browser's time first", async () => {
+    const browser = -new Date().getTimezoneOffset();
+    const before = server;
+    server = { ...server, utcOffsetMinutes: browser + 60 };
+    try {
+      mockFetch();
+      page();
+      expect(await screen.findByText("Every night at 01:30 your time (02:30 server time) · kept 7 days")).toBeInTheDocument();
+    } finally {
+      server = before;
+    }
   });
 
   it.each([

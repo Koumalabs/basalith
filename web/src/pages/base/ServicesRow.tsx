@@ -1,5 +1,6 @@
 import type { ServerInfo } from "../../api-types";
 import { Dot } from "../../ui";
+import { formatServerClock } from "../../format";
 
 const DAY = 24 * 60 * 60 * 1000;
 // Below this, the certificate dot turns amber.
@@ -29,7 +30,7 @@ export default function ServicesRow({ server, now }: { server: ServerInfo; now: 
     { key: "Certificate", ...certificate(server.certificate, now) },
     {
       key: "Backups",
-      text: server.backupsEnabled ? `Backups every night at ${server.backupTime}` : "Backups are off",
+      text: server.backupsEnabled ? `Backups every night at ${formatServerClock(server.backupTime, server.utcOffsetMinutes)}` : "Backups are off",
       dot: server.backupsEnabled ? "ok" : "warn",
     },
   ];

@@ -28,6 +28,8 @@ export type ServerInfo = {
   backupRetentionDays: number;
   backupsEnabled: boolean;
   backupTime: string;
+  // Server time minus UTC, in minutes (absent from older servers).
+  utcOffsetMinutes?: number;
   certificate: { mode: CertMode; notAfter: string | null; fingerprint?: string };
 };
 

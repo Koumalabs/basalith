@@ -51,8 +51,10 @@ export function KeyValue({
   rows: { k: ReactNode; v: ReactNode; action?: ReactNode }[];
   className?: string;
 }) {
+  // Narrow screens: the label takes its own width and the value wraps
+  // instead of being cut; from sm, a 140px label and an ellipsis.
   return (
-    <div className={cn("grid grid-cols-[140px_1fr_auto] overflow-hidden rounded-md border border-line-2", className)}>
+    <div className={cn("grid grid-cols-[auto_minmax(0,1fr)_auto] sm:grid-cols-[140px_minmax(0,1fr)_auto] overflow-hidden rounded-md border border-line-2", className)}>
       {rows.map((r, i) => {
         const last = i === rows.length - 1;
         const cell = cn("flex items-center px-3 py-[9px]", !last && "border-b border-line");
@@ -61,7 +63,7 @@ export function KeyValue({
             <div className={cn(cell, "bg-bg-alt text-t2")}>{r.k}</div>
             {/* The cell is flex: the ellipsis goes on the inner element, readable in full on hover. */}
             <div className={cn(cell, "min-w-0 font-mono text-[12px]")}>
-              <span className="min-w-0 truncate" title={typeof r.v === "string" || typeof r.v === "number" ? String(r.v) : undefined}>
+              <span className="min-w-0 [overflow-wrap:anywhere] sm:truncate" title={typeof r.v === "string" || typeof r.v === "number" ? String(r.v) : undefined}>
                 {r.v}
               </span>
             </div>

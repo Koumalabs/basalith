@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Activity, Archive, ChevronRight, Database, OctagonAlert, Plug, Snail, SquareTerminal, Table2, TriangleAlert, Users } from "lucide-react";
 import { Link, useParams } from "react-router";
 import type { BaseHealth, ErrorSummary, PeriodQuery, Project as ProjectT, ServerInfo, StatusRange } from "../api-types";
-import { formatAgo, formatBackupDate, formatElapsed, formatInt, formatMs, formatRatio, formatSize, isBackupStale } from "../format";
+import { formatAgo, formatBackupDate, formatElapsed, formatInt, formatMs, formatRatio, formatSize, isBackupStale, formatServerClock } from "../format";
 import { ActivityCharts, RangeSwitch } from "./base/ActivityCharts";
 import { BasePage, baseAddress, Unavailable } from "./base/BasePage";
 import CopyButton from "./base/CopyButton";
@@ -105,7 +105,7 @@ function Facts({ project, server, health, now }: { project: ProjectT; server: Se
           ) : server.backupsEnabled ? (
             <>
               <span className={cn(late && "text-warn")}>No backup</span>
-              <p className={DETAIL}>{`The first one runs tonight at ${server.backupTime}.`}</p>
+              <p className={DETAIL}>{`The first one runs tonight at ${formatServerClock(server.backupTime, server.utcOffsetMinutes)}.`}</p>
             </>
           ) : (
             <span className="text-warn">Backups turned off</span>
