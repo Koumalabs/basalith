@@ -124,7 +124,7 @@ only. The documentation and the scripts are in English too.
   version tag once published): install it first, it converts the old files,
   units and keys, the kept copy included. You can also rename the keys of the
   kept copy by hand (see "The server still has French names" in
-  [`docs/troubleshooting.md`](docs/troubleshooting.md#the-server-still-has-french-names)).
+  [the troubleshooting pages](https://basalith.dev/docs/troubleshooting/installation-steps/#the-server-still-has-french-names)).
   The old console request folders under `/run/basalith` do not block. During
   `basalith upgrade --file`, the old binary takes its backups, the new one
   refuses, and the old binary rolls back to itself: the server keeps running.
@@ -476,4 +476,4 @@ that quote a renamed command, flag, path or unit.
   `sudo basalith upgrade --version vX.Y.Z --allow-downgrade`, which removes
   these units itself. To put a version that knows the modules back from the
   old binary: `sudo basalith upgrade --allow-unhealthy`. Details in
-  [`docs/troubleshooting.md`](docs/troubleshooting.md).
+  [the troubleshooting pages](https://basalith.dev/docs/troubleshooting/).

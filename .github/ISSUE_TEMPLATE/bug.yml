@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before you report: read `docs/troubleshooting.md` again, which explains the installer's messages.
+        Before you report: read the troubleshooting pages again (https://basalith.dev/docs/troubleshooting/), which explain the installer's messages.
         **Do not report a security vulnerability here**: see `SECURITY.md`.
   - type: input
     id: version

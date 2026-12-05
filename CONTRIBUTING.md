@@ -47,7 +47,9 @@ The interface is in `web/` (`npm ci`, `npm run lint`, `npm test`).
   test.
 - **An installer error message says three things**: what happened, what to
   do, where the log is. If you add or change a message, update
-  [`docs/troubleshooting.md`](docs/troubleshooting.md).
+  the [troubleshooting pages](https://basalith.dev/docs/troubleshooting/) (`site/src/content/docs/docs/troubleshooting/`).
+- A command or option added or changed: regenerate the [CLI reference](https://basalith.dev/docs/reference/cli/)
+  with `UPDATE_CLI_DOC=1 go test ./internal/clidoc/` (the test fails otherwise).
 - Docker images **pinned**, never `latest`.
 - Changes to the installation (firewall, systemd, Docker, certificate) are not
   verified with tests alone: follow the checklist in

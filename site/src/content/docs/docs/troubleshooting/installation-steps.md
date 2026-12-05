@@ -1,0 +1,732 @@
+---
+title: Installation steps
+description: The messages you can see once the installation starts, step by step, and how to fix each one.
+sidebar:
+  order: 3
+---
+
+These messages appear once the checks have passed and the installation starts. After a fix, run `sudo basalith install` again: the steps already done are not redone. Each message shows its action and the path of the log, `/var/log/basalith/install.log`. How to read these messages: [Troubleshooting](/docs/troubleshooting/).
+
+## When the installation starts
+
+### The server still has French names
+
+```text
+This server still uses the French names of an older Basalith. Install the step-3 release first (see CHANGELOG.md), then this one. Found: …
+```
+
+**Why.** `sudo basalith install` and `upgrade apply` (which `sudo basalith upgrade` runs) refuse a server that still carries French names left by an older Basalith, and exit with code 1. Nothing is changed. The message ends with the names found, separated by commas. French module names are no longer accepted either.
+
+**What to do.** It depends on the kind of name:
+
+- **An old file** under `/etc/basalith` or `/var/lib/basalith`, **an old systemd unit name**, or **an old key in `/etc/basalith/basalith.conf`**: no published version of Basalith uses these names: only a server installed from a development build, before the first release, can carry them. That build's own `upgrade` converts them; if it is no longer available, [open an issue](https://github.com/Koumalabs/basalith/issues) with the names the message lists.
+- **An old key in `/var/lib/basalith/basalith.conf.kept`**, the copy left by `sudo basalith uninstall --keep-data`. It is reported only when `/etc/basalith/basalith.conf` is missing and Postgres data exist, the case where `install` takes this copy back. Either install the step-3 release first, which takes the copy back and converts its keys, or rename the keys in the copy by hand with the table below, then run the command again. **Do not delete this copy**: it holds the Postgres passwords of the kept data.
+
+| Old key | New key |
+| --- | --- |
+| `BASALITH_MAJ_HEURE` | `BASALITH_UPDATES_TIME` |
+| `BASALITH_MAJ_RESEAU` | `BASALITH_UPDATES_NETWORK` |
+| `BASALITH_POOL_TAILLE` | `BASALITH_POOL_SIZE` |
+| `BASALITH_PG_MAX_CONNEXIONS` | `BASALITH_PG_MAX_CONNECTIONS` |
+| `BASALITH_MODULE_CERTIFICAT` | `BASALITH_MODULE_CERTIFICATE` |
+| `BASALITH_MODULE_PARE_FEU` | `BASALITH_MODULE_FIREWALL` |
+| `BASALITH_MODULE_SAUVEGARDES` | `BASALITH_MODULE_BACKUPS` |
+| `BASALITH_MODULE_ALERTES` | `BASALITH_MODULE_ALERTS` |
+| `BASALITH_MODULE_MISES_A_JOUR` | `BASALITH_MODULE_UPDATES` |
+| `BASALITH_ALERTES_API_URL` | `BASALITH_ALERTS_API_URL` |
+| `BASALITH_INVENTAIRE_PATH` | `BASALITH_INVENTORY_PATH` |
+
+The old console request folders under `/run/basalith` do not block: they vanish at reboot. The `CHANGELOG.md` file of the [repository](https://github.com/Koumalabs/basalith) describes the release.
+
+### No IP address found
+
+```text
+No IP address found on this server: give it with --ip <address>, or give a domain with --domain
+```
+
+At step 1, the same problem shows as:
+
+```text
+Message: No IP address found on this server.
+Action: Give it with --ip <address>, or give a domain with --domain.
+```
+
+**Why.** Without `--ip`, the installer takes the server's public address, otherwise its private address on the interface of the default route (container interfaces such as `docker0` are skipped). It found neither.
+
+**What to do.** Give the address of the server, or a domain with `--domain`:
+
+```sh
+sudo basalith install --ip 203.0.113.5 --email you@example.com
+```
+
+Behind NAT (AWS, GCP, floating IP), the server only sees its private address: the installer proposes it and says it is private. Give the public address with `--ip` instead, otherwise applications on the Internet cannot connect.
+
+### An invalid IP address
+
+```text
+invalid IP address: "<text>" (for example 203.0.113.5)
+```
+
+**Why.** What follows `--ip` is not an IP address.
+
+**What to do.** Give the address in the usual form, for example `--ip 203.0.113.5` or `--ip 2001:db8::5`, without brackets.
+
+### An address no other machine can reach
+
+```text
+127.0.0.1 cannot be reached from another machine (loopback, link-local or multicast address). Give this server's IP address
+```
+
+**Why.** Loopback (`127.0.0.1`, `::1`), link-local (`169.254.x.x`, `fe80::`), unspecified (`0.0.0.0`) and multicast addresses only exist on this machine.
+
+**What to do.** Give with `--ip` the address your applications will connect to: the public one, or a private one (`10.x`, `172.16-31.x`, `192.168.x`, `100.64-127.x`, `fd00::/8`) when the applications are on the same local network or VPN.
+
+### The email is missing
+
+```text
+The email is missing: sudo basalith install --email you@example.com
+```
+
+**Why.** Without the interface, the email address (for Let's Encrypt and the administrator account) is required, with or without a domain.
+
+**What to do.** Add `--email`.
+
+### Both a domain and an IP address
+
+```text
+Give --domain or --ip, not both
+```
+
+**Why.** With a domain, applications connect through the domain.
+
+**What to do.** Give only one of the two.
+
+### An earlier installation with other choices
+
+With a domain:
+
+```text
+Message: The installation started is for …
+Action: Run sudo basalith install --domain …
+```
+
+Without a domain, the installation started is for an IP address:
+
+```text
+Message: The installation started is for …
+Action: Run sudo basalith install --ip <address> again. To change the address, edit BASALITH_PUBLIC_HOST in /etc/basalith/basalith.conf, then run sudo basalith install.
+```
+
+**Why.** An interrupted installation is resumed with the same domain or address.
+
+**What to do.** Run it again with the domain or address shown, or [start everything over](/docs/troubleshooting/after-installation/#start-over-from-the-beginning). To move a server without a domain to another address, see the next entry.
+
+### Changing the IP address of a server without a domain
+
+**What you see.** `--ip` with another address is refused (see the entry above).
+
+**Why.** The address is stored in `/etc/basalith/basalith.conf`; the command line does not override it.
+
+**What to do.** To move the server to a new address, for example `203.0.113.20`:
+
+1. Edit `/etc/basalith/basalith.conf` and set `BASALITH_PUBLIC_HOST="203.0.113.20"`.
+2. Run `sudo basalith install` with no option. It reads the address from the file, redoes the steps already done and makes a new self-signed certificate for the new address.
+
+The certificate changes, and so does its fingerprint: applications that verify the server with `basalith-server.pem` must download it again from the Connect page. The app URLs name the address: copy them again from the console.
+
+A different pooler port is not refused. The installer's preview warns:
+
+```text
+The pooler port changes from … to …: the app URLs change (DATABASE_URL and DIRECT_URL). Copy them again from the console once the installation is finished.
+```
+
+### The installation state is unreadable
+
+```text
+Action: Delete … to start over from the beginning (the steps are redone without duplicating anything), then run sudo basalith install again.
+```
+
+**Why.** The file that records the steps already done cannot be read.
+
+**What to do.** Delete the file the action names, `/var/lib/basalith/install-state.json`, then run `sudo basalith install` again.
+
+### Tailscale requested but missing
+
+```text
+Message: Tailscale is not running on this server.
+Action: Run sudo tailscale up, or run again without --tailscale.
+```
+
+**Why.** You asked for `--tailscale`, but Tailscale is not running.
+
+**What to do.** Run `sudo tailscale up`, or run the installation again without `--tailscale`.
+
+### The configuration has disappeared
+
+```text
+Message: basalith.conf has disappeared while Postgres is already installed: its passwords are lost.
+Message: … while Postgres is already installed: this password is lost.
+Action: Put … back from a backup of /etc/basalith (or from …, left by sudo basalith uninstall --keep-data), then run sudo basalith install again; without a backup, you have to start over from a blank server (sudo basalith uninstall --delete-data resets the machine).
+```
+
+**Why.** Postgres kept the passwords that Basalith had generated, and Basalith cannot guess them.
+
+**What to do.** Put the file back from a backup, as the action says. Without a backup, start over from a blank server. **Never delete `/etc/basalith/basalith.conf`.**
+
+### The kept configuration is not trustworthy
+
+```text
+Message: /var/lib/basalith/basalith.conf.kept is not trustworthy: …
+Action: Check it (it must belong to root, in 0600, without a link), or put … back from a backup, then run sudo basalith install again.
+```
+
+**Why.** The copy left by `uninstall --keep-data` does not have the expected owner, mode or type.
+
+**What to do.** Check it as the action says, or put the configuration back from a backup.
+
+### basalith.conf cannot be read or written
+
+```text
+Action: Check … (format KEY="value") and the disk space, then run sudo basalith install again.
+```
+
+**Why.** `/etc/basalith/basalith.conf` could not be read or written: the file is malformed, or the disk is full. The cause comes before the action.
+
+**What to do.** Check the file's format (`KEY="value"`) and the disk space.
+
+### No space left
+
+```text
+Message: Cannot create …
+Action: Check the disk space (df -h), then run sudo basalith install again.
+```
+
+**Why.** The disk is full.
+
+**What to do.** Free space (`df -h` shows it), then run the installation again.
+
+## Step 1: Docker
+
+### System without automatic installation
+
+```text
+Message: Docker is not installed automatically on …
+Message: … or later is not available for …
+Action: Install Docker by hand (https://docs.docker.com/engine/install/), then run sudo basalith install again.
+```
+
+**Why.** Basalith cannot install Docker on this system, or no recent enough Docker is available for it.
+
+**What to do.** Install Docker by hand, following Docker's documentation.
+
+### Docker too old
+
+```text
+Message: …, but Basalith needs Docker …
+Action: Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then run sudo basalith install again.
+```
+
+**Why.** The Docker on the server is older than the version Basalith needs.
+
+**What to do.** Remove it with the command in the action; the installer then installs a recent one.
+
+### Docker installed but silent
+
+```text
+Message: Docker is installed but does not answer.
+Action: Run "sudo systemctl status docker" and "sudo journalctl -u docker -n 50", then run sudo basalith install again.
+```
+
+**Why.** The Docker service is not running or not responding.
+
+**What to do.** Read its status and its log with the commands in the action.
+
+### Package manager busy
+
+```text
+Message: The package manager is busy: automatic updates are running.
+Action: Wait a few minutes (sudo systemctl status unattended-upgrades), then run sudo basalith install again.
+```
+
+The same message exists for the other packages, with the action `Wait a few minutes, then run sudo basalith install again.`
+
+**Why.** On a new server, `unattended-upgrades` often runs right after boot.
+
+**What to do.** Wait for it to finish, then run the installation again.
+
+### The Docker installation fails
+
+```text
+Message: The Docker installation failed.
+Action: Look at the log (/var/log/basalith/install.log) and run "sudo apt-get update" to see the error, then run sudo basalith install again.
+```
+
+```text
+Message: Could not fetch the Docker repository key.
+Action: Check that download.docker.com answers (curl -I https://download.docker.com/linux/…
+```
+
+**Why.** The packages or the Docker repository key could not be fetched.
+
+**What to do.** Follow the action: read the log, run `sudo apt-get update`, or test access to `download.docker.com`.
+
+### The Docker repository key does not match
+
+```text
+Message: The Docker repository key does not match the published fingerprint
+Action: Check the fingerprint at https://docs.docker.com/engine/install/; if Docker changed its key, update Basalith.
+```
+
+**Why.** The installer compares the Docker repository key to a known fingerprint. A mismatch can be an attack on the network, or a change of key by Docker.
+
+**What to do.** Check the fingerprint on Docker's site. **Do not work around the message.** If Docker changed its key, update Basalith.
+
+### System accounts and folders
+
+```text
+Message: Could not create the system account …
+Action: Run "sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin …
+```
+
+> Message: Could not prepare …\
+> Action: Check the disk space (df -h) and that the basalith accounts exist (id basalith), then run sudo basalith install again.
+
+**Why.** Basalith could not create its system accounts or its folders.
+
+**What to do.** Run the `useradd` command from the action to see the error, or check the disk space and the accounts (`id basalith`).
+
+## Step 2: Firewall
+
+This step runs only if the `firewall` module is on; otherwise Basalith touches no rule. The firewall (nftables, or UFW with rules commented `basalith`) is loaded with an automatic rollback: if SSH no longer answers after activation, the rules are removed. See [The firewall: UFW, and the extra ports to open](/docs/guides/alongside-other-services/#the-firewall-ufw-and-the-extra-ports-to-open).
+
+### UFW is active
+
+```text
+UFW is active: your other ports stay managed by your UFW rules.
+```
+
+**Why.** An information line, not an error. With UFW, Basalith adds only its own openings and closes nothing else: no question about listening ports, and nothing is added on its own.
+
+**What to do.** Nothing.
+
+### Port published by a Docker container
+
+```text
+docker-proxy is listening on …: port published by a Docker container, which the Basalith firewall does not close: nothing to add.
+```
+
+**Why.** An information line. With nftables, a port published by one of your Docker containers is not offered: its traffic does not go through Basalith's table.
+
+**What to do.** Nothing.
+
+### Refused by your UFW rule
+
+```text
+…: refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed
+```
+
+The line starts with the port.
+
+**Why.** One of your UFW `DENY` or `REJECT` rules comes before Basalith's. UFW applies the first rule that matches, so the port stays closed.
+
+**What to do.** If this port must be open, remove your rule: `sudo ufw status numbered`, then `sudo ufw delete <number>`.
+
+### The firewall files cannot be written
+
+```text
+Message: Could not write …
+Action: Check the disk space (df -h /etc) and look at /var/log/basalith/install.log.
+```
+
+```text
+Message: Cannot install …: …
+Action: Check the disk space (df -h /usr/local), then run sudo basalith install again.
+```
+
+**Why.** Usually a full disk.
+
+**What to do.** Check the disk space with the command in the action.
+
+### nftables is not installed
+
+```text
+Message: nftables is not installed and its installation failed.
+Action: Run "sudo apt-get update && sudo apt-get install nftables", then run sudo basalith install again.
+```
+
+```text
+Message: nftables is not installed: the package manager is busy (automatic updates).
+Action: Wait a few minutes, then run sudo basalith install again.
+```
+
+**Why.** The `nftables` package could not be installed, or the package manager is busy with automatic updates.
+
+**What to do.** Install it by hand, or wait a few minutes.
+
+### nftables refused the firewall rules
+
+```text
+Message: nftables refused the firewall rules: nothing was applied.
+Action: Look at the log for the nft message (/var/log/basalith/install.log), then run sudo basalith install again.
+```
+
+**Why.** `nft` rejected the rules; nothing was applied.
+
+**What to do.** Read the `nft` message in the log.
+
+### SSH no longer answered after the firewall was enabled
+
+```text
+Message: After the firewall was enabled, SSH no longer answered on port …
+Action: Check the SSH port (sudo ss -tlnp | grep sshd), then run sudo basalith install again.
+```
+
+**Why.** The installer removed the firewall itself: your SSH session is not lost. The SSH port it detected is probably not the one `sshd` uses.
+
+**What to do.** Check that `sshd` really listens on the port the installer detected.
+
+### The firewall rollback could not be scheduled or canceled
+
+```text
+Message: The automatic firewall rollback could not be scheduled: the Basalith rules were removed and the server is not filtered until sudo basalith install has succeeded.
+Action: Check that systemd works (systemctl status), then run sudo basalith install again.
+```
+
+```text
+Message: The firewall rollback could not be canceled: the rules were removed as a precaution.
+Action: Run sudo basalith install again.
+```
+
+```text
+Message: The firewall rollback could not be canceled, and removing the rules failed: they will be removed automatically in 2 minutes.
+Action: Run sudo basalith install again once the removal has gone through (sudo nft list tables).
+```
+
+**Why.** The safety net around the firewall did not work as planned, so Basalith removed its rules, or will in 2 minutes.
+
+**What to do.** Follow the action, then run the installation again.
+
+### The firewall will not be reloaded at reboot
+
+```text
+Message: The firewall is active, but will not be reloaded at reboot: writing …
+Action: Check the disk space (df -h /etc) and look at /var/log/basalith/install.log.
+```
+
+**Why.** The rules are active, but the file that restores them at boot could not be written.
+
+**What to do.** Check the disk space and the log, then run the installation again.
+
+## Step 3: TLS certificate
+
+With the `certificate` module, Basalith requests the certificate from Let's Encrypt itself (HTTP-01 challenge on port 80). Without it, the step uses the provided certificate (see [Provided certificate](/docs/troubleshooting/before-installation/#provided-certificate)). Without a domain, Basalith makes a self-signed certificate (see [below](#self-signed-certificate-no-domain)).
+
+### The certificate was not obtained
+
+```text
+Message: The certificate was not obtained: …
+```
+
+**Why.** The message continues with one of the causes of the [Port 80](/docs/troubleshooting/before-installation/#port-80) checks, with the same action.
+
+**What to do.** Follow the action. Let's Encrypt limits the number of requests: if you have tried several times, wait an hour before you run it again.
+
+### The certificate could not be written
+
+```text
+Message: The certificate could not be written to …
+Action: Check the disk space (df -h /etc), then run sudo basalith install again.
+```
+
+**Why.** Usually a full disk.
+
+**What to do.** Check the disk space.
+
+### Let's Encrypt certificate already obtained, reused
+
+```text
+Let's Encrypt certificate already obtained, reused
+```
+
+**Why.** Not an error. An installation run again after a failure further on takes the certificate already obtained instead of requesting a new one.
+
+**What to do.** Nothing.
+
+### Self-signed certificate (no domain)
+
+With an IP address and no domain, Basalith makes the certificate itself instead of asking Let's Encrypt: ECDSA P-256, valid for 10 years, naming only the IP address. Running the installation again, or an update, keeps the same certificate as long as it covers the address and has more than 30 days left, so its fingerprint does not change. The renewal timer stays installed (it is useful once a domain is added), but it never calls Let's Encrypt for this certificate.
+
+What you see when it works:
+
+- the step detail `self-signed for <address> (valid until <date>)`;
+- the step detail `PgBouncer is reloading the new certificate`: PgBouncer takes the new certificate without cutting connections;
+- `sudo basalith cert renew` prints `Self-signed certificate: nothing to renew.` This is not an error;
+- `sudo basalith status` and the end of the installation show `Certificate: self-signed, fingerprint <SHA-256>`. Applications that pin the certificate compare this fingerprint;
+- the console shows the same fingerprint, labeled `Fingerprint (SHA-256)`, with a copy button: under "Download the server certificate" on the Connect page, and in the "Current address" card of Server > Domain;
+- on the Connect page, the Variables view asks for the tool (Prisma 7, Prisma 6, Drizzle, Other) and gives both URLs with the `sslmode` that tool needs (see [Connecting to a server without a domain](#connecting-to-a-server-without-a-domain));
+- the "Download the server certificate" button uses `/api/v1/server/certificate.pem`, which answers `No self-signed certificate on this server.` (404) on a server with a domain, or when the file cannot be read. With a domain, Let's Encrypt signs the certificate and applications need no file.
+
+In the installation interface, these hints sit under the fields:
+
+- Domain: `Optional. With a domain, applications can verify this server. Without one, connections are encrypted with a certificate made by this server, and you can add a domain later from the console.`
+- IP address: `Detected on this server. Behind NAT (AWS, GCP, floating IP), type the public IP address instead. On a local network or VPN, a private address works: only that network reaches the server.`
+
+On the summary screen, without a domain: `1. No DNS record needed: applications connect to <address>`, then `Behind a NAT, check that this address reaches this server.` With a domain: `At Cloudflare: gray cloud (DNS only), otherwise the pooler will not work.`
+
+### The server address is not an IP address
+
+```text
+Message: The server address <address> is not an IP address.
+Action: Run sudo basalith install again with --ip <address> or --domain <domain>.
+```
+
+**Why.** Without a domain, the stored server address must be an IP address.
+
+**What to do.** Run the installation again with `--ip` or `--domain`.
+
+### The self-signed certificate could not be made
+
+```text
+Message: The self-signed certificate could not be made: …
+Action: Run sudo basalith install again. If it fails again, see /var/log/basalith/.
+```
+
+**Why.** Generating or writing the certificate failed; the end of the message gives the reason.
+
+**What to do.** Run the installation again. If it fails again, read the logs in `/var/log/basalith/`.
+
+### The self-signed certificate is in place, but PgBouncer did not reload it
+
+```text
+Message: The self-signed certificate is in place, but PgBouncer did not reload it: …
+Action: Check that PgBouncer is running (sudo docker logs basalith-pgbouncer), then run the command again: the certificate will be reloaded.
+```
+
+**Why.** PgBouncer is probably not running.
+
+**What to do.** Check its log, then run the command again.
+
+### Connecting to a server without a domain
+
+The certificate is self-signed, so a client that verifies the server by default refuses it. This is expected: use the query string the console's Connect page gives for your tool (the table is in [Without a domain](/docs/guides/without-a-domain/)). What each client shows, and what to do:
+
+| Client and setting | What you see | What to do |
+|---|---|---|
+| node-postgres (`pg`) and tools built on it (Prisma 7 with the pg adapter, Drizzle, drizzle-kit), with `sslmode=require` alone | `Error: self-signed certificate`, with `code: 'DEPTH_ZERO_SELF_SIGNED_CERT'`. Node 24 adds `; if the root CA is installed locally, try running Node.js with --use-system-ca`. Prisma 7 wraps it: `PrismaClientKnownRequestError: Error opening a TLS connection: self-signed certificate` | pg treats `require` as `verify-full`. Use `sslmode=no-verify`. |
+| psql or pg_dump with `sslmode=verify-full` and no certificate file | `root certificate file "~/.postgresql/root.crt" does not exist` | Download `basalith-server.pem` from the console and pass it (`sslrootcert=/path/to/basalith-server.pem`), or use `sslmode=require`. |
+| psql or pg_dump with `sslmode=no-verify`, `uselibpqcompat` or `sslaccept` | `invalid sslmode value: "no-verify"` or `invalid URI query parameter` | libpq only knows the standard values: use `sslmode=require`. |
+| postgres.js with `uselibpqcompat` or `sslaccept` | `PostgresError: unsupported startup parameter: uselibpqcompat` | Remove the parameter and use `sslmode=require`. |
+| postgres.js with no query string | `PostgresError: SSL required` | Use `sslmode=require`. |
+| Any client with `sslmode=disable` | `FATAL: SSL required` | The server never accepts plain text: use the URL from the console. |
+
+Prisma 6 (client and migration engine) and the migration engine of Prisma 7 connect even with `sslmode=verify-full` and no certificate: their Rust engines do not verify the certificate, whatever `sslmode` says. As with `require`, this protects against eavesdropping, not against impersonation.
+
+## Step 4: Postgres
+
+### The Postgres container did not start
+
+```text
+Message: The container did not start.
+Action: Run "sudo docker logs …", then look at "sudo ls …" to see the cause.
+```
+
+**Why.** When the container runs long enough to write logs, the action adds the last Postgres errors after `Last Postgres errors: `.
+
+**What to do.** Read the container's log and the folder the action names.
+
+### The Postgres container did not start: the disk is full
+
+```text
+Message: The container did not start: the disk is full
+Action: Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M
+```
+
+**Why.** Postgres needs free space to start.
+
+**What to do.** Free at least 5 GB, for example by shrinking the system journal.
+
+## Step 5: Pooler
+
+### The pooler container did not start
+
+```text
+Message: The container did not start.
+Action: Run "sudo docker logs …" to see the cause.
+```
+
+**Why.** PgBouncer stopped at startup.
+
+**What to do.** Read its log with the command in the action.
+
+### The disk is full
+
+```text
+Message: The container did not start: the disk is full.
+Message: PgBouncer could not be configured: the disk is full.
+Action: Free some space, for example: sudo journalctl --vacuum-size=200M
+```
+
+**Why.** No space left on the disk.
+
+**What to do.** Free some space.
+
+### The pooler port is already used
+
+```text
+Message: Port … is already used by another program.
+Action: Run "sudo ss -ltnp | grep :…
+```
+
+**Why.** Another program took the pooler port.
+
+**What to do.** Find it with `sudo ss -ltnp`, then stop it or choose another pooler port (`--pooler-port`).
+
+### PgBouncer could not read the TLS certificate or its key
+
+```text
+Message: PgBouncer could not read the TLS certificate or its key.
+Action: Check that … and … exist and are readable by the … group.
+```
+
+**Why.** The certificate files are missing or have the wrong permissions.
+
+**What to do.** Check the files and group the action names.
+
+### PgBouncer does not have read permission on its configuration
+
+```text
+Message: PgBouncer does not have read permission on its configuration.
+Action: Check the permissions of …
+```
+
+**Why.** The configuration file has the wrong permissions.
+
+**What to do.** Check the permissions of the file the action names.
+
+### PgBouncer answers but does not serve TLS
+
+```text
+Message: PgBouncer answers but does not serve TLS.
+Action: Check … and …, then run "sudo docker logs …".
+```
+
+**Why.** PgBouncer started without its TLS settings or certificate.
+
+**What to do.** Check the files the action names, then read the container's log.
+
+### Not a regular file
+
+```text
+Message: … is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.
+Action: Look at what put it there (ls -l …
+```
+
+**Why.** A file Basalith manages was replaced by a link or a special file, which Basalith refuses to open.
+
+**What to do.** Find out what put it there (`ls -l`) before you go on.
+
+## Step 6: Protection against password guessing
+
+This step sets up fail2ban for the pooler (the `protection` module).
+
+### fail2ban is not installed
+
+```text
+Message: fail2ban is not installed and its installation failed.
+Action: Run "sudo apt-get update && sudo apt-get install fail2ban python3-systemd nftables", then run sudo basalith install again.
+```
+
+```text
+Message: fail2ban is not installed: the package manager is busy (automatic updates).
+Action: Wait a few minutes, then run sudo basalith install again.
+```
+
+**Why.** The packages could not be installed, or the package manager is busy with automatic updates.
+
+**What to do.** Install them by hand, or wait a few minutes.
+
+### fail2ban refused the new configuration
+
+```text
+Message: fail2ban refused the new configuration.
+Action: Run "sudo fail2ban-client -t" to see the error, then run sudo basalith install again.
+```
+
+**Why.** fail2ban's configuration test failed.
+
+**What to do.** Run `sudo fail2ban-client -t` to see the error.
+
+### fail2ban could not start
+
+```text
+Message: fail2ban could not start.
+Action: Run "sudo systemctl status fail2ban" and "sudo journalctl -u fail2ban -n 50", then run sudo basalith install again.
+```
+
+**Why.** The fail2ban service failed to start.
+
+**What to do.** Read its status and its log.
+
+### fail2ban is not watching the pooler
+
+```text
+Message: fail2ban is not watching the pooler.
+Action: Run "sudo fail2ban-client status …
+```
+
+**Why.** On Debian 12 and Ubuntu 24.04, the jail can be slow to start.
+
+**What to do.** Run the installation once more before you dig deeper. If it comes back, check the jail with the command in the action.
+
+### Could not query systemd about the state of fail2ban
+
+```text
+Message: Could not query systemd about the state of fail2ban.
+Action: Check that systemd works (systemctl status), then run sudo basalith install again.
+```
+
+**Why.** systemd did not answer.
+
+**What to do.** Check that systemd works.
+
+## Steps 7 and 8: backups, console
+
+These steps put systemd units in place.
+
+### systemd did not reload its units
+
+```text
+Message: systemd did not reload its units.
+Action: Run "sudo systemctl daemon-reload" to see the error, then run sudo basalith install again.
+```
+
+**Why.** `systemctl daemon-reload` failed.
+
+**What to do.** Run it by hand to see the error.
+
+### systemd could not enable or restart a unit
+
+```text
+Message: systemd could not enable …
+Action: Look at "sudo journalctl -u …
+```
+
+```text
+Message: systemd could not restart …
+Action: Look at "sudo journalctl -u …
+```
+
+**Why.** A Basalith unit failed to enable or to start.
+
+**What to do.** Read that unit's log with `sudo journalctl -u <unit>`.
+
+### Cannot write a unit file
+
+```text
+Message: Cannot write …
+Action: Check the disk space (df -h /etc) and the permissions of …
+```
+
+**Why.** Usually a full disk, or wrong permissions.
+
+**What to do.** Check the disk space and the permissions the action names.

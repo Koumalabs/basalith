@@ -12,7 +12,7 @@
 - [ ] a test covers the behavior change
 - [ ] if the installer, the firewall, systemd or Docker are touched: verified on a virtual machine (`docs/verify-installer.md`)
 - [ ] no secrets in logs, outputs or URLs
-- [ ] `docs/troubleshooting.md` updated if an installer error message changes
+- [ ] Troubleshooting pages (`site/src/content/docs/docs/troubleshooting/`) updated if an installer error message changes
 - [ ] line added to `CHANGELOG.md` ("Unreleased" section)
 
 ## CLA

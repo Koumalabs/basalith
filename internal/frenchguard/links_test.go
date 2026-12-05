@@ -143,7 +143,9 @@ func TestMarkdownLinksResolve(t *testing.T) {
 
 	checked, anchored := 0, 0
 	for _, f := range files {
-		if !strings.HasSuffix(f, ".md") || archived(f) {
+		// The documentation site's pages link to site URLs, which
+		// starlight-links-validator checks when the site is built.
+		if !strings.HasSuffix(f, ".md") || archived(f) || strings.HasPrefix(f, "site/src/content/") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
@@ -186,7 +188,9 @@ func TestMarkdownLinksResolve(t *testing.T) {
 		}
 	}
 	t.Logf("%d relative links checked, %d of them with an anchor", checked, anchored)
-	if checked < 20 || anchored < 5 {
+	// Anchored links lived mostly in the guides, now on the site; the
+	// anchor parsing keeps its own test (TestSlug).
+	if checked < 15 {
 		t.Fatalf("only %d relative links (%d with an anchor) checked: the parser is wrong", checked, anchored)
 	}
 }

@@ -131,7 +131,7 @@ client container (`docker exec -d basalith-e2e-client sh -c "ssh
 ## Modules (plan 5)
 
 The `install` options that disable a module are passed to the bench as they
-are (see [`docs/installation.md`](../../docs/installation.md#6-alongside-other-services)):
+are (see [Alongside other services](https://basalith.dev/docs/guides/alongside-other-services/)):
 
 ```sh
 # VM: an Nginx or a fake service on 80 and 443, a provided certificate, no Basalith firewall

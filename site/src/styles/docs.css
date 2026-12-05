@@ -1,0 +1,49 @@
+/* Starlight dressed in the site's tokens (src/styles/tokens.css). Dark only. */
+:root,
+:root[data-theme="light"] {
+  color-scheme: dark;
+  --sl-font: "Instrument Sans Variable", -apple-system, sans-serif;
+  --sl-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --sl-color-white: #e8eaec;
+  --sl-color-gray-1: #e8eaec;
+  --sl-color-gray-2: #a9b0b7;
+  --sl-color-gray-3: #8a929a;
+  --sl-color-gray-4: #555c63;
+  --sl-color-gray-5: #30363c;
+  --sl-color-gray-6: #1b1e22;
+  --sl-color-black: #15171a;
+
+  --sl-color-accent-low: #2a3320;
+  --sl-color-accent: #a3c27a;
+  --sl-color-accent-high: #c4dba5;
+
+  --sl-color-bg: #15171a;
+  --sl-color-bg-nav: #111316;
+  --sl-color-bg-sidebar: #111316;
+  --sl-color-bg-inline-code: #22262b;
+  --sl-color-hairline-light: #30363c;
+  --sl-color-hairline: #252a2f;
+  --sl-color-hairline-shade: #111316;
+  --sl-color-text: #a9b0b7;
+  --sl-color-text-accent: #a3c27a;
+}
+
+.site-title {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--sl-color-white);
+}
+.site-title img {
+  height: 17px;
+  width: auto;
+}
+
+/* Current page in the sidebar: the site's soft olivine, not a solid fill. */
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover,
+.sidebar-content a[aria-current="page"]:focus {
+  background-color: rgba(163, 194, 122, 0.11);
+  color: #a3c27a;
+  font-weight: 600;
+}

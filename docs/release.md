@@ -24,7 +24,7 @@ The search below must find nothing outside `docs/superpowers/` and this file.
 | Placeholder | What it is | Where it is |
 |---|---|---|
 | `OWNER` → `Koumalabs` | GitHub account of the repository | `internal/release/fetch.go` (`DefaultBaseURL`, the releases address); `deploy/install/install.sh` (default address when `BASALITH_BASE_URL` is empty) |
-| `get.basalith.example` → `basalith.dev` | domain of the install script | `README.md`; `docs/installation.md` (the script itself does not contain it) |
+| `get.basalith.example` → `basalith.dev` | domain of the install script | `README.md`; the documentation pages (the script itself does not contain it) |
 | `conduite@basalith.example` → `conduct@basalith.dev` | address for conduct reports | `CODE_OF_CONDUCT.md` |
 | `securite@basalith.example` → `security@basalith.dev` | address for security reports | `SECURITY.md` |
 | development public key | the cosign key that verifies releases | `internal/release/cosign.pub`, and its copy in `deploy/install/install.sh` |
@@ -101,7 +101,7 @@ key.
   so the old repository `freezer71/basalith` stays private as an archive.
 - [ ] Check that `docs/superpowers/` (plans and design) is really what you want
   to make public.
-- [ ] Reread `README.md`, `docs/installation.md` and `docs/troubleshooting.md`
+- [ ] Reread `README.md` and the documentation pages (`site/src/content/docs/`)
   with the real values.
 
 ## 5. The legal side

@@ -22,11 +22,11 @@ The script downloads the `basalith` binary, checks its signature, then starts th
 - **Port 6432 open in your hosting provider's firewall** (not only on the server) for the connection pooler (keep it closed if you connect only through a VPN, see below), and **port 80** if you use a domain: it is used for the Let's Encrypt certificate and its renewal.
 - **A fallback access**: your hosting provider's console, in case you need to regain control without SSH.
 
-The installer checks all of this before it changes anything, and explains each failure. It even tests the pooler port from your computer: it shows an `nc -vz <address> 6432` command to run, and waits for the connection. Details: [`docs/installation.md`](docs/installation.md), and [installing without a domain](docs/installation.md#installing-without-a-domain).
+The installer checks all of this before it changes anything, and explains each failure. It even tests the pooler port from your computer: it shows an `nc -vz <address> 6432` command to run, and waits for the connection. Details: [requirements](https://basalith.dev/docs/getting-started/requirements/), and [installing without a domain](https://basalith.dev/docs/guides/without-a-domain/).
 
-**Only through a private network?** Install with the server's Tailscale (or WireGuard, NetBird…) address and keep the pooler port closed at your hosting provider: only machines on that network can connect. See ["Through Tailscale or another VPN"](docs/installation.md#through-tailscale-or-another-vpn).
+**Only through a private network?** Install with the server's Tailscale (or WireGuard, NetBird…) address and keep the pooler port closed at your hosting provider: only machines on that network can connect. See ["Private network"](https://basalith.dev/docs/guides/private-network/).
 
-**A server that already does something else?** Each component (`certificate`, `firewall`, `protection`, `backups`, `console`) is a module you can disable: `sudo basalith install --without certificate --without firewall --cert <fullchain.pem> --key <privkey.pem>` leaves an Nginx on 80 and 443. Telegram or Discord alerts monitor what you take charge of. See ["Alongside other services"](docs/installation.md#6-alongside-other-services).
+**A server that already does something else?** Each component (`certificate`, `firewall`, `protection`, `backups`, `console`) is a module you can disable: `sudo basalith install --without certificate --without firewall --cert <fullchain.pem> --key <privkey.pem>` leaves an Nginx on 80 and 443. Telegram or Discord alerts monitor what you take charge of. See ["Alongside other services"](https://basalith.dev/docs/guides/alongside-other-services/).
 
 ## Open the console
 
@@ -52,8 +52,14 @@ sudo basalith uninstall --delete-data       # removes everything, data included
 
 ## Documentation
 
-- [Installation](docs/installation.md)
-- [Troubleshooting](docs/troubleshooting.md): the installer's messages and what to do
+The documentation is at [basalith.dev/docs](https://basalith.dev/docs/):
+
+- [Quickstart](https://basalith.dev/docs/getting-started/quickstart/): from a blank VPS to a connected app
+- [Guides](https://basalith.dev/docs/guides/connect-an-app/), [CLI reference](https://basalith.dev/docs/reference/cli/)
+- [Troubleshooting](https://basalith.dev/docs/troubleshooting/): the installer's messages and what to do
+
+For the project itself:
+
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Code of conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)
 
