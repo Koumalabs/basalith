@@ -92,7 +92,9 @@ WITH n AS (
 )
 INSERT INTO comments (post_id, author_name, body, approved, created_at)
 SELECT n.post_id, n.who, n.body, n.r < 0.9,
-       least(now() - make_interval(mins => 5 + g % 60), coalesce(p.published_at, p.created_at) + make_interval(secs => n.r * 20 * 86400))
+       -- Within 20 days of the post, spread up to a few minutes ago for the recent ones.
+       coalesce(p.published_at, p.created_at)
+         + n.r * greatest(interval '0', least(interval '20 days', now() - interval '5 minutes' - coalesce(p.published_at, p.created_at)))
   FROM n JOIN posts p ON p.id = n.post_id
  ORDER BY n.g;
 
