@@ -1,0 +1,11 @@
+[Unit]
+Description=Basalith console requests for alerts
+After=systemd-tmpfiles-setup.service
+
+[Path]
+DirectoryNotEmpty=/run/basalith/alerts/requests
+Unit=basalith-alerts-request.service
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target

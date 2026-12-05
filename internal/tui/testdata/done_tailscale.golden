@@ -1,0 +1,11 @@
+basalith · install                                               step 3/3 · done
+
+  ✓ Basalith is installed.                                            2 min 41 s
+
+  Open the console  from your computer:
+     ssh -L 7400:127.0.0.1:7400 admin@203.0.113.10
+     then  http://localhost:7400
+  Tailscale detected: also at http://100.64.0.10:7400
+
+  Administrator account  you@example.com · password chosen in step 1
+  Logs                   /var/log/basalith/

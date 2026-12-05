@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Maquette : panneau Connect</title>
+<style>
+:root{--bg:#141414;--panel:#1b1b1b;--side:#181818;--line:#262626;--edge:#2e2e2e;--hover:#232323;--txt:#ededed;--mut:#9a9a9a;--dim:#6b6b6b;--ok:#3ecf8e;--warn:#e5a23a;
+--k:#7cacf8;--s:#3ecf8e;--c:#6b6b6b;--n:#e5a23a;--p:#c792ea}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter",sans-serif}
+.mono,code,pre{font-family:ui-monospace,Menlo,monospace}
+.top{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line)}
+.top .sep{color:var(--dim)}.pill{border:1px solid var(--edge);border-radius:6px;padding:4px 10px;color:var(--txt);font-size:13px;background:none;cursor:pointer}
+.pill:hover{background:var(--hover)}.top .r{margin-left:auto;display:flex;gap:8px}
+.wrap{display:flex;min-height:calc(100vh - 48px)}
+nav{width:220px;border-right:1px solid var(--line);padding:10px 8px}
+nav a{display:flex;gap:10px;padding:7px 10px;border-radius:6px;color:var(--mut)}nav a.on{background:var(--hover);color:var(--txt)}
+main{flex:1;padding:28px 40px}h1{font-size:28px;font-weight:600;margin:0 0 6px}.ghost{height:90px;border:1px solid var(--line);border-radius:10px;margin:14px 0;background:var(--panel)}
+.veil{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none}.veil.on{display:block}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(880px,100%);background:var(--side);border-left:1px solid var(--line);box-shadow:-12px 0 32px rgba(0,0,0,.45);display:none;flex-direction:column}
+.sheet.on{display:flex}
+.head{padding:22px 28px 18px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:12px}
+.head h2{margin:0 0 4px;font-size:18px;font-weight:600}.head p{margin:0;color:var(--mut);font-size:13px}
+.x{margin-left:auto;background:none;border:1px solid var(--edge);color:var(--mut);border-radius:6px;padding:3px 8px;cursor:pointer}
+.body{overflow:auto;flex:1}
+.sec{padding:20px 28px;border-bottom:1px solid var(--line)}
+.who{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mut)}
+.who .sel{border:1px solid var(--edge);border-radius:6px;padding:5px 10px;color:var(--txt)}
+.who .soon{font-size:11px;border:1px dashed var(--edge);border-radius:10px;padding:1px 7px;color:var(--dim)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+.card{padding:16px 10px;text-align:center;cursor:pointer;border-right:1px solid var(--edge);color:var(--mut)}
+.card:last-child{border:0}.card:hover{background:var(--hover)}.card.on{background:var(--hover);color:var(--txt);box-shadow:inset 0 0 0 1px #3a3a3a}
+.card .ic{font-size:18px;opacity:.85}.card b{display:block;font-weight:500;color:var(--txt);margin-top:6px}.card span{font-size:12px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}
+.row2{display:grid;grid-template-columns:160px 1fr;gap:20px;align-items:start}
+.radios{border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+.radios label{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--edge);cursor:pointer}
+.radios label:last-child{border:0}.radios label.on{background:var(--hover)}
+.radios .o{width:14px;height:14px;border-radius:50%;border:1px solid #555;display:inline-grid;place-items:center}.radios label.on .o::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--txt)}
+.radios small{color:var(--dim);margin-left:auto}
+.steps{position:relative}.step{display:grid;grid-template-columns:34px 170px minmax(0,1fr);gap:14px;padding-bottom:22px;position:relative}
+.step:not(:last-child)::before{content:"";position:absolute;left:12px;top:28px;bottom:4px;width:1px;background:var(--edge)}
+.num{width:25px;height:25px;border:1px solid var(--edge);border-radius:7px;display:grid;place-items:center;font-size:12px;color:var(--mut)}
+.step h3{margin:2px 0 4px;font-size:14px;font-weight:500}.step p{margin:0;color:var(--mut);font-size:13px}
+.cmd{display:flex;align-items:center;justify-content:space-between;border:1px solid var(--edge);background:#141414;border-radius:8px;padding:10px 12px;margin-bottom:8px;font-size:13px}
+.box{border:1px solid var(--edge);border-radius:8px;background:#141414;overflow:hidden}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--edge);padding:0 8px}
+.tabs button{background:none;border:0;color:var(--mut);padding:10px 10px 9px;font-size:12.5px;cursor:pointer;border-bottom:2px solid transparent;font-family:ui-monospace,Menlo,monospace}
+.tabs button.on{color:var(--txt);border-color:var(--txt)}
+pre{margin:0;padding:14px 14px 14px 0;font-size:12.5px;line-height:1.7;overflow:auto;counter-reset:l;position:relative}
+pre .ln{display:block;padding-left:44px;position:relative}pre .ln::before{counter-increment:l;content:counter(l);position:absolute;left:0;width:30px;text-align:right;color:#4a4a4a}
+.cp{float:right;border:1px solid var(--edge);background:var(--panel);color:var(--mut);border-radius:6px;padding:3px 8px;font-size:12px;cursor:pointer}
+.cp:hover{color:var(--txt)}.box .cp{position:absolute;right:10px;top:10px;float:none}
+.k{color:var(--k)}.s{color:var(--s)}.c{color:var(--c)}.n{color:var(--n)}.p{color:var(--p)}
+.var{border:1px solid var(--edge);border-radius:10px;margin-bottom:12px;overflow:hidden}
+.var .vh{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge);background:#161616}
+.var .vh b{font-family:ui-monospace,Menlo,monospace;font-weight:500}.var .vh .tag{font-size:11.5px;color:var(--mut);border:1px solid var(--edge);border-radius:10px;padding:1px 8px}
+.var .vh .cp{margin-left:auto}
+.var .vv{padding:12px 14px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;word-break:break-all;line-height:1.6}
+.u-user{color:var(--k)}.u-pw{color:var(--warn);background:rgba(229,162,58,.1);border-radius:3px;padding:0 2px}.u-host{color:var(--txt)}.u-port{color:var(--n)}.u-db{color:var(--s)}.u-q{color:var(--dim)}
+.note{font-size:12.5px;color:var(--mut);margin-top:6px}.note b{color:var(--txt);font-weight:500}
+.reveal{border:1px solid #2a7a57;background:rgba(62,207,142,.07);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px}
+.kv{display:grid;grid-template-columns:150px 1fr auto;border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+.kv div{padding:9px 14px;border-bottom:1px solid var(--edge);font-size:13px}.kv div:nth-last-child(-n+3){border-bottom:0}
+.kv .kk{color:var(--mut)}.kv .vv{font-family:ui-monospace,Menlo,monospace}.kv .cc{text-align:right}
+.btnrow{display:flex;gap:8px;margin-top:4px}.btn{border:1px solid var(--edge);background:#1f1f1f;color:var(--txt);border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer}
+.btn.pri{background:#1f5f43;border-color:#2a7a57}
+.foot{padding:14px 28px;border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;color:var(--mut);font-size:12.5px}
+.foot .btn{margin-left:auto}
+.switch{position:fixed;left:16px;bottom:16px;background:#222;border:1px solid var(--edge);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--mut);z-index:9}
+.switch button{margin-left:6px}
+.hidden{display:none!important}
+</style></head><body>
+<div class="top">
+  <b>◐ Basalith</b><span class="sep">/</span><span class="pill">monapp ⌄</span>
+  <button class="pill" onclick="openSheet()">⇄ Connect</button>
+  <div class="r"><span class="pill">Rechercher… ⌘K</span><span class="pill">Compte</span></div>
+</div>
+<div class="wrap">
+<nav><a class="on">⌂ Accueil</a><a>▦ Tables</a><a>›_ SQL</a><a>⇄ Connexion</a><a>⟲ Sauvegardes</a></nav>
+<main><h1>monapp</h1><div style="color:var(--mut)">Page d'accueil de la base, en fond. Clique sur « Connect » en haut.</div><div class="ghost"></div><div class="ghost"></div></main>
+</div>
+
+<div class="veil" id="veil" onclick="closeSheet()"></div>
+<aside class="sheet" id="sheet" role="dialog" aria-label="Brancher monapp">
+  <div class="head">
+    <div><h2>Brancher monapp sur ton projet</h2><p>Choisis comment ton application se connecte.</p></div>
+    <button class="x" onclick="closeSheet()">✕</button>
+  </div>
+  <div class="body">
+    <div class="sec">
+      <div class="who">Compte <span class="sel">monapp · propriétaire ⌄</span><span class="soon">les autres comptes arriveront avec la page Comptes</span></div>
+    </div>
+    <div class="sec">
+      <div class="cards">
+        <div class="card on" data-v="vars"><div class="ic">{ }</div><b>Variables</b><span>DATABASE_URL et DIRECT_URL</span></div>
+        <div class="card" data-v="orm"><div class="ic">⧉</div><b>ORM</b><span>Prisma, Drizzle</span></div>
+        <div class="card" data-v="direct"><div class="ic">⛁</div><b>Direct</b><span>paramètres et psql</span></div>
+      </div>
+    </div>
+
+    <!-- Variables -->
+    <div class="sec view" id="v-vars">
+      <div class="reveal hidden" id="rev">✓ <b>Base créée.</b> Le mot de passe est affiché <b>une seule fois</b> : copie les deux variables maintenant.</div>
+      <div class="lbl">À coller dans Vercel → Settings → Environment Variables, ou dans .env.local</div>
+      <div class="var">
+        <div class="vh"><b>DATABASE_URL</b><span class="tag">ton app · mode transaction</span><button class="cp">Copier le nom</button><button class="cp">Copier la valeur</button></div>
+        <div class="vv url" data-db="monapp"></div>
+      </div>
+      <div class="var">
+        <div class="vh"><b>DIRECT_URL</b><span class="tag">migrations · mode session</span><button class="cp">Copier le nom</button><button class="cp">Copier la valeur</button></div>
+        <div class="vv url" data-db="monapp_migrate"></div>
+      </div>
+      <div class="btnrow"><button class="btn">Copier les deux au format .env</button></div>
+      <p class="note" id="pwnote"><span class="u-pw">MOT_DE_PASSE</span> : remplace-le par le mot de passe reçu à la création. Perdu ? <b>Régénère-le dans Réglages</b>.</p>
+      <p class="note">Même serveur, même port : c'est le nom de la base qui choisit le mode. <span class="mono">monapp</span> pour l'app, <span class="mono">monapp_migrate</span> pour les migrations. Pas besoin de <span class="mono">pgbouncer=true</span> : le pooler gère les requêtes préparées.</p>
+    </div>
+
+    <!-- ORM -->
+    <div class="sec view hidden" id="v-orm">
+      <div class="row2" style="margin-bottom:22px">
+        <div class="lbl" style="margin-top:12px">ORM</div>
+        <div class="radios" id="orms">
+          <label class="on" data-o="p7"><span class="o"></span>▲ Prisma 7<small>prisma.config.ts</small></label>
+          <label data-o="p6"><span class="o"></span>▲ Prisma 6<small>schema.prisma</small></label>
+          <label data-o="dz"><span class="o"></span>⫽ Drizzle<small>drizzle.config.ts</small></label>
+        </div>
+      </div>
+      <div class="lbl">Étapes</div>
+      <div class="steps">
+        <div class="step"><div class="num">1</div><div><h3>Installer</h3><p>Ajoute l'ORM à ton projet.</p></div><div id="install"></div></div>
+        <div class="step"><div class="num">2</div><div><h3>Variables d'environnement</h3><p>Les deux URL, dans Vercel ou .env.local.</p></div>
+          <div class="box" style="position:relative"><button class="cp">Copier</button><pre id="envpre"></pre></div></div>
+        <div class="step"><div class="num">3</div><div><h3>Configurer</h3><p id="cfgtxt">Les migrations passent par DIRECT_URL, l'app par DATABASE_URL.</p></div>
+          <div class="box"><div class="tabs" id="ftabs"></div><div style="position:relative"><button class="cp">Copier</button><pre id="fpre"></pre></div></div></div>
+      </div>
+    </div>
+
+    <!-- Direct -->
+    <div class="sec view hidden" id="v-direct">
+      <div class="lbl">Paramètres de connexion</div>
+      <div class="kv">
+        <div class="kk">Hôte</div><div class="vv">db.exemple.com</div><div class="cc"><button class="cp">Copier</button></div>
+        <div class="kk">Port</div><div class="vv u-port">6432</div><div class="cc"><button class="cp">Copier</button></div>
+        <div class="kk">Base (app)</div><div class="vv u-db">monapp</div><div class="cc"><button class="cp">Copier</button></div>
+        <div class="kk">Base (migrations)</div><div class="vv u-db">monapp_migrate</div><div class="cc"><button class="cp">Copier</button></div>
+        <div class="kk">Utilisateur</div><div class="vv u-user">monapp</div><div class="cc"><button class="cp">Copier</button></div>
+        <div class="kk">Mot de passe</div><div class="vv"><span class="u-pw">MOT_DE_PASSE</span></div><div class="cc"></div>
+        <div class="kk">TLS</div><div class="vv">obligatoire · sslmode=verify-full</div><div class="cc"></div>
+      </div>
+      <div class="lbl" style="margin-top:22px">psql</div>
+      <div class="box" style="position:relative"><button class="cp">Copier</button><pre><span class="ln">psql <span class="s">"postgresql://<span class="u-user">monapp</span>@db.exemple.com:<span class="u-port">6432</span>/<span class="u-db">monapp</span>?sslmode=verify-full"</span></span></pre></div>
+      <p class="note">Le mot de passe est demandé au lancement : il n'apparaît pas dans l'historique du terminal.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Mot de passe perdu ? Régénère-le dans Réglages.</span><button class="btn pri" onclick="closeSheet()">J'ai copié, c'est bon</button></div>
+</aside>
+
+<div class="switch">Maquette :<button class="btn" onclick="openSheet(false)">ouvrir depuis Connect</button><button class="btn" onclick="openSheet(true)">juste après la création</button></div>
+
+<script>
+const H="db.exemple.com";let created=false;
+const pw=()=>created?'<span class="u-pw" style="color:var(--s);background:rgba(62,207,142,.1)">k7Qz…9xLw</span>':'<span class="u-pw">MOT_DE_PASSE</span>';
+function url(db){return `<span class="u-q">postgresql://</span><span class="u-user">monapp</span><span class="u-q">:</span>${pw()}<span class="u-q">@</span><span class="u-host">${H}</span><span class="u-q">:</span><span class="u-port">6432</span><span class="u-q">/</span><span class="u-db">${db}</span><span class="u-q">?sslmode=verify-full</span>`}
+function lines(s){return s.split("\n").map(l=>`<span class="ln">${l||" "}</span>`).join("")}
+function envBlock(){return lines(`<span class="k">DATABASE_URL</span>=<span class="s">"${url("monapp")}"</span>\n<span class="k">DIRECT_URL</span>=<span class="s">"${url("monapp_migrate")}"</span>`)}
+const F={
+ p7:{inst:["npm install prisma --save-dev","npm install @prisma/client @prisma/adapter-pg"],files:{
+  "prisma.config.ts":`<span class="p">import</span> { defineConfig, env } <span class="p">from</span> <span class="s">"prisma/config"</span>\n\n<span class="p">export default</span> defineConfig({\n  schema: <span class="s">"prisma/schema.prisma"</span>,\n  datasource: { url: env(<span class="s">"DIRECT_URL"</span>) },\n})`,
+  "prisma/schema.prisma":`<span class="p">generator</span> client {\n  provider = <span class="s">"prisma-client"</span>\n  output   = <span class="s">"../generated/prisma"</span>\n}\n\n<span class="p">datasource</span> db {\n  provider = <span class="s">"postgresql"</span>\n}`,
+  "lib/db.ts":`<span class="c">// Prisma 7 : le client reçoit DATABASE_URL par l'adaptateur pg</span>\n<span class="p">import</span> { PrismaClient } <span class="p">from</span> <span class="s">"../generated/prisma/client"</span>\n<span class="p">import</span> { PrismaPg } <span class="p">from</span> <span class="s">"@prisma/adapter-pg"</span>\n\n<span class="p">export const</span> db = <span class="p">new</span> PrismaClient({\n  adapter: <span class="p">new</span> PrismaPg({ connectionString: process.env.<span class="k">DATABASE_URL</span> }),\n})`}},
+ p6:{inst:["npm install prisma --save-dev","npx prisma init"],files:{
+  "prisma/schema.prisma":`<span class="p">datasource</span> db {\n  provider  = <span class="s">"postgresql"</span>\n  url       = env(<span class="s">"DATABASE_URL"</span>)\n  directUrl = env(<span class="s">"DIRECT_URL"</span>)\n}`}},
+ dz:{inst:["npm install drizzle-orm pg","npm install drizzle-kit @types/pg --save-dev"],files:{
+  "drizzle.config.ts":`<span class="p">import</span> { defineConfig } <span class="p">from</span> <span class="s">"drizzle-kit"</span>\n\n<span class="p">export default</span> defineConfig({\n  schema: <span class="s">"./db/schema.ts"</span>,\n  dialect: <span class="s">"postgresql"</span>,\n  dbCredentials: { url: process.env.<span class="k">DIRECT_URL</span>! },\n})`,
+  "db/index.ts":`<span class="p">import</span> { drizzle } <span class="p">from</span> <span class="s">"drizzle-orm/node-postgres"</span>\n\n<span class="p">export const</span> db = drizzle(process.env.<span class="k">DATABASE_URL</span>!)`}}
+};
+let orm="p7";
+function renderOrm(){const f=F[orm];
+ document.getElementById("install").innerHTML=f.inst.map(c=>`<div class="cmd mono"><span>${c}</span><button class="cp">Copier</button></div>`).join("");
+ document.getElementById("envpre").innerHTML=envBlock();
+ const names=Object.keys(f.files);const t=document.getElementById("ftabs");
+ t.innerHTML=names.map((n,i)=>`<button class="${i?"":"on"}" data-f="${n}">${n}</button>`).join("");
+ const show=n=>{document.getElementById("fpre").innerHTML=lines(f.files[n]);t.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.f===n))};
+ t.querySelectorAll("button").forEach(b=>b.onclick=()=>show(b.dataset.f));show(names[0]);}
+document.querySelectorAll("#orms label").forEach(l=>l.onclick=()=>{document.querySelectorAll("#orms label").forEach(x=>x.classList.toggle("on",x===l));orm=l.dataset.o;renderOrm()});
+document.querySelectorAll(".card").forEach(c=>c.onclick=()=>{document.querySelectorAll(".card").forEach(x=>x.classList.toggle("on",x===c));document.querySelectorAll(".view").forEach(v=>v.classList.toggle("hidden",v.id!=="v-"+c.dataset.v))});
+function render(){document.querySelectorAll(".url").forEach(e=>e.innerHTML=url(e.dataset.db));document.getElementById("rev").classList.toggle("hidden",!created);document.getElementById("pwnote").classList.toggle("hidden",created);renderOrm()}
+function openSheet(c){created=!!c;render();document.getElementById("sheet").classList.add("on");document.getElementById("veil").classList.add("on")}
+function closeSheet(){document.getElementById("sheet").classList.remove("on");document.getElementById("veil").classList.remove("on")}
+render();openSheet(false);
+document.addEventListener("click",e=>{const b=e.target.closest(".cp");if(!b||b.dataset.busy)return;const o=b.textContent;b.dataset.busy=1;b.textContent="Copié ✓";setTimeout(()=>{b.textContent=o;delete b.dataset.busy},900)});
+</script>
+</body></html>

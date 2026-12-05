@@ -1,0 +1,2 @@
+{ "name": "basalith-e2e-clients-prisma6", "private": true, "type": "module",
+  "dependencies": { "@prisma/client": "6", "prisma": "6" } }

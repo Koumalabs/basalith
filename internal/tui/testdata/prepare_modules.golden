@@ -1,0 +1,21 @@
+basalith · install                                        step 1/3 · preparation
+
+  Domain name     db.example.com
+  Email           you@example.com
+  Modules
+    [ ] certificate  Let's Encrypt on port 80, renewed twice a day
+        get and renew the domain's certificate yourself (for example with
+        certbot), and add basalith cert reload to its renewal
+    [x] firewall  Basalith rules: SSH, the pooler, Tailscale, and the ports of
+        the list
+    [x] protection  fail2ban on the pooler
+  › [ ] backups  every night around 3:00
+        back up your databases yourself, if you want to
+    [x] console  web interface, locally or over Tailscale
+    [ ] alerts  Telegram or Discord
+    [x] updates  installs Basalith security updates by itself and reboots if
+        Ubuntu asks for it, every night at 04:00
+
+  What Basalith installs and manages. Uncheck what you take care of yourself.
+
+  [↑/↓] choose   [Space] check   [Enter] confirm   [Ctrl-C] quit

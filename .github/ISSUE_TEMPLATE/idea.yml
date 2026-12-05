@@ -1,0 +1,27 @@
+name: Idea
+description: Suggest an improvement.
+labels: ["idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Basalith does the database and the cache, and does them well. An idea outside this scope
+        (end-user authentication, file storage, serverless functions, realtime)
+        will be refused.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do in the meantime

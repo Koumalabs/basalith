@@ -1,0 +1,11 @@
+[Unit]
+Description=Basalith update check, every day
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+OnBootSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

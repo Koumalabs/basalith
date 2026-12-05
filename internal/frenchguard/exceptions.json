@@ -1,0 +1,87 @@
+[
+  {
+    "file": "CHANGELOG.md",
+    "line": "(it was `désinstaller`), and `unsigned` replaces `non signé` for an",
+    "reason": "Quotes the confirmation words the older binaries ask for (désinstaller, non signé): a reader of the history types them to those binaries."
+  },
+  {
+    "file": "CHANGELOG.md",
+    "line": "`sudo basalith upgrade --file <new binary>` (type `non signé` when asked,",
+    "reason": "Quotes the confirmation word (non signé) that the previous, French binary asks for during this upgrade path."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "r=$(api PATCH /tables/public/Note/rows \"$(jq -nc --arg id \"$ID\" '{key:{id:$id},set:{body:\"modifié par l'\"'\"'explorateur ⚙\"}}')\")",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "check \"read by the project role (pooler)\" \"$(psqlp \"select body from \\\"Note\\\" where id=$ID\")\" \"modifié par l'explorateur ⚙\"",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "sql \"drop table if exists $Q; create table $Q (id serial primary key, b bytea, j jsonb, a text[], n text, e text, \\\"col \\\"\\\"q\\\"\\\" é\\\" text)\" | jq -c '.error'",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "BY='\\xdeadbeef00ff'; JS='{\"é\":[1,2,{\"k\":null}],\"z\":\"a\\\"b\"}'; AR='{\"a b\",\"c\\\"d\",NULL,\"\"}'; CV=\"val'é\\\"$SENT\"",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "api POST \"$RW\" \"$(jq -nc --arg b \"$BY\" --arg j \"$JS\" --arg a \"$AR\" --arg c \"$CV\" '{values:{b:$b,j:$j,a:$a,n:null,e:\"\",\"col \\\"q\\\" é\":$c}}')\" | jq -c .",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "check \"insert: column with a special name\" \"$(sq \"select \\\"col \\\"\\\"q\\\"\\\" é\\\" = 'val''é\\\"$SENT' from $Q where id=1\")\" t",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "BY2='\\x00'; JS2='[{\"a\":1.50},\"é\\\\n\"]'; AR2='{}'",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "deploy/e2e/explorer.sh",
+    "line": "for pat in \"$SENT\" 'pg_authid' 'dblink' 'pg_sleep' 'frm' 'deadbeef' 'bonjour' 'modifié' 'select ' 'SELECT '; do",
+    "reason": "Accented test data sent on purpose: the explorer must keep non-ASCII names and values intact, and the log check looks for the accented value."
+  },
+  {
+    "file": "docs/verify-explorer.md",
+    "line": "(`modifié par l'explorateur ⚙`): OK.",
+    "reason": "Record of a past run: quotes the accented test data that deploy/e2e/explorer.sh sends on purpose."
+  },
+  {
+    "file": "docs/verify-explorer.md",
+    "line": "`modifié par l'explorateur ⚙` found): OK.",
+    "reason": "Record of a past run: quotes the accented test data that deploy/e2e/explorer.sh sends on purpose."
+  },
+  {
+    "file": "docs/verify-explorer.md",
+    "line": "Table `\"Tâble \"\"x\"\" y\"` (spaces, quotes, accent), column `\"col \"\"q\"\" é\"`,",
+    "reason": "Record of a past run: quotes the accented test data that deploy/e2e/explorer.sh sends on purpose."
+  },
+  {
+    "file": "docs/verify-explorer.md",
+    "line": "- [x] Update with `PATCH /rows`: `bytea` `\\x00`, `jsonb` `[{\"a\":1.50},\"é\\n\"]`,",
+    "reason": "Record of a past run: quotes the accented test data that deploy/e2e/explorer.sh sends on purpose."
+  },
+  {
+    "file": "docs/verify-explorer.md",
+    "line": "`dblink`, `pg_sleep`, `frm`, `deadbeef`, `bonjour`, `modifié`, `select `,",
+    "reason": "Record of a past run: quotes the accented test data that deploy/e2e/explorer.sh sends on purpose."
+  },
+  {
+    "file": "docs/verify-installer.md",
+    "line": "`durée …`) on the terminal's error output.",
+    "reason": "Record of a past run: quotes the French restore output of that time (durée ...), which no longer exists."
+  },
+  {
+    "file": "web/src/pages/structure/fixtures.ts",
+    "line": "{ schema: \"public\", name: \"statut_commande\", kind: \"enum\", values: [\"brouillon\", \"ouverte\", \"l'expédiée\"], baseType: \"\", notNull: false, checks: [],",
+    "reason": "Test fixture imported only by tests: an enum value with an apostrophe and an accent (l'expédiée), which TypesPage.test.tsx uses to check the quoting in the generated SQL."
+  }
+]

@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Santé et état du serveur</title>
+<style>
+/* ───────────── Jetons (repris tels quels de systeme-design.html) ───────────── */
+:root {
+  --s0: #0e0e10; --s1: #151517; --s2: #1c1c1f; --s3: #252529; --s4: #2e2e33;
+  --b1: rgba(255,255,255,.06); --b2: rgba(255,255,255,.10); --b3: rgba(255,255,255,.16);
+  --hi: inset 0 1px 0 rgba(255,255,255,.06);
+  --t1: #f2f2f3; --t2: #b4b4ba; --t3: #85858d;
+  --ok: #3ecf8e;  --ok-hover: #5bd9a0; --ok-press: #2fb87a; --ok-ink: #04130c;
+  --ok-soft: rgba(62,207,142,.12); --ok-line: rgba(62,207,142,.32);
+  --err: #e5484d; --err-hover: #ec5d62; --err-press: #cf3a3f;
+  --err-soft: rgba(229,72,77,.10); --err-line: rgba(229,72,77,.32); --err-text: #ff8a8d;
+  --warn: #f5a524; --warn-soft: rgba(245,165,36,.12);
+  --e1: 0 1px 2px rgba(0,0,0,.35);
+  --e2: 0 4px 12px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.3);
+  --e3: 0 24px 64px rgba(0,0,0,.55), 0 4px 16px rgba(0,0,0,.35);
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(.2,.7,.3,1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--s0); color: var(--t1); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+code, .mono { font-family: var(--mono); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ───────────── Boutons (repris) ───────────── */
+.b {
+  --bg: var(--s3); --bd: var(--b2); --fg: var(--t1);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: var(--r-sm);
+  background: var(--bg); border: 1px solid var(--bd); color: var(--fg);
+  font: 500 13px/1 var(--sans); white-space: nowrap; cursor: pointer;
+  box-shadow: var(--hi), var(--e1);
+  transition: background-color .12s var(--ease), border-color .12s var(--ease), transform .08s var(--ease), box-shadow .12s var(--ease);
+}
+.b svg { width: 16px; height: 16px; stroke-width: 1.7; flex: none; }
+.b:hover { --bg: var(--s4); --bd: var(--b3); }
+.b:active { transform: translateY(1px); box-shadow: none; }
+.b:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+.b.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.b.pri { --bg: var(--ok); --bd: transparent; --fg: var(--ok-ink); font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,.25), var(--e1); }
+.b.pri:hover { --bg: var(--ok-hover); }
+.b.pri:active { --bg: var(--ok-press); }
+.b.ghost { --bg: transparent; --bd: transparent; --fg: var(--t2); box-shadow: none; }
+.b.ghost:hover { --bg: var(--s3); --fg: var(--t1); }
+.b.dng-o { --bg: transparent; --bd: var(--err-line); --fg: var(--err-text); box-shadow: none; }
+.b.dng-o:hover { --bg: var(--err-soft); --bd: var(--err); }
+
+/* ───────────── Console (reprise : app, side, nav, main, ph, pill, tile, card, row) ───────────── */
+.app { display: grid; grid-template-columns: 220px 1fr; background: var(--s0); border: 1px solid var(--b1); border-radius: var(--r-lg); overflow: hidden; }
+@media (max-width: 860px) { .app { grid-template-columns: 1fr; } .side { display: none; } }
+.side { background: var(--s1); border-right: 1px solid var(--b1); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.side .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 14px; font-weight: 600; }
+.side .brand i { width: 18px; height: 18px; border-radius: 5px; background: var(--ok); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+.side .grp { font-size: 11px; font-weight: 600; color: var(--t3); letter-spacing: .06em; text-transform: uppercase; padding: 14px 8px 6px; }
+.nav { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: var(--r-sm); color: var(--t2); cursor: pointer; transition: background-color .12s, color .12s; position: relative; }
+.nav svg { width: 16px; height: 16px; stroke-width: 1.6; flex: none; }
+.nav:hover { background: var(--s3); color: var(--t1); }
+.nav.on { background: var(--s3); color: var(--t1); box-shadow: var(--hi); }
+.nav.on::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--ok); }
+.nav .dot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); } .dot.mute { background: var(--t3); }
+.nav code { font-size: 12px; }
+.main { padding: 26px 30px 36px; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.ph { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.ph h3 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+.ph .sub { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--t3); font: 12px var(--mono); }
+.ph .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; font: 500 12px var(--sans); white-space: nowrap; }
+.pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.warn { color: var(--warn); background: var(--warn-soft); }
+.pill.ok { color: var(--ok); background: var(--ok-soft); }
+.pill.err { color: var(--err-text); background: var(--err-soft); }
+.pill.mute { color: var(--t3); background: rgba(255,255,255,.05); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+.tile { background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); padding: 14px 16px; box-shadow: var(--e1); }
+.tile .k { font-size: 12px; color: var(--t3); }
+.tile .v { font-size: 22px; font-weight: 600; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.tile .v small { font-size: 14px; font-weight: 500; color: var(--t3); letter-spacing: 0; }
+.tile .d { font-size: 12px; color: var(--t2); margin-top: 4px; }
+.tile.alert { border-color: rgba(245,165,36,.25); background: #1f1c17; }
+.tile.alert .v { color: var(--warn); }
+.card { background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--e1); overflow: hidden; }
+.card-h { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1); }
+.card-h b { font-size: 14px; font-weight: 600; }
+.card-h .aside { margin-left: auto; color: var(--t3); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+.rows { font-size: 13px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--b1); transition: background-color .12s; cursor: pointer; }
+.row:last-child { border-bottom: 0; }
+.row:hover { background: rgba(255,255,255,.025); }
+.row code { color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; font-size: 13px; }
+.row .ms { color: var(--t3); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+
+/* ───────────── Nouveaux éléments, construits avec les mêmes jetons ───────────── */
+svg.ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* Sélecteur de période */
+.seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-sm); }
+.seg button { height: 26px; padding: 0 12px; border: 0; border-radius: 4px; background: transparent; color: var(--t2); font: 500 12px var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .12s, color .12s; }
+.seg button:hover { color: var(--t1); background: var(--s3); }
+.seg button.on { background: var(--s3); color: var(--t1); box-shadow: var(--hi), var(--e1); }
+
+/* Verdict */
+.verdict { display: flex; align-items: center; gap: 16px; padding: 20px 22px; border-radius: var(--r-md); border: 1px solid var(--b1); background: var(--s1); box-shadow: var(--e1); }
+.verdict .vi { width: 40px; height: 40px; border-radius: var(--r-md); display: grid; place-items: center; flex: none; }
+.verdict .vi svg { width: 20px; height: 20px; stroke-width: 1.8; }
+.verdict h4 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+.verdict p { margin: 4px 0 0; color: var(--t2); font-size: 14px; }
+.verdict p b { color: var(--t1); font-weight: 550; font-variant-numeric: tabular-nums; }
+.verdict .sep { color: var(--t3); margin: 0 6px; }
+.verdict .va { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; }
+.verdict .upd { color: var(--t3); font-size: 12px; }
+.verdict.ok .vi { background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok); }
+.verdict.warn { background: #1f1c17; border-color: rgba(245,165,36,.25); }
+.verdict.warn .vi { background: var(--warn-soft); border: 1px solid rgba(245,165,36,.32); color: var(--warn); }
+
+/* Sous-titres dans une carte */
+.sub-h { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px; font-size: 11px; font-weight: 600; color: var(--t3); letter-spacing: .06em; text-transform: uppercase; }
+.sub-h .n { color: var(--t2); font-variant-numeric: tabular-nums; }
+.live { display: inline-flex; align-items: center; gap: 6px; }
+.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+
+/* En ce moment */
+.calm { display: flex; align-items: center; gap: 12px; padding: 18px 16px; color: var(--t2); font-size: 13px; }
+.calm .ok-ic { width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; }
+.calm b { color: var(--t1); font-weight: 550; }
+.run { display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--b1); }
+.run:first-of-type { border-top: 0; }
+.run .dur { font: 600 14px var(--mono); font-variant-numeric: tabular-nums; color: var(--warn); }
+.run .what { min-width: 0; }
+.run code { display: block; font-size: 13px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run .who { font-size: 12px; color: var(--t3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.lockline { padding: 6px 16px 16px; }
+.chain { display: grid; grid-template-columns: 1fr 28px 1fr auto; gap: 12px; align-items: center; }
+.sess { background: var(--s0); border: 1px solid var(--b1); border-radius: var(--r-sm); padding: 10px 12px; min-width: 0; }
+.sess .r { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.sess .r.blk { color: var(--err-text); }
+.sess .p { font-size: 13px; color: var(--t1); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.sess code { display: block; font-size: 12px; color: var(--t2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain .arrow { color: var(--t3); display: grid; place-items: center; }
+.why { margin: 10px 0 0; font-size: 13px; color: var(--t2); }
+
+/* Causes possibles */
+.cause { display: grid; grid-template-columns: 32px 1fr auto 16px; gap: 14px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--b1); cursor: pointer; transition: background-color .12s; }
+.cause:first-child { border-top: 0; }
+.cause:hover { background: rgba(255,255,255,.025); }
+.cause .ci { width: 32px; height: 32px; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--s3); color: var(--t2); box-shadow: var(--hi); }
+.cause .ci.warn { background: var(--warn-soft); color: var(--warn); box-shadow: none; }
+.cause .ci.err { background: var(--err-soft); color: var(--err-text); box-shadow: none; }
+.cause .t { font-size: 14px; font-weight: 600; }
+.cause .e { font-size: 13px; color: var(--t2); margin-top: 2px; }
+.cause .e b { color: var(--t1); font-weight: 550; font-variant-numeric: tabular-nums; }
+.cause.quiet .t { color: var(--t2); font-weight: 550; }
+.cause.quiet .e { color: var(--t3); }
+.cause .chev { color: var(--t3); }
+.share { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.share code { font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.bar { height: 6px; border-radius: 3px; background: var(--s3); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; background: var(--t3); }
+.bar i.w { background: var(--warn); }
+.pct { font: 600 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--t1); width: 40px; text-align: right; }
+
+/* Graphiques */
+.charts { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+@media (max-width: 860px) { .charts { grid-template-columns: 1fr; } }
+.charts .stack { display: grid; gap: 12px; }
+.chart-b { padding: 14px 16px 14px; }
+.plot { display: grid; grid-template-columns: 48px 1fr; gap: 8px; }
+.yl { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; height: 194px; margin-top: -3px; font-size: 12px; line-height: 18px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.area { position: relative; height: 188px; }
+.area svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.xl { display: flex; justify-content: space-between; font-size: 12px; color: var(--t3); margin: 8px 0 0 56px; font-variant-numeric: tabular-nums; }
+.gl { stroke: var(--b1); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ln { fill: none; stroke: var(--t2); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ln.w { stroke: var(--warn); }
+.fa { fill: rgba(255,255,255,.03); }
+.fa.w { fill: var(--warn-soft); }
+.mk { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.mk-l { position: absolute; top: -2px; transform: translateX(8px); font-size: 12px; color: var(--warn); white-space: nowrap; }
+.mini { padding: 14px 16px; }
+.mini .k { font-size: 12px; color: var(--t3); display: flex; justify-content: space-between; }
+.mini .v { font-size: 16px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.mini .v small { font-size: 12px; font-weight: 400; color: var(--t3); margin-left: 6px; }
+.mini svg { display: block; width: 100%; height: 56px; margin-top: 8px; overflow: visible; }
+.tile:has(.spark) { display: flex; flex-direction: column; }
+.tile .d + .spark { margin-top: auto; }
+.spark { display: block; width: 100%; height: 44px; overflow: visible; padding-top: 0; }
+.tile:has(.spark) .d { margin-bottom: 14px; }
+
+/* Requêtes */
+details.q { border-top: 1px solid var(--b1); }
+details.q:first-child { border-top: 0; }
+details.q summary { list-style: none; display: grid; grid-template-columns: 1fr 200px 16px; gap: 20px; align-items: center; padding: 14px 16px; cursor: pointer; transition: background-color .12s; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary:hover { background: rgba(255,255,255,.025); }
+details.q summary:focus-visible { outline: 2px solid var(--ok); outline-offset: -2px; }
+details.q .sql { display: block; font-size: 13px; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.q .meta { font-size: 12px; color: var(--t3); margin-top: 4px; font-variant-numeric: tabular-nums; }
+details.q .meta b { color: var(--t2); font-weight: 500; }
+details.q .sh { display: flex; align-items: center; gap: 10px; }
+details.q .sh .bar { flex: 1; }
+details.q .chev { color: var(--t3); transition: transform .15s var(--ease); }
+details.q[open] .chev { transform: rotate(90deg); }
+details.q[open] summary { background: rgba(255,255,255,.02); }
+.qx { padding: 4px 16px 18px; display: grid; gap: 12px; background: rgba(255,255,255,.02); }
+.qx pre { margin: 0; padding: 14px 16px; background: var(--s0); border: 1px solid var(--b1); border-radius: var(--r-sm); font: 13px/1.7 var(--mono); color: var(--t2); overflow-x: auto; }
+.qx pre .kw { color: var(--t1); font-weight: 600; }
+.qx pre .pa { color: var(--warn); }
+.qx .obs { display: flex; gap: 10px; font-size: 13px; color: var(--t2); max-width: 80ch; }
+.qx .obs svg { color: var(--warn); margin-top: 2px; }
+.qx .obs b { color: var(--t1); font-weight: 550; }
+.qx .acts { display: flex; gap: 8px; }
+
+/* Erreurs */
+.errrow { display: grid; grid-template-columns: 1fr 56px 168px 16px; gap: 20px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--b1); cursor: pointer; transition: background-color .12s; }
+.errrow:first-child { border-top: 0; }
+.errrow:hover { background: rgba(255,255,255,.025); }
+.errrow code { display: block; font-size: 13px; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.errrow .meta { font-size: 12px; color: var(--t3); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.errrow .cnt { font-size: 16px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.errrow.quiet code { color: var(--t2); }
+.errrow.quiet .cnt { color: var(--t2); }
+.hb { display: flex; align-items: flex-end; gap: 2px; height: 24px; }
+.hb span { flex: 1; border-radius: 1px; background: var(--b2); height: 2px; }
+.hb span.w { background: var(--warn); }
+.hb span.m { background: var(--t3); }
+.hb-l { display: flex; justify-content: space-between; font-size: 12px; color: var(--t3); margin-top: 4px; }
+
+/* Bases (écran 2) */
+.base { display: grid; grid-template-columns: 1fr 120px 110px 16px; gap: 20px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--b1); cursor: pointer; transition: background-color .12s; }
+.base:first-child { border-top: 0; }
+.base:hover { background: rgba(255,255,255,.025); }
+.base .nm { display: flex; align-items: center; gap: 10px; }
+.base .nm code { font-size: 14px; font-weight: 600; color: var(--t1); }
+.base .rs { font-size: 13px; color: var(--t2); margin-top: 4px; }
+.base .rs.q { color: var(--t3); }
+.base .m { font-size: 13px; color: var(--t2); text-align: right; font-variant-numeric: tabular-nums; }
+.base .m small { display: block; font-size: 12px; color: var(--t3); }
+.base .chev { color: var(--t3); }
+
+/* Fiabilité des mesures */
+details.fi { background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--e1); overflow: hidden; }
+details.fi summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; }
+details.fi summary::-webkit-details-marker { display: none; }
+details.fi summary:hover { background: rgba(255,255,255,.025); }
+details.fi summary b { font-size: 14px; font-weight: 600; }
+details.fi summary span { color: var(--t3); font-size: 13px; }
+details.fi summary .chev { margin-left: auto; color: var(--t3); transition: transform .15s var(--ease); }
+details.fi[open] summary .chev { transform: rotate(90deg); }
+details.fi[open] summary { border-bottom: 1px solid var(--b1); }
+.mes { display: grid; grid-template-columns: 20px 200px 1fr; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--b1); font-size: 13px; align-items: start; }
+.mes:first-child { border-top: 0; }
+.mes svg { margin-top: 2px; }
+.mes .okc { color: var(--ok); } .mes .pc { color: var(--warn); }
+.mes .w { color: var(--t1); font-weight: 550; }
+.mes .d { color: var(--t2); }
+.mes code { font-size: 12px; color: var(--t1); background: var(--s3); padding: 1px 5px; border-radius: 4px; }
+
+/* ───────────── Page de la maquette ───────────── */
+.wrap { max-width: 1240px; margin: 0 auto; padding: 48px 24px 96px; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 20px 0 56px; }
+@media (max-width: 860px) { .legend { grid-template-columns: 1fr; } }
+.legend .card { padding: 16px 18px; }
+.legend h2 { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+.legend p { margin: 0; color: var(--t2); font-size: 13px; }
+.legend ul { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; color: var(--t2); }
+.legend li { display: flex; gap: 10px; align-items: baseline; }
+.legend li .tag { flex: none; width: 22px; font: 600 12px var(--mono); color: var(--t1); }
+h1 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 6px; }
+.lead { color: var(--t2); margin: 0; max-width: 78ch; }
+.frame-tag { display: flex; align-items: baseline; gap: 12px; margin: 0 0 12px; }
+.frame-tag span { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.frame-tag b { font-size: 16px; font-weight: 600; }
+.frame { margin-bottom: 72px; }
+.chev-svg { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<!-- Icônes, définies une fois -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8"/></symbol>
+    <symbol id="i-dl" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-slow" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M12 3v2M21 12h-2M5 12H3M18.4 5.6l-1.4 1.4M7 7 5.6 5.6"/><circle cx="12" cy="12" r="2"/><path d="m13.4 10.6 3.1-3.1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-part" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <h1>Santé et état du serveur</h1>
+  <p class="lead">Deux écrans qui répondent d'abord à une seule question : « ma base va-t-elle bien, et si elle rame, pourquoi ? ». Le verdict vient en premier, en une phrase. Les preuves suivent, de la plus utile à la plus détaillée. Les données sont inventées.</p>
+
+  <div class="legend">
+    <div class="card">
+      <h2>Écran 1 · Santé d'une base</h2>
+      <p>Remplace Activité, Erreurs et Requêtes lentes : une seule entrée « Santé » dans la barre latérale. Ordre de lecture : verdict, ce qui se passe en ce moment, causes possibles classées, graphiques, puis le détail des requêtes et des erreurs.</p>
+      <ul>
+        <li><span class="tag">1a</span>La base va bien : verdict vert, rien en cours, toutes les causes « rien à signaler ».</li>
+        <li><span class="tag">1b</span>La base rame depuis 14 h 20 : une requête prend 82 % du temps, une session bloque une autre. La première requête est dépliée pour montrer le SQL complet.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Écran 2 · État du serveur</h2>
+      <p>Même logique un cran plus haut : verdict du serveur, puis les bases classées de la plus mal en point à la plus calme, chacune avec sa raison en une ligne et un lien vers sa page Santé.</p>
+      <ul>
+        <li><span class="tag">2</span>Même moment que 1b : le serveur tient, une base rame. Ressources en tuiles avec leur courbe sur 24 h.</li>
+        <li><span class="tag">·</span>« Fiabilité des mesures » est fermé par défaut. Il est ouvert ici pour montrer ce qui remplace le paragraphe actuel.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ═══════════════ 1a ═══════════════ -->
+  <div class="frame">
+    <div class="frame-tag"><span>Écran 1a</span><b>Santé · la base va bien</b></div>
+    <div class="app">
+      <aside class="side">
+        <div class="brand"><i></i>Basalith</div>
+        <div class="nav"><svg class="ic"><use href="#i-server"/></svg>État du serveur</div>
+        <div class="grp">verif10</div>
+        <div class="nav"><svg class="ic"><use href="#i-home"/></svg>Accueil</div>
+        <div class="nav"><svg class="ic"><use href="#i-table"/></svg>Tables</div>
+        <div class="nav"><svg class="ic"><use href="#i-term"/></svg>SQL</div>
+        <div class="grp">Exploitation</div>
+        <div class="nav"><svg class="ic"><use href="#i-link"/></svg>Connexion</div>
+        <div class="nav"><svg class="ic"><use href="#i-dl"/></svg>Sauvegardes</div>
+        <div class="nav on"><svg class="ic"><use href="#i-pulse"/></svg>Santé<span class="dot ok"></span></div>
+      </aside>
+      <div class="main">
+        <div class="ph">
+          <div>
+            <h3>Santé</h3>
+            <div class="sub">verif10 · db.exemple.fr:6432</div>
+          </div>
+          <div class="acts"><div class="seg" role="group" aria-label="Période"><button class="on">1 h</button><button>24 h</button><button>7 j</button></div></div>
+        </div>
+
+        <div class="verdict ok">
+          <div class="vi"><svg class="ic"><use href="#i-check"/></svg></div>
+          <div>
+            <h4>Tout va bien</h4>
+            <p>Temps moyen <b>4 ms</b><span class="sep">·</span><b>0</b> erreur<span class="sep">·</span><b>12 / 100</b> connexions, personne n'attend</p>
+          </div>
+          <div class="va"><span class="upd">Mis à jour il y a 4 s</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>En ce moment</b><span class="aside"><span class="live"><i></i>en direct, toutes les 2 s</span></span></div>
+          <div class="calm"><span class="ok-ic"><svg class="ic"><use href="#i-check"/></svg></span><div><b>Rien ne traîne.</b> Aucune requête ne dure plus d'1 s et aucune n'attend un verrou.</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>Causes possibles</b><span class="aside">ce qui pourrait ralentir la base, vérifié sur la dernière heure</span></div>
+          <div>
+            <div class="cause quiet"><span class="ci"><svg class="ic"><use href="#i-slow"/></svg></span><div><div class="t">Requêtes lentes</div><div class="e">La plus lourde prend 2 ms en moyenne. Aucune ne dépasse 50 ms.</div></div><span class="pill mute">Rien à signaler</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="cause quiet"><span class="ci"><svg class="ic"><use href="#i-plug"/></svg></span><div><div class="t">Connexions</div><div class="e">12 sur 100, aucun client en attente au pooler.</div></div><span class="pill mute">Rien à signaler</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="cause quiet"><span class="ci"><svg class="ic"><use href="#i-alert"/></svg></span><div><div class="t">Erreurs</div><div class="e">Aucune sur l'heure écoulée.</div></div><span class="pill mute">Rien à signaler</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="cause quiet"><span class="ci"><svg class="ic"><use href="#i-cpu"/></svg></span><div><div class="t">Serveur</div><div class="e">CPU 18 %, mémoire 58 %, disque 41 %.</div></div><span class="pill mute">Rien à signaler</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+          </div>
+        </div>
+
+        <div class="charts">
+          <div class="card">
+            <div class="card-h"><b>Temps de réponse</b><span class="aside">moyenne par minute</span></div>
+            <div class="chart-b">
+              <div class="plot">
+                <div class="yl"><span>20 ms</span><span>10 ms</span><span>0</span></div>
+                <div class="area">
+                  <svg viewBox="0 0 600 188" preserveAspectRatio="none" aria-label="Temps de réponse stable autour de 4 ms">
+                    <line class="gl" x1="0" y1="6" x2="600" y2="6"/><line class="gl" x1="0" y1="94" x2="600" y2="94"/><line class="gl" x1="0" y1="182" x2="600" y2="182"/>
+                    <path class="fa" d="M0.0,182 L0.0,148.8 L10.0,152.4 L20.0,141.9 L30.0,154.1 L40.0,144.3 L50.0,147.9 L60.0,154.4 L70.0,144.9 L80.0,154.8 L90.0,146.4 L100.0,154.1 L110.0,153.7 L120.0,146.6 L130.0,138.1 L140.0,153.0 L150.0,150.9 L160.0,142.3 L170.0,135.6 L180.0,143.4 L190.0,147.2 L200.0,135.0 L210.0,154.6 L220.0,126.9 L230.0,138.9 L240.0,152.6 L250.0,153.1 L260.0,149.1 L270.0,138.4 L280.0,151.8 L290.0,143.3 L300.0,142.1 L310.0,147.7 L320.0,144.0 L330.0,154.3 L340.0,154.3 L350.0,151.3 L360.0,141.2 L370.0,146.6 L380.0,149.0 L390.0,143.2 L400.0,146.0 L410.0,138.7 L420.0,138.8 L430.0,140.8 L440.0,150.4 L450.0,143.5 L460.0,144.5 L470.0,137.1 L480.0,140.2 L490.0,149.5 L500.0,134.9 L510.0,153.1 L520.0,146.8 L530.0,139.6 L540.0,152.4 L550.0,145.3 L560.0,154.8 L570.0,141.5 L580.0,139.5 L590.0,143.5 L600.0,137.1 L600.0,182 Z"/>
+                    <polyline class="ln" points="0.0,148.8 10.0,152.4 20.0,141.9 30.0,154.1 40.0,144.3 50.0,147.9 60.0,154.4 70.0,144.9 80.0,154.8 90.0,146.4 100.0,154.1 110.0,153.7 120.0,146.6 130.0,138.1 140.0,153.0 150.0,150.9 160.0,142.3 170.0,135.6 180.0,143.4 190.0,147.2 200.0,135.0 210.0,154.6 220.0,126.9 230.0,138.9 240.0,152.6 250.0,153.1 260.0,149.1 270.0,138.4 280.0,151.8 290.0,143.3 300.0,142.1 310.0,147.7 320.0,144.0 330.0,154.3 340.0,154.3 350.0,151.3 360.0,141.2 370.0,146.6 380.0,149.0 390.0,143.2 400.0,146.0 410.0,138.7 420.0,138.8 430.0,140.8 440.0,150.4 450.0,143.5 460.0,144.5 470.0,137.1 480.0,140.2 490.0,149.5 500.0,134.9 510.0,153.1 520.0,146.8 530.0,139.6 540.0,152.4 550.0,145.3 560.0,154.8 570.0,141.5 580.0,139.5 590.0,143.5 600.0,137.1"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="xl"><span>14 h 02</span><span>14 h 17</span><span>14 h 32</span><span>14 h 47</span><span>15 h 02</span></div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card mini">
+              <div class="k"><span>Requêtes par seconde</span><span>max 80</span></div>
+              <div class="v">40<small>en moyenne</small></div>
+              <svg viewBox="0 0 300 64" preserveAspectRatio="none"><line class="gl" x1="0" y1="58" x2="300" y2="58"/><polyline class="ln" points="0.0,34.1 5.0,31.3 10.0,34.3 15.0,34.2 20.0,33.5 25.0,33.8 30.0,32.8 35.0,34.3 40.0,34.6 45.0,33.8 50.0,34.1 55.0,32.7 60.0,34.5 65.0,30.1 70.0,31.4 75.0,33.8 80.0,33.3 85.0,32.8 90.0,32.7 95.0,34.0 100.0,30.2 105.0,29.4 110.0,32.2 115.0,32.1 120.0,34.2 125.0,34.1 130.0,32.8 135.0,33.2 140.0,30.3 145.0,33.8 150.0,34.5 155.0,29.7 160.0,31.9 165.0,33.8 170.0,31.8 175.0,34.5 180.0,31.9 185.0,29.5 190.0,30.1 195.0,31.0 200.0,33.2 205.0,32.7 210.0,33.7 215.0,30.6 220.0,31.8 225.0,30.5 230.0,32.9 235.0,33.4 240.0,30.4 245.0,29.5 250.0,30.2 255.0,30.4 260.0,30.3 265.0,30.8 270.0,33.4 275.0,31.9 280.0,32.8 285.0,34.4 290.0,34.5 295.0,33.1 300.0,33.3"/></svg>
+            </div>
+            <div class="card mini">
+              <div class="k"><span>Connexions</span><span>limite 100</span></div>
+              <div class="v">12<small>sur 100</small></div>
+              <svg viewBox="0 0 300 64" preserveAspectRatio="none"><line class="gl" x1="0" y1="6" x2="300" y2="6"/><line class="gl" x1="0" y1="58" x2="300" y2="58"/><polyline class="ln" points="0.0,51.8 5.0,51.2 10.0,51.2 15.0,51.8 20.0,51.8 25.0,52.3 30.0,51.2 35.0,51.8 40.0,52.3 45.0,51.8 50.0,51.8 55.0,51.8 60.0,51.2 65.0,52.3 70.0,52.3 75.0,51.8 80.0,51.2 85.0,52.3 90.0,52.3 95.0,51.8 100.0,51.8 105.0,51.8 110.0,52.3 115.0,52.3 120.0,51.2 125.0,52.3 130.0,52.3 135.0,51.2 140.0,51.8 145.0,51.8 150.0,51.8 155.0,51.2 160.0,51.2 165.0,51.8 170.0,51.8 175.0,51.8 180.0,51.2 185.0,51.8 190.0,51.2 195.0,52.3 200.0,51.2 205.0,51.2 210.0,51.8 215.0,52.3 220.0,51.8 225.0,51.2 230.0,52.3 235.0,51.8 240.0,51.8 245.0,52.3 250.0,51.8 255.0,51.8 260.0,51.8 265.0,51.8 270.0,51.8 275.0,51.2 280.0,51.8 285.0,52.3 290.0,51.2 295.0,51.2 300.0,51.8"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>Requêtes</b><span class="aside">classées par part du temps de la base</span></div>
+          <div>
+            <details class="q">
+              <summary><div style="min-width:0"><code class="sql">SELECT id, nom, prix FROM produits WHERE id = ANY($1)</code><div class="meta"><b>2 ms</b> en moyenne · 52 000 appels · 1,7 min au total</div></div><div class="sh"><div class="bar"><i style="width:38%"></i></div><span class="pct">38 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+            </details>
+            <details class="q">
+              <summary><div style="min-width:0"><code class="sql">INSERT INTO paniers (client_id, produit_id, quantite, ajoute_le) VALUES ($1, $2, $3, now())</code><div class="meta"><b>7 ms</b> en moyenne · 12 000 appels · 1,4 min au total</div></div><div class="sh"><div class="bar"><i style="width:31%"></i></div><span class="pct">31 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+            </details>
+            <details class="q">
+              <summary><div style="min-width:0"><code class="sql">SELECT * FROM commandes WHERE client_id = $1 AND statut = $2 ORDER BY cree_le DESC LIMIT $3</code><div class="meta"><b>5 ms</b> en moyenne · 9 600 appels · 0,8 min au total</div></div><div class="sh"><div class="bar"><i style="width:18%"></i></div><span class="pct">18 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+            </details>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>Erreurs</b><span class="aside">regroupées par message</span></div>
+          <div class="calm"><span class="ok-ic"><svg class="ic"><use href="#i-check"/></svg></span><div><b>Aucune erreur sur 24 h.</b> La base n'a rien refusé ni annulé.</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ 1b ═══════════════ -->
+  <div class="frame">
+    <div class="frame-tag"><span>Écran 1b</span><b>Santé · la base rame</b></div>
+    <div class="app">
+      <aside class="side">
+        <div class="brand"><i></i>Basalith</div>
+        <div class="nav"><svg class="ic"><use href="#i-server"/></svg>État du serveur</div>
+        <div class="grp">verif10</div>
+        <div class="nav"><svg class="ic"><use href="#i-home"/></svg>Accueil</div>
+        <div class="nav"><svg class="ic"><use href="#i-table"/></svg>Tables</div>
+        <div class="nav"><svg class="ic"><use href="#i-term"/></svg>SQL</div>
+        <div class="grp">Exploitation</div>
+        <div class="nav"><svg class="ic"><use href="#i-link"/></svg>Connexion</div>
+        <div class="nav"><svg class="ic"><use href="#i-dl"/></svg>Sauvegardes</div>
+        <div class="nav on"><svg class="ic"><use href="#i-pulse"/></svg>Santé<span class="dot warn"></span></div>
+      </aside>
+      <div class="main">
+        <div class="ph">
+          <div>
+            <h3>Santé</h3>
+            <div class="sub">verif10 · db.exemple.fr:6432</div>
+          </div>
+          <div class="acts"><div class="seg" role="group" aria-label="Période"><button class="on">1 h</button><button>24 h</button><button>7 j</button></div></div>
+        </div>
+
+        <div class="verdict warn">
+          <div class="vi"><svg class="ic"><use href="#i-slow"/></svg></div>
+          <div>
+            <h4>Elle rame depuis 14 h 20</h4>
+            <p>Cause la plus probable : <b>une requête qui prend 82 % du temps de la base.</b></p>
+            <p>Temps moyen <b>310 ms</b> au lieu de 4 ms<span class="sep">·</span><b>94 / 100</b> connexions<span class="sep">·</span><b>41</b> erreurs</p>
+          </div>
+          <div class="va"><span class="upd">Mis à jour il y a 4 s</span><button class="b pri sm">Voir la requête<svg class="ic"><use href="#i-chev"/></svg></button></div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>En ce moment</b><span class="aside"><span class="live"><i></i>en direct, toutes les 2 s</span></span></div>
+          <div class="sub-h">Requêtes en cours depuis plus d'1 s <span class="n">2</span></div>
+          <div>
+            <div class="run"><span class="dur">14,2 s</span><div class="what"><code>SELECT * FROM commandes WHERE client_id = 3021 AND statut = 'payee' ORDER BY cree_le DESC LIMIT 20</code><div class="who">session 4182 · application api · lit la table commandes</div></div><button class="b dng-o sm">Arrêter</button></div>
+            <div class="run"><span class="dur">6,8 s</span><div class="what"><code>SELECT * FROM commandes WHERE client_id = 118 AND statut = 'envoyee' ORDER BY cree_le DESC LIMIT 20</code><div class="who">session 4177 · application api · lit la table commandes</div></div><button class="b dng-o sm">Arrêter</button></div>
+          </div>
+          <div class="sub-h" style="border-top:1px solid var(--b1); margin-top:4px; padding-top:16px">Requêtes bloquées par un verrou <span class="n">1</span></div>
+          <div class="lockline">
+            <div class="chain">
+              <div class="sess"><div class="r blk">Bloque</div><div class="p">session 4169 · worker</div><code>transaction ouverte, inactive depuis 2 min 10 s</code></div>
+              <span class="arrow"><svg class="ic"><use href="#i-lock"/></svg></span>
+              <div class="sess"><div class="r">Attend depuis 38 s</div><div class="p">session 4190 · api</div><code>UPDATE stocks SET quantite = quantite - 1 WHERE produit_id = 77</code></div>
+              <button class="b dng-o sm">Arrêter la session 4169</button>
+            </div>
+            <p class="why">La session 4169 a ouvert une transaction puis ne fait plus rien. Elle garde un verrou sur la table <code>stocks</code> tant qu'elle ne valide pas. C'est souvent un <code>COMMIT</code> oublié côté application.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>Causes possibles</b><span class="aside">de la plus probable à la moins probable</span></div>
+          <div>
+            <div class="cause"><span class="ci err"><svg class="ic"><use href="#i-slow"/></svg></span>
+              <div style="min-width:0"><div class="t">Requêtes lentes</div><div class="e">Une seule requête prend <b>82 %</b> du temps. Elle durait 5 ms ce matin, <b>1,2 s</b> depuis 14 h 20.</div>
+                <div class="share"><code>SELECT * FROM commandes WHERE client_id = $1 AND statut = $2 ORDER BY cree_le DESC LIMIT $3</code><div class="bar" style="width:140px"><i class="w" style="width:82%"></i></div><span class="pct">82 %</span></div></div>
+              <span class="pill err"><i></i>Cause principale</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="cause"><span class="ci warn"><svg class="ic"><use href="#i-plug"/></svg></span><div><div class="t">Connexions</div><div class="e"><b>94 / 100</b> ouvertes, <b>12</b> clients en attente au pooler. C'est surtout une conséquence : les requêtes lentes gardent leurs connexions plus longtemps.</div></div><span class="pill warn"><i></i>À surveiller</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="cause"><span class="ci warn"><svg class="ic"><use href="#i-alert"/></svg></span><div><div class="t">Erreurs</div><div class="e"><b>41</b> « deadlock detected » depuis 14 h 23, toutes sur la table <code>stocks</code>.</div></div><span class="pill warn"><i></i>À surveiller</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="cause quiet"><span class="ci"><svg class="ic"><use href="#i-cpu"/></svg></span><div><div class="t">Serveur</div><div class="e">CPU 64 %, mémoire 64 %, disque 41 %. Le serveur suit.</div></div><span class="pill mute">Rien à signaler</span><svg class="ic chev"><use href="#i-chev"/></svg></div>
+          </div>
+        </div>
+
+        <div class="charts">
+          <div class="card">
+            <div class="card-h"><b>Temps de réponse</b><span class="aside">moyenne par minute</span></div>
+            <div class="chart-b">
+              <div class="plot">
+                <div class="yl"><span>400 ms</span><span>200 ms</span><span>0</span></div>
+                <div class="area">
+                  <svg viewBox="0 0 600 188" preserveAspectRatio="none" aria-label="Temps de réponse passé de 4 ms à environ 300 ms à 14 h 20">
+                    <line class="gl" x1="0" y1="6" x2="600" y2="6"/><line class="gl" x1="0" y1="94" x2="600" y2="94"/><line class="gl" x1="0" y1="182" x2="600" y2="182"/>
+                    <path class="fa w" d="M180.0,182 L180.0,155.9 L190.0,118.9 L200.0,84.2 L210.0,62.7 L220.0,28.4 L230.0,55.5 L240.0,50.2 L250.0,44.8 L260.0,25.4 L270.0,62.6 L280.0,49.2 L290.0,47.7 L300.0,35.7 L310.0,40.7 L320.0,40.1 L330.0,66.3 L340.0,59.8 L350.0,60.9 L360.0,35.6 L370.0,29.7 L380.0,62.3 L390.0,58.3 L400.0,53.5 L410.0,51.7 L420.0,39.7 L430.0,35.2 L440.0,50.6 L450.0,63.9 L460.0,48.1 L470.0,53.2 L480.0,47.4 L490.0,33.0 L500.0,46.6 L510.0,55.6 L520.0,51.4 L530.0,48.2 L540.0,74.0 L550.0,34.6 L560.0,37.1 L570.0,30.0 L580.0,30.6 L590.0,46.1 L600.0,44.2 L600.0,182 Z"/>
+                    <line class="mk" x1="180" y1="0" x2="180" y2="182"/>
+                    <polyline class="ln" points="0.0,180.3 10.0,179.9 20.0,180.1 30.0,180.1 40.0,180.2 50.0,179.8 60.0,179.7 70.0,180.2 80.0,180.0 90.0,180.6 100.0,179.9 110.0,180.0 120.0,179.6 130.0,179.8 140.0,180.4 150.0,180.3 160.0,180.0 170.0,180.7 180.0,155.9"/>
+                    <polyline class="ln w" points="180.0,155.9 190.0,118.9 200.0,84.2 210.0,62.7 220.0,28.4 230.0,55.5 240.0,50.2 250.0,44.8 260.0,25.4 270.0,62.6 280.0,49.2 290.0,47.7 300.0,35.7 310.0,40.7 320.0,40.1 330.0,66.3 340.0,59.8 350.0,60.9 360.0,35.6 370.0,29.7 380.0,62.3 390.0,58.3 400.0,53.5 410.0,51.7 420.0,39.7 430.0,35.2 440.0,50.6 450.0,63.9 460.0,48.1 470.0,53.2 480.0,47.4 490.0,33.0 500.0,46.6 510.0,55.6 520.0,51.4 530.0,48.2 540.0,74.0 550.0,34.6 560.0,37.1 570.0,30.0 580.0,30.6 590.0,46.1 600.0,44.2"/>
+                  </svg>
+                  <span class="mk-l" style="left:30%">14 h 20 · début du ralentissement</span>
+                </div>
+              </div>
+              <div class="xl"><span>14 h 02</span><span>14 h 17</span><span>14 h 32</span><span>14 h 47</span><span>15 h 02</span></div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card mini">
+              <div class="k"><span>Requêtes par seconde</span><span>max 80</span></div>
+              <div class="v">20<small>contre 42 avant 14 h 20</small></div>
+              <svg viewBox="0 0 300 64" preserveAspectRatio="none"><line class="gl" x1="0" y1="58" x2="300" y2="58"/><line class="mk" x1="90" y1="0" x2="90" y2="58"/><polyline class="ln" points="0.0,29.9 5.0,28.9 10.0,30.9 15.0,29.0 20.0,28.8 25.0,28.9 30.0,31.2 35.0,31.8 40.0,31.8 45.0,31.9 50.0,31.9 55.0,30.2 60.0,29.1 65.0,29.4 70.0,30.8 75.0,30.1 80.0,29.5 85.0,32.3 90.0,44.2 95.0,42.9 100.0,43.5 105.0,43.7 110.0,45.1 115.0,46.7 120.0,43.5 125.0,45.9 130.0,43.4 135.0,42.5 140.0,45.5 145.0,45.5 150.0,42.7 155.0,43.8 160.0,46.7 165.0,46.9 170.0,46.8 175.0,42.9 180.0,43.4 185.0,46.8 190.0,43.3 195.0,42.5 200.0,44.2 205.0,45.8 210.0,44.7 215.0,46.9 220.0,47.5 225.0,42.6 230.0,44.2 235.0,44.9 240.0,42.7 245.0,45.3 250.0,43.1 255.0,43.3 260.0,46.5 265.0,46.3 270.0,46.1 275.0,46.3 280.0,44.6 285.0,46.3 290.0,45.4 295.0,46.9 300.0,42.9"/></svg>
+            </div>
+            <div class="card mini">
+              <div class="k"><span>Connexions</span><span>limite 100</span></div>
+              <div class="v" style="color:var(--warn)">94<small>sur 100</small></div>
+              <svg viewBox="0 0 300 64" preserveAspectRatio="none"><line class="gl" x1="0" y1="6" x2="300" y2="6"/><line class="gl" x1="0" y1="58" x2="300" y2="58"/><line class="mk" x1="90" y1="0" x2="90" y2="58"/><polyline class="ln w" points="0.0,51.2 5.0,52.3 10.0,52.3 15.0,51.2 20.0,51.8 25.0,51.2 30.0,51.8 35.0,51.8 40.0,51.8 45.0,52.3 50.0,51.8 55.0,51.8 60.0,52.3 65.0,51.2 70.0,51.8 75.0,52.3 80.0,51.8 85.0,51.2 90.0,44.5 95.0,37.2 100.0,29.9 105.0,23.7 110.0,15.4 115.0,9.1 120.0,9.1 125.0,9.1 130.0,9.1 135.0,9.1 140.0,10.2 145.0,10.2 150.0,10.2 155.0,10.2 160.0,10.2 165.0,9.1 170.0,9.1 175.0,10.2 180.0,10.2 185.0,9.1 190.0,10.2 195.0,9.1 200.0,9.1 205.0,9.1 210.0,9.1 215.0,10.2 220.0,9.1 225.0,9.1 230.0,9.1 235.0,9.1 240.0,9.1 245.0,9.1 250.0,10.2 255.0,9.1 260.0,10.2 265.0,9.1 270.0,10.2 275.0,9.1 280.0,10.2 285.0,9.1 290.0,10.2 295.0,9.1 300.0,9.1"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="req">
+          <div class="card-h"><b>Requêtes</b><span class="aside">classées par part du temps de la base · clic pour le SQL complet</span></div>
+          <div>
+            <details class="q" open>
+              <summary><div style="min-width:0"><code class="sql">SELECT * FROM commandes WHERE client_id = $1 AND statut = $2 ORDER BY cree_le DESC LIMIT $3</code><div class="meta"><b>1,2 s</b> en moyenne · 3 400 appels · 68 min au total</div></div><div class="sh"><div class="bar"><i class="w" style="width:82%"></i></div><span class="pct">82 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+              <div class="qx">
+<pre><span class="kw">SELECT</span> *
+  <span class="kw">FROM</span> commandes
+ <span class="kw">WHERE</span> client_id = <span class="pa">$1</span>
+   <span class="kw">AND</span> statut = <span class="pa">$2</span>
+ <span class="kw">ORDER BY</span> cree_le <span class="kw">DESC</span>
+ <span class="kw">LIMIT</span> <span class="pa">$3</span></pre>
+                <div class="obs"><svg class="ic"><use href="#i-info"/></svg><div>Ce matin, elle prenait 5 ms. Depuis 14 h 20, elle lit <b>toute la table</b> (1,8 million de lignes) pour en rendre 20. L'index sur <code>client_id</code> n'est plus utilisé : une migration est passée à 14 h 18. C'est la première piste à vérifier.</div></div>
+                <div class="acts"><button class="b sm"><svg class="ic"><use href="#i-copy"/></svg>Copier</button><button class="b sm"><svg class="ic"><use href="#i-term"/></svg>Ouvrir dans SQL</button></div>
+              </div>
+            </details>
+            <details class="q">
+              <summary><div style="min-width:0"><code class="sql">UPDATE stocks SET quantite = quantite - $1 WHERE produit_id = $2</code><div class="meta"><b>0,41 s</b> en moyenne · 1 100 appels · 7,5 min au total</div></div><div class="sh"><div class="bar"><i style="width:9%"></i></div><span class="pct">9 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+            </details>
+            <details class="q">
+              <summary><div style="min-width:0"><code class="sql">INSERT INTO paniers (client_id, produit_id, quantite, ajoute_le) VALUES ($1, $2, $3, now())</code><div class="meta"><b>7 ms</b> en moyenne · 28 000 appels · 3,3 min au total</div></div><div class="sh"><div class="bar"><i style="width:4%"></i></div><span class="pct">4 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+            </details>
+            <details class="q">
+              <summary><div style="min-width:0"><code class="sql">SELECT id, nom, prix FROM produits WHERE id = ANY($1)</code><div class="meta"><b>2 ms</b> en moyenne · 52 000 appels · 1,7 min au total</div></div><div class="sh"><div class="bar"><i style="width:2%"></i></div><span class="pct">2 %</span></div><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+            </details>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>Erreurs</b><span class="aside">regroupées par message · barres par heure sur 24 h, pour voir ce qui est nouveau</span></div>
+          <div>
+            <div class="errrow"><div style="min-width:0"><code>deadlock detected</code><div class="meta">première 14 h 23 · dernière 15 h 01 · table stocks</div></div><span class="cnt">41</span><div><div class="hb"><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="w" style="height:9px"></span><span class="w" style="height:22px"></span></div><div class="hb-l"><span>hier 16 h</span><span>15 h</span></div></div><svg class="ic chev" style="color:var(--t3)"><use href="#i-chev"/></svg></div>
+            <div class="errrow"><div style="min-width:0"><code>canceling statement due to statement timeout</code><div class="meta">première 14 h 31 · dernière 15 h 00 · requête sur commandes</div></div><span class="cnt">17</span><div><div class="hb"><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="w" style="height:5px"></span><span class="w" style="height:8px"></span></div><div class="hb-l"><span>hier 16 h</span><span>15 h</span></div></div><svg class="ic chev" style="color:var(--t3)"><use href="#i-chev"/></svg></div>
+            <div class="errrow quiet"><div style="min-width:0"><code>duplicate key value violates unique constraint "paniers_pkey"</code><div class="meta">première hier 18 h 12 · dernière 14 h 40 · déjà là avant, sans lien avec le ralentissement</div></div><span class="cnt">6</span><div><div class="hb"><span class="z"></span><span class="z"></span><span class="m" style="height:3px"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="m" style="height:3px"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="z"></span><span class="m" style="height:3px"></span><span class="z"></span><span class="z"></span><span class="m" style="height:3px"></span><span class="z"></span><span class="z"></span><span class="m" style="height:3px"></span><span class="z"></span><span class="m" style="height:3px"></span><span class="z"></span></div><div class="hb-l"><span>hier 16 h</span><span>15 h</span></div></div><svg class="ic chev" style="color:var(--t3)"><use href="#i-chev"/></svg></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ 2 ═══════════════ -->
+  <div class="frame">
+    <div class="frame-tag"><span>Écran 2</span><b>État du serveur · même moment que 1b</b></div>
+    <div class="app">
+      <aside class="side">
+        <div class="brand"><i></i>Basalith</div>
+        <div class="nav on"><svg class="ic"><use href="#i-server"/></svg>État du serveur<span class="dot warn"></span></div>
+        <div class="grp">Bases</div>
+        <div class="nav"><svg class="ic"><use href="#i-db"/></svg><code>verif10</code><span class="dot warn"></span></div>
+        <div class="nav"><svg class="ic"><use href="#i-db"/></svg><code>boutique-test</code><span class="dot warn"></span></div>
+        <div class="nav"><svg class="ic"><use href="#i-db"/></svg><code>journal</code><span class="dot ok"></span></div>
+        <div class="nav"><svg class="ic"><use href="#i-db"/></svg><code>demo</code><span class="dot ok"></span></div>
+        <div class="nav"><svg class="ic"><use href="#i-db"/></svg><code>archives</code><span class="dot mute"></span></div>
+      </aside>
+      <div class="main">
+        <div class="ph">
+          <div>
+            <h3>État du serveur</h3>
+            <div class="sub">127.0.0.1 · Postgres 18.6 · en marche depuis 41 jours</div>
+          </div>
+          <div class="acts"><div class="seg" role="group" aria-label="Période"><button>1 h</button><button class="on">24 h</button><button>7 j</button></div></div>
+        </div>
+
+        <div class="verdict warn">
+          <div class="vi"><svg class="ic"><use href="#i-server"/></svg></div>
+          <div>
+            <h4>Le serveur tient, une base rame</h4>
+            <p><code>verif10</code> ralentit depuis 14 h 20 à cause d'une de ses requêtes. Le serveur, lui, a de la marge.</p>
+            <p>CPU <b>64 %</b><span class="sep">·</span>mémoire <b>5,1 / 8 Go</b><span class="sep">·</span>disque <b>41 %</b><span class="sep">·</span>connexions <b>118 / 300</b></p>
+          </div>
+          <div class="va"><span class="upd">Mis à jour il y a 4 s</span><button class="b pri sm">Voir verif10<svg class="ic"><use href="#i-chev"/></svg></button></div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><b>Bases</b><span class="aside">de la plus mal en point à la plus calme</span></div>
+          <div>
+            <div class="base"><div><div class="nm"><code>verif10</code><span class="pill warn"><i></i>Elle rame</span></div><div class="rs">Une requête prend 82 % du temps depuis 14 h 20.</div></div><div class="m">310 ms<small>temps moyen</small></div><div class="m">94 / 100<small>connexions</small></div><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="base"><div><div class="nm"><code>boutique-test</code><span class="pill warn"><i></i>Attention</span></div><div class="rs">Dernière sauvegarde il y a 26 h. Elle aurait dû passer cette nuit à 3 h.</div></div><div class="m">6 ms<small>temps moyen</small></div><div class="m">4 / 100<small>connexions</small></div><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="base"><div><div class="nm"><code>journal</code><span class="pill ok"><i></i>Tout va bien</span></div><div class="rs">Rien à signaler.</div></div><div class="m">3 ms<small>temps moyen</small></div><div class="m">9 / 100<small>connexions</small></div><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="base"><div><div class="nm"><code>demo</code><span class="pill ok"><i></i>Tout va bien</span></div><div class="rs">Rien à signaler.</div></div><div class="m">2 ms<small>temps moyen</small></div><div class="m">11 / 100<small>connexions</small></div><svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="base"><div><div class="nm"><code>archives</code><span class="pill mute"><i></i>Au repos</span></div><div class="rs q">Aucune requête depuis 3 jours.</div></div><div class="m">–<small>temps moyen</small></div><div class="m">0 / 100<small>connexions</small></div><svg class="ic chev"><use href="#i-chev"/></svg></div>
+          </div>
+        </div>
+
+        <div class="tiles">
+          <div class="tile"><div class="k">CPU</div><div class="v">64 %</div><div class="d">monte depuis 14 h 20, à cause de verif10</div>
+            <svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none"><line class="gl" x1="0" y1="46" x2="240" y2="46"/><polyline class="ln" points="0.0,35.7 2.5,37.8 5.0,34.8 7.5,37.1 10.0,34.1 12.5,35.1 15.0,35.2 17.5,34.2 20.0,32.7 22.5,34.7 25.0,35.0 27.5,33.5 30.0,34.4 32.5,34.7 35.0,34.5 37.5,34.9 40.0,34.5 42.5,34.2 45.0,34.4 47.5,33.0 50.0,34.8 52.5,34.3 55.0,35.7 57.5,35.4 60.0,36.8 62.5,36.4 65.0,37.5 67.5,35.5 70.0,36.5 72.5,38.1 75.0,37.5 77.5,36.3 80.0,39.4 82.5,37.4 85.0,39.0 87.5,39.1 90.0,38.2 92.5,39.9 95.0,39.7 97.5,39.3 100.0,38.4 102.5,40.6 105.0,39.0 107.5,39.4 110.0,39.6 112.5,40.3 115.0,40.4 117.5,41.2 120.0,40.7 122.5,40.7 125.0,38.2 127.5,39.5 130.0,39.5 132.5,39.4 135.0,36.6 137.5,36.1 140.0,36.4 142.5,37.3 145.0,37.1 147.5,36.6 150.0,35.6 152.5,36.3 155.0,35.0 157.5,35.3 160.0,32.7 162.5,32.5 165.0,33.7 167.5,34.5 170.0,32.0 172.5,34.1 175.0,33.9 177.5,35.1 180.0,33.8 182.5,33.6 185.0,33.6 187.5,34.8 190.0,34.0 192.5,35.9 195.0,35.2 197.5,36.1 200.0,35.4 202.5,36.9 205.0,37.3 207.5,36.7 210.0,37.4 212.5,36.5 215.0,37.1 217.5,36.7 220.0,37.4 222.5,37.5 225.0,37.3 227.5,39.3 230.0,39.7 232.5,25.8 235.0,20.8 237.5,18.3 240.0,19.1"/></svg></div>
+          <div class="tile"><div class="k">Mémoire</div><div class="v">5,1 <small>/ 8 Go</small></div><div class="d">stable, le cache fait son travail</div>
+            <svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none"><line class="gl" x1="0" y1="46" x2="240" y2="46"/><polyline class="ln" points="0.0,21.0 2.5,22.1 5.1,21.4 7.6,21.5 10.1,22.2 12.6,21.2 15.2,21.1 17.7,21.5 20.2,21.3 22.7,21.2 25.3,22.1 27.8,21.6 30.3,21.6 32.8,21.2 35.4,21.3 37.9,21.2 40.4,21.5 42.9,21.1 45.5,21.4 48.0,21.4 50.5,22.0 53.1,22.2 55.6,22.1 58.1,21.8 60.6,22.1 63.2,21.2 65.7,21.6 68.2,21.5 70.7,21.5 73.3,21.4 75.8,21.7 78.3,22.3 80.8,21.3 83.4,21.3 85.9,21.6 88.4,21.6 90.9,21.4 93.5,22.2 96.0,21.3 98.5,22.0 101.1,22.2 103.6,21.9 106.1,21.4 108.6,22.0 111.2,21.3 113.7,21.0 116.2,21.6 118.7,21.8 121.3,21.7 123.8,21.4 126.3,21.3 128.8,21.5 131.4,21.5 133.9,22.2 136.4,22.1 138.9,22.0 141.5,21.3 144.0,21.9 146.5,21.6 149.1,22.3 151.6,22.2 154.1,21.9 156.6,21.4 159.2,21.4 161.7,21.4 164.2,21.9 166.7,21.6 169.3,21.7 171.8,21.7 174.3,22.1 176.8,21.1 179.4,22.0 181.9,21.0 184.4,21.1 186.9,22.2 189.5,21.7 192.0,21.2 194.5,21.1 197.1,21.7 199.6,21.9 202.1,22.0 204.6,21.1 207.2,22.0 209.7,21.5 212.2,22.1 214.7,21.6 217.3,21.1 219.8,22.1 222.3,21.2 224.8,21.6 227.4,20.8 229.9,20.0 232.4,19.5 234.9,19.1 237.5,19.1 240.0,19.1"/></svg></div>
+          <div class="tile"><div class="k">Disque</div><div class="v">33 <small>/ 80 Go</small></div><div class="d">+0,4 Go par jour, plein dans plus de 100 jours</div>
+            <svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none"><line class="gl" x1="0" y1="46" x2="240" y2="46"/><polyline class="ln" points="0.0,29.7 2.5,29.6 5.1,29.6 7.6,29.6 10.1,29.6 12.6,29.6 15.2,29.6 17.7,29.5 20.2,29.6 22.7,29.5 25.3,29.5 27.8,29.6 30.3,29.4 32.8,29.5 35.4,29.4 37.9,29.5 40.4,29.5 42.9,29.5 45.5,29.4 48.0,29.4 50.5,29.5 53.1,29.4 55.6,29.5 58.1,29.5 60.6,29.5 63.2,29.3 65.7,29.4 68.2,29.3 70.7,29.4 73.3,29.4 75.8,29.4 78.3,29.4 80.8,29.4 83.4,29.3 85.9,29.3 88.4,29.3 90.9,29.3 93.5,29.2 96.0,29.2 98.5,29.3 101.1,29.2 103.6,29.3 106.1,29.2 108.6,29.2 111.2,29.2 113.7,29.2 116.2,29.2 118.7,29.3 121.3,29.1 123.8,29.2 126.3,29.2 128.8,29.2 131.4,29.2 133.9,29.1 136.4,29.1 138.9,29.2 141.5,29.1 144.0,29.1 146.5,29.1 149.1,29.1 151.6,29.1 154.1,29.1 156.6,29.1 159.2,29.0 161.7,29.1 164.2,29.1 166.7,29.0 169.3,28.9 171.8,29.0 174.3,29.1 176.8,29.1 179.4,29.1 181.9,29.0 184.4,29.0 186.9,29.0 189.5,29.0 192.0,28.9 194.5,28.9 197.1,28.9 199.6,28.9 202.1,28.9 204.6,28.9 207.2,28.9 209.7,28.9 212.2,29.0 214.7,28.9 217.3,28.8 219.8,28.9 222.3,28.8 224.8,28.8 227.4,28.8 229.9,28.9 232.4,28.8 234.9,28.8 237.5,28.8 240.0,28.8"/></svg></div>
+          <div class="tile"><div class="k">Connexions</div><div class="v">118 <small>/ 300</small></div><div class="d">dont 94 sur verif10</div>
+            <svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none"><line class="gl" x1="0" y1="46" x2="240" y2="46"/><polyline class="ln" points="0.0,41.4 2.5,41.4 5.0,41.2 7.5,41.8 10.0,41.6 12.5,41.0 15.0,40.7 17.5,40.9 20.0,40.7 22.5,41.1 25.0,40.7 27.5,40.2 30.0,40.2 32.5,40.2 35.0,40.0 37.5,40.6 40.0,40.7 42.5,40.7 45.0,40.4 47.5,40.3 50.0,40.2 52.5,40.4 55.0,40.5 57.5,40.5 60.0,40.9 62.5,40.9 65.0,41.5 67.5,41.0 70.0,41.6 72.5,41.1 75.0,41.5 77.5,41.9 80.0,42.2 82.5,42.2 85.0,42.0 87.5,42.1 90.0,42.7 92.5,42.9 95.0,42.6 97.5,42.7 100.0,43.0 102.5,43.2 105.0,42.9 107.5,43.5 110.0,43.3 112.5,43.2 115.0,42.8 117.5,43.1 120.0,42.9 122.5,43.2 125.0,43.4 127.5,43.3 130.0,42.6 132.5,42.8 135.0,43.0 137.5,43.2 140.0,42.7 142.5,42.4 145.0,42.5 147.5,42.5 150.0,42.1 152.5,41.7 155.0,42.1 157.5,42.2 160.0,41.8 162.5,41.6 165.0,41.2 167.5,41.5 170.0,40.9 172.5,40.8 175.0,40.9 177.5,41.0 180.0,40.3 182.5,40.8 185.0,40.3 187.5,40.7 190.0,40.7 192.5,40.2 195.0,40.6 197.5,40.0 200.0,40.4 202.5,40.7 205.0,40.7 207.5,40.6 210.0,40.5 212.5,40.3 215.0,41.1 217.5,41.0 220.0,41.2 222.5,40.7 225.0,41.5 227.5,41.7 230.0,41.9 232.5,36.2 235.0,32.7 237.5,30.6 240.0,29.5"/></svg></div>
+        </div>
+
+        <details class="fi" open>
+          <summary><svg class="ic" style="color:var(--t3)"><use href="#i-gauge"/></svg><b>Fiabilité des mesures</b><span>3 limites connues, aucune ne change le verdict</span><svg class="ic chev"><use href="#i-chev"/></svg></summary>
+          <div>
+            <div class="mes"><svg class="ic okc"><use href="#i-check"/></svg><span class="w">Temps des requêtes</span><span class="d">Complet. Relevé toutes les 10 s dans <code>pg_stat_statements</code>.</span></div>
+            <div class="mes"><svg class="ic okc"><use href="#i-check"/></svg><span class="w">Requêtes en cours, verrous</span><span class="d">En direct, toutes les 2 s.</span></div>
+            <div class="mes"><svg class="ic okc"><use href="#i-check"/></svg><span class="w">CPU, mémoire, disque</span><span class="d">Relevés toutes les 15 s sur la machine.</span></div>
+            <div class="mes"><svg class="ic pc"><use href="#i-part"/></svg><span class="w">Texte exact des requêtes</span><span class="d">Seules les requêtes de plus de 250 ms sont écrites au journal (<code>log_min_duration_statement = 250ms</code>). Les autres sont bien comptées, mais leurs valeurs sont remplacées par <code>$1</code>, <code>$2</code>.</span></div>
+            <div class="mes"><svg class="ic pc"><use href="#i-part"/></svg><span class="w">Journal de cette nuit</span><span class="d">2 minutes sans mesure à 3 h 00, pendant la rotation du fichier de journal.</span></div>
+            <div class="mes"><svg class="ic pc"><use href="#i-part"/></svg><span class="w">Refus du pooler</span><span class="d">Les clients refusés par le pooler n'apparaissent pas dans le journal de Postgres. Ils sont comptés à part, sans le message d'erreur.</span></div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

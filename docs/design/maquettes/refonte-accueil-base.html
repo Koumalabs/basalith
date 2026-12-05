@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Maquette : accueil d'une base</title>
+<style>
+:root{--bg:#141414;--panel:#1b1b1b;--line:#2a2a2a;--txt:#ededed;--mut:#9a9a9a;--dim:#6b6b6b;--ok:#3ecf8e;--warn:#e5a23a;--err:#e5534b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter",sans-serif}
+.mono{font-family:ui-monospace,Menlo,monospace}
+.top{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line)}
+.top .sep{color:var(--dim)}.pill{border:1px solid var(--line);border-radius:6px;padding:4px 10px;color:var(--txt);font-size:13px}
+.top .r{margin-left:auto;display:flex;gap:8px}
+.wrap{display:flex;min-height:calc(100vh - 48px)}
+nav{width:220px;border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column}
+nav .g{padding:6px 0;border-bottom:1px solid var(--line)}nav .g:last-of-type{border:0}
+nav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;color:var(--mut);text-decoration:none}
+nav a.on{background:#232323;color:var(--txt)}nav a .i{width:18px;text-align:center;opacity:.85}
+nav .bottom{margin-top:auto;border-top:1px solid var(--line);padding-top:6px}
+nav .k{margin-left:auto;font-size:11px;color:var(--dim)}
+main{flex:1;padding:28px 40px;max-width:1200px}
+h1{font-size:28px;font-weight:600;margin:0 0 6px}
+.url{display:flex;align-items:center;gap:10px;color:var(--mut)}
+.btn{border:1px solid var(--line);background:#1f1f1f;color:var(--txt);border-radius:6px;padding:5px 10px;font-size:13px}
+.btn.pri{background:#1f5f43;border-color:#2a7a57}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.lab{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.val{font-size:20px;margin-top:4px}.sub{color:var(--mut);font-size:12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px}
+.svc{display:grid;grid-template-columns:repeat(4,1fr);gap:0;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.svc div{padding:12px 16px;border-right:1px solid var(--line)}.svc div:last-child{border:0}
+h2{font-size:16px;font-weight:600;margin:28px 0 12px;display:flex;align-items:center}
+h2 .seg{margin-left:auto;display:flex;gap:4px}h2 .seg span{border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:12px;color:var(--mut);font-weight:400}
+h2 .seg span.on{color:var(--txt);background:#232323}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+svg{width:100%;height:90px;display:block;margin-top:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}td{padding:8px 0;border-top:1px solid var(--line);vertical-align:top}
+td.n{text-align:right;color:var(--mut);white-space:nowrap;padding-left:12px}
+.e{color:var(--err)}.w{color:var(--warn)}
+.note{margin-top:30px;padding:12px 14px;border:1px dashed #3a3a3a;border-radius:8px;color:var(--mut);font-size:13px}
+</style></head><body>
+<div class="top">
+  <b>◐ Basalith</b><span class="sep">/</span><span class="pill">monapp ⌄</span>
+  <span class="pill">⇄ Connect</span>
+  <div class="r"><span class="pill">Rechercher… ⌘K</span><span class="pill">Compte</span></div>
+</div>
+<div class="wrap">
+<nav>
+  <div class="g">
+    <a class="on"><span class="i">⌂</span>Accueil</a>
+    <a><span class="i">▦</span>Tables<span class="k">G T</span></a>
+    <a><span class="i">›_</span>SQL<span class="k">G S</span></a>
+  </div>
+  <div class="g">
+    <a><span class="i">⇄</span>Connexion</a>
+    <a><span class="i">⟲</span>Sauvegardes</a>
+  </div>
+  <div class="g">
+    <a><span class="i">∿</span>Activité</a>
+    <a><span class="i">⚠</span>Erreurs</a>
+    <a><span class="i">⏱</span>Requêtes lentes</a>
+  </div>
+  <div class="bottom">
+    <a><span class="i">⚙</span>Réglages de la base</a>
+    <a><span class="i">▤</span>Tous les projets</a>
+    <a><span class="i">◎</span>État du serveur</a>
+  </div>
+</nav>
+<main>
+  <h1>monapp</h1>
+  <div class="url"><span class="mono">mon-serveur.exemple.fr:6432/monapp</span><span class="btn">Copier</span><span class="btn pri">Connect</span></div>
+
+  <div class="grid4">
+    <div class="tile"><div class="lab">État</div><div class="val"><span class="dot"></span>Sain</div><div class="sub">aucune erreur depuis 2 h</div></div>
+    <div class="tile"><div class="lab">Taille</div><div class="val">30 Mo</div><div class="sub">24 tables · +1,2 Mo en 7 j</div></div>
+    <div class="tile"><div class="lab">Connexions</div><div class="val">6 / 100</div><div class="sub">pic 14 aujourd'hui</div></div>
+    <div class="tile"><div class="lab">Dernière sauvegarde</div><div class="val">cette nuit, 3 h 02</div><div class="sub">4,1 Mo · 7 conservées</div></div>
+  </div>
+
+  <div class="svc">
+    <div><div class="lab">Postgres</div><span class="dot"></span>en marche · 18.6</div>
+    <div><div class="lab">Pooler (PgBouncer)</div><span class="dot"></span>en marche · TLS</div>
+    <div><div class="lab">Certificat</div><span class="dot"></span>valable 71 jours</div>
+    <div><div class="lab">Sauvegardes</div><span class="dot"></span>chaque nuit à 3 h</div>
+  </div>
+
+  <h2>Activité de la base <span class="seg"><span class="on">1 h</span><span>24 h</span><span>7 j</span></span></h2>
+  <div class="grid3">
+    <div class="tile"><div class="lab">Requêtes / s</div><div class="val">3,4</div>
+      <svg viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#3ecf8e" stroke-width="1.5" points="0,70 20,66 40,72 60,50 80,58 100,40 120,62 140,55 160,30 180,48 200,52 220,44 240,60 260,38 280,46 300,42"/></svg></div>
+    <div class="tile"><div class="lab">Connexions</div><div class="val">6</div>
+      <svg viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#3ecf8e" stroke-width="1.5" points="0,60 30,60 60,55 90,55 120,40 150,40 180,50 210,50 240,45 270,52 300,52"/></svg></div>
+    <div class="tile"><div class="lab">Taille</div><div class="val">30 Mo</div>
+      <svg viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#3ecf8e" stroke-width="1.5" points="0,62 50,60 100,58 150,55 200,52 250,50 300,47"/></svg></div>
+  </div>
+
+  <div class="two" style="margin-top:12px">
+    <div class="tile"><div class="lab">Dernières erreurs</div>
+      <table>
+        <tr><td><span class="e">ERROR</span> duplicate key value violates unique constraint "User_email_key"</td><td class="n">il y a 2 h</td></tr>
+        <tr><td><span class="w">FATAL</span> password authentication failed for user "monapp"</td><td class="n">hier, 22:14</td></tr>
+      </table>
+    </div>
+    <div class="tile"><div class="lab">Requêtes les plus lentes</div>
+      <table>
+        <tr><td class="mono">SELECT … FROM "Transaction" WHERE "userId" = $1 ORDER BY …</td><td class="n">38 ms · 1 204×</td></tr>
+        <tr><td class="mono">SELECT … FROM "InvestmentHistory" WHERE …</td><td class="n">21 ms · 310×</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="note">Maquette, données inventées. À regarder : la barre de gauche (noms et groupes), et ce que la page d'accueil d'une base te montre d'un coup d'œil. Les réglages et la suppression ne sont plus sur cette page : ils passent dans « Réglages de la base ».</div>
+</main>
+</div>
+</body></html>

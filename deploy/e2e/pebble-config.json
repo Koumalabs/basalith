@@ -1,0 +1,17 @@
+{
+  "pebble": {
+    "listenAddress": "127.0.0.1:14000",
+    "managementListenAddress": "127.0.0.1:15000",
+    "certificate": "/opt/e2e/pebble/certs/localhost/cert.pem",
+    "privateKey": "/opt/e2e/pebble/certs/localhost/key.pem",
+    "httpPort": 80,
+    "tlsPort": 443,
+    "ocspResponderURL": "",
+    "externalAccountBindingRequired": false,
+    "retryAfter": { "authz": 3, "order": 5 },
+    "keyAlgorithm": "ecdsa",
+    "profiles": {
+      "default": { "description": "90 days, like Let's Encrypt", "validityPeriod": 7776000 }
+    }
+  }
+}

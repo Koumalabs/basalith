@@ -1,0 +1,15 @@
+{
+  "redirects": [
+    {
+      "source": "/install.sh",
+      "destination": "https://github.com/Koumalabs/basalith/releases/latest/download/install.sh",
+      "permanent": false
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    }
+  ]
+}

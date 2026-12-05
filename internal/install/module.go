@@ -1,0 +1,478 @@
+package install
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/basalith/basalith/internal/certfile"
+	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
+	"github.com/basalith/basalith/internal/hostcheck"
+	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/system"
+	"github.com/basalith/basalith/internal/units"
+)
+
+// ModuleOptions are the options of "basalith module enable|disable":
+// the provided certificate (disable certificate) and the ACME authority (tests,
+// Pebble; empty: Let's Encrypt).
+type ModuleOptions struct {
+	CertFile, KeyFile string
+	ACMEDirectory     string
+	ACMECACert        []byte
+}
+
+// ModulePlan says what a module change will do, before doing it.
+type ModulePlan struct {
+	Module modules.Name
+	Enable bool
+	// Noop: the module is already in the wanted state, nothing to do.
+	Noop bool
+	// StrongConfirm: the confirmation is typed in full (disabling the
+	// firewall: SSH is no longer protected by Basalith).
+	StrongConfirm bool
+	// Actions: what Basalith will do; Expect: what the user
+	// takes care of afterwards.
+	Actions, Expect []string
+	// Exposed: the ports listening publicly that the firewall would close
+	// (enable firewall); AddPorts: those the user keeps open.
+	Exposed  []hostcheck.Exposed
+	AddPorts []int
+	// Reserved: the programs on the Postgres or console port,
+	// closed with no question possible (enable firewall).
+	Reserved []Reserved
+	// CertFile, KeyFile: the provided certificate, written to basalith.conf
+	// (disable certificate); empty: those of the configuration.
+	CertFile, KeyFile string
+
+	// acme: the ACME authority of the options (tests, Pebble). Only PlanModule
+	// fills it: a plan built another way uses Let's Encrypt.
+	acme ModuleOptions
+}
+
+// errPendingEdit: basalith.conf changed since the last installation;
+// replaying the steps of a single module would apply the rest halfway.
+var errPendingEdit = &StepError{
+	Cause: "basalith.conf was modified since the last installation.",
+	Fix:   "First run sudo basalith install again to apply it, then run this command again.",
+}
+
+// errChangeUnfinished: the last run that redid steps
+// (installation, update or module) stopped before the end; the digest
+// was left cleared.
+var errChangeUnfinished = &StepError{
+	Cause: "The last module or settings change did not finish.",
+	Fix:   errPendingEdit.Fix,
+}
+
+// moduleBase reads the state and basalith.conf, and refuses an installation that is not
+// finished or a basalith.conf that was modified and not applied yet. Read only.
+func (i *Installer) moduleBase() (baseline, config.Settings, error) {
+	b, err := i.base()
+	if err != nil {
+		return baseline{}, config.Settings{}, err
+	}
+	for n := range steps {
+		if !b.st.IsDone(n + 1) {
+			return baseline{}, config.Settings{}, errUnfinished
+		}
+	}
+	if b.st.SettingsDigest == "" {
+		return baseline{}, config.Settings{}, errChangeUnfinished
+	}
+	cur, err := parseSettings(withLegacy(b.conf, b.st))
+	if err != nil || cur.Digest() != b.st.SettingsDigest {
+		return baseline{}, config.Settings{}, errPendingEdit
+	}
+	return b, cur, nil
+}
+
+// edit writes the plan's change into the basalith.conf values: the module key,
+// the provided certificate given, and the ports kept open added
+// to the list (cur is the settings from before).
+func (p ModulePlan) edit(conf map[string]string, cur config.Settings) {
+	conf[p.Module.Key()] = onOff(p.Enable)
+	if p.CertFile != "" {
+		conf[config.KeyTLSCertFile] = p.CertFile
+	}
+	if p.KeyFile != "" {
+		conf[config.KeyTLSKeyFile] = p.KeyFile
+	}
+	if len(p.AddPorts) > 0 {
+		var ps []string
+		for _, n := range append(slices.Clone(cur.ExtraPorts), p.AddPorts...) {
+			ps = append(ps, strconv.Itoa(n))
+		}
+		conf[config.KeyExtraPorts] = strings.Join(ps, ",")
+	}
+}
+
+// moduleSettings returns the settings basalith.conf would have with the plan's
+// change, without writing anything; a change that would make it invalid is refused.
+func moduleSettings(b baseline, cur config.Settings, p ModulePlan) (config.Settings, error) {
+	conf := maps.Clone(b.conf)
+	p.edit(conf, cur)
+	next, err := parseSettings(withLegacy(conf, b.st))
+	if err != nil {
+		return config.Settings{}, &StepError{Cause: "This change would make basalith.conf invalid: " + err.Error() + ".",
+			Fix: "Fix the setting in question in " + config.DefaultFile + ", apply it with sudo basalith install, then run this command again."}
+	}
+	return next, nil
+}
+
+// PlanModule says what enabling or disabling the module would do, and checks its
+// prerequisites, without writing anything or running anything that changes the machine.
+func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bool, o ModuleOptions) (ModulePlan, error) {
+	p := ModulePlan{Module: name, Enable: enable, acme: o,
+		CertFile: strings.TrimSpace(o.CertFile), KeyFile: strings.TrimSpace(o.KeyFile)}
+	if name != modules.Certificate || enable {
+		p.CertFile, p.KeyFile = "", ""
+	}
+	b, cur, err := i.moduleBase()
+	if err != nil {
+		return p, err
+	}
+	if cur.Modules.On(name) == enable {
+		p.Noop = true
+		return p, nil
+	}
+	if name == modules.Certificate && !enable {
+		if (p.CertFile == "" && cur.TLSCertFile == "") || (p.KeyFile == "" && cur.TLSKeyFile == "") {
+			return p, &StepError{Cause: "Without the certificate module, Basalith serves your own certificate: you must provide it, with its key.",
+				Fix: "Run again with --cert (full certificate, chain included) and --key, for example: sudo basalith module disable certificate --cert /etc/letsencrypt/live/" + cur.PublicHost + "/fullchain.pem --key /etc/letsencrypt/live/" + cur.PublicHost + "/privkey.pem"}
+		}
+	}
+	next, err := moduleSettings(b, cur, p)
+	if err != nil {
+		return p, err
+	}
+	info := modules.DescribeAt(name, next.UpdatesHour)
+	if enable {
+		p.Actions = append(p.Actions, "Basalith enables the "+string(name)+" module: "+info.WhenOn+".")
+	} else {
+		p.Actions = append(p.Actions, "Basalith disables the "+string(name)+" module: "+info.WhenOff+".")
+		if e := next.Expect(name, nil); e != modules.NothingToDo {
+			p.Expect = append(p.Expect, capitalize(e)+".")
+		}
+	}
+
+	switch {
+	case name == modules.Certificate && !enable:
+		if _, err := certfile.Check(i.Files, next.TLSCertFile, next.TLSKeyFile, next.PublicHost, i.now()); err != nil {
+			return p, err
+		}
+		p.Actions = append(p.Actions, "The provided certificate is copied for PgBouncer, which reloads it without cutting connections; the Let's Encrypt renewal is stopped.")
+		if cur.Modules.On(modules.Firewall) {
+			p.Actions = append(p.Actions, "Port 80 is closed again.")
+		}
+	case name == modules.Certificate && enable:
+		program, busy, err := i.Host.Holder(ctx, 80)
+		if err != nil {
+			return p, &StepError{Cause: "Cannot list the listening ports (ss): " + shortErr(err) + ".",
+				Fix: "Install iproute2 (sudo apt-get install iproute2), then run again."}
+		}
+		if busy {
+			return p, &StepError{Cause: program + " is listening on 80: Let's Encrypt needs it for the certificate module.",
+				Fix: "Stop that program or make it listen on another port, then run sudo basalith module enable certificate again."}
+		}
+		if cur.Modules.On(modules.Firewall) {
+			p.Actions = append(p.Actions, "Port 80 is opened, then Let's Encrypt is tested: if it cannot reach this server, everything is put back as before.")
+		}
+		p.Actions = append(p.Actions, "The Let's Encrypt certificate replaces yours; PgBouncer reloads it without cutting connections.")
+	case name == modules.Firewall && enable:
+		_, found, err := hostcheck.FindSSHPorts(ctx, i.Runner, i.Files)
+		if err != nil {
+			return p, err
+		}
+		if !found {
+			return p, &StepError{Cause: "The SSH ports of this server cannot be found: the Basalith firewall could cut SSH.",
+				Fix: "Check that sshd is running (sudo systemctl status ssh) and that sudo sshd -T gives its port, then run again."}
+		}
+		ufw, err := i.ufwActive(ctx)
+		if err != nil {
+			return p, err
+		}
+		if ufw {
+			p.Actions = append(p.Actions, UFWNotice)
+			break
+		}
+		in := Inputs{UseTailscale: cur.Tailscale}
+		offered, reserved, err := i.exposed(ctx, in)
+		if err != nil {
+			return p, err
+		}
+		p.Exposed, p.Reserved = offered, reserved
+	case name == modules.Firewall && !enable:
+		p.StrongConfirm = true
+		if err := i.ufwKeepsOpen(ctx, cur, "sudo basalith module disable firewall"); err != nil {
+			return p, err
+		}
+	case name == modules.Alerts && enable:
+		if len(i.alertChannels()) == 0 {
+			return p, &StepError{Cause: "No alert channel is configured.",
+				Fix: "Run sudo basalith alerts configure telegram (or discord), then run again."}
+		}
+	}
+	return p, nil
+}
+
+// ufwKeepsOpen refuses to disable the firewall with UFW active as long as a
+// user rule does not open every port Basalith opens there (the
+// pooler, 80 with the certificate module, the ports list): without the
+// "basalith" rules, UFW would close them right away and cut the apps.
+// again is the command to run again once the rules are in place. The same
+// check serves "module disable firewall" and install or upgrade when
+// the module goes from on to off (offFirewallCheck).
+func (i *Installer) ufwKeepsOpen(ctx context.Context, s config.Settings, again string) error {
+	ufw, err := i.ufwActive(ctx)
+	if err != nil || !ufw {
+		return err
+	}
+	ssh, err := hostcheck.SSHPorts(ctx, i.Runner, i.Files)
+	if err != nil {
+		return err
+	}
+	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts,
+		CloseHTTP: !s.Modules.On(modules.Certificate)}
+	ports, err := firewall.UFWUncovered(ctx, i.Runner, i.Files, spec)
+	if err != nil || len(ports) == 0 {
+		return err
+	}
+	var names, cmds []string
+	for _, n := range ports {
+		names = append(names, strconv.Itoa(n))
+		cmds = append(cmds, "sudo ufw allow "+strconv.Itoa(n)+"/tcp")
+	}
+	what, them := "port "+names[0], "it"
+	if len(ports) > 1 {
+		what, them = "ports "+strings.Join(names, ", "), "them"
+	}
+	return &StepError{
+		Cause: "UFW is active and none of your UFW rules opens " + what + ": without the firewall module, Basalith removes its rules and UFW would close " + them + " right away.",
+		Fix:   "First run " + strings.Join(cmds, " and ") + ", then run " + again + " again.",
+	}
+}
+
+// ApplyModule makes the PlanModule change: under the lock, it redoes the
+// basalith.conf check, writes the module into it, rewrites modules.json, then replays
+// only the module's steps. PgBouncer is never restarted (the
+// certificate is reloaded by RELOAD). It returns the detail lines.
+func (i *Installer) ApplyModule(ctx context.Context, p ModulePlan) ([]string, error) {
+	if p.Noop {
+		return nil, nil
+	}
+	if i.Lock != nil {
+		unlock, err := i.Lock()
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	b, cur, err := i.moduleBase()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := moduleSettings(b, cur, p); err != nil {
+		return nil, err
+	}
+	if p.Module == modules.Firewall && !p.Enable {
+		// Redone under the lock: a UFW rule may have been removed since the plan.
+		if err := i.ufwKeepsOpen(ctx, cur, "sudo basalith module disable firewall"); err != nil {
+			return nil, err
+		}
+	}
+	old := onOff(cur.Modules.On(p.Module))
+	r := &run{i: i, h: i.hooks.withDefaults(), ctx: ctx, reapply: true, moduleChange: true,
+		in:   Inputs{UseTailscale: cur.Tailscale, ACMEDirectory: p.acme.ACMEDirectory, ACMECACert: p.acme.ACMECACert},
+		edit: func(conf map[string]string) { p.edit(conf, cur) }}
+	// prepare writes basalith.conf with the change; modules.json is
+	// written only once the change succeeded.
+	st, err := r.prepare()
+	if err != nil {
+		return nil, toStepError(err, r.redact)
+	}
+	r.st = &st
+	what := "disabling"
+	if p.Enable {
+		what = "enabling"
+	}
+	i.logf("== %s · module %s: %s", i.now().UTC().Format(time.RFC3339), p.Module, what)
+	// Like drive: until the end, the steps are no longer applied with a
+	// single set of settings; if interrupted, the next installation redoes them.
+	st.SettingsDigest = ""
+	if err := st.Save(); err != nil {
+		return nil, toStepError(err, r.redact)
+	}
+	if err := r.applyModule(p, old); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return r.lines, cerr
+		}
+		return r.lines, toStepError(err, r.redact)
+	}
+	if err := modules.WriteView(i.Files, r.settings.View(i.alertChannels())); err != nil {
+		return r.lines, toStepError(err, r.redact)
+	}
+	st.SettingsDigest = r.settings.Digest()
+	if err := st.Save(); err != nil {
+		return r.lines, toStepError(err, r.redact)
+	}
+	return r.lines, nil
+}
+
+// applyModule replays the module's steps, with the settings already written.
+func (r *run) applyModule(p ModulePlan, old string) error {
+	firewallOn := r.settings.Modules.On(modules.Firewall)
+	switch p.Module {
+	case modules.Certificate:
+		// Port 80 follows the certificate module.
+		if firewallOn {
+			if err := r.replay(2); err != nil {
+				return err
+			}
+		}
+		if p.Enable {
+			// The real test, once 80 is open: without it, Let's Encrypt
+			// would fail at step 3 with the port open for nothing.
+			if res := r.i.port80(r.ctx, r.h, r.in, firewallOn); res.Status != hostcheck.OK {
+				if r.ctx.Err() != nil {
+					return r.ctx.Err()
+				}
+				return r.certRefused(p, old, firewallOn, false,
+					"Let's Encrypt cannot reach this server on port 80: "+strings.TrimSuffix(res.Detail, ".")+".", res.Fix)
+			}
+		}
+		if err := r.replay(3); err != nil {
+			if !p.Enable || r.ctx.Err() != nil {
+				return err
+			}
+			// Let's Encrypt limit, CAA, authority outage, failed RELOAD:
+			// put back as before, the provided certificate included.
+			se := toStepError(err, r.redact)
+			return r.certRefused(p, old, firewallOn, true, se.Cause, se.Fix)
+		}
+		if !p.Enable {
+			r.lines = append(r.lines, ProvidedCertLines()...)
+		}
+	case modules.Firewall:
+		return r.replay(2)
+	case modules.Protection:
+		return r.replay(6)
+	case modules.Backups:
+		if err := r.replay(7); err != nil {
+			return err
+		}
+		// The console reads the backup status at its start.
+		if r.settings.Modules.On(modules.Console) {
+			if err := units.Restart(r.ctx, r.i.Runner, units.ConsoleService); err != nil {
+				return err
+			}
+			r.lines = append(r.lines, "console restarted: it shows the new backup status")
+		}
+	case modules.Console:
+		if err := r.replay(8); err != nil {
+			return err
+		}
+		if p.Enable && r.noAdmin {
+			r.lines = append(r.lines, CreateAdminLine(r.in.AdminEmail))
+		}
+	case modules.Alerts, modules.Updates:
+		return r.replay(7)
+	}
+	return nil
+}
+
+// certRefused puts the certificate module back as before (restoreModule, with
+// step 3 if it may have touched the served certificate) and returns the refusal:
+// cause, then the action, rewritten for this command.
+func (r *run) certRefused(p ModulePlan, old string, firewallOn, redoCert bool, cause, fix string) error {
+	const again = "run sudo basalith module enable certificate again"
+	fix = retargetFix(fix, again)
+	if err := r.restoreModule(p.Module, old, firewallOn, redoCert); err != nil {
+		se := toStepError(err, r.redact)
+		return &StepError{Cause: cause + " The old setting could not be put back in place: " + se.Cause,
+			Fix: "Run sudo basalith install again to bring the machine back in line with " + config.DefaultFile + "."}
+	}
+	return &StepError{Cause: cause + " The certificate module stays disabled: nothing changed.", Fix: fix}
+}
+
+// replay redoes step n (already done) with the current settings and adds
+// its detail to the lines.
+func (r *run) replay(n int) error {
+	s := steps[n-1]
+	r.step, r.title = n, s.title
+	r.unchanged, r.redoing = false, true
+	r.i.logf("== Step %d/8: %s", n, s.title)
+	r.i.emit(r.ctx, Event{Kind: StepStarted, Step: n, Title: s.title})
+	t0 := r.i.now()
+	detail, err := s.run(r.ctx, r)
+	elapsed := r.i.now().Sub(t0)
+	if err == nil {
+		err = r.ctx.Err()
+	}
+	if err != nil {
+		if r.ctx.Err() != nil {
+			r.i.logf("   canceled")
+			return r.ctx.Err()
+		}
+		se := toStepError(err, r.redact)
+		r.i.logf("   failed: %s", system.Redact(err.Error(), r.redact))
+		r.i.logf("   cause: %s", se.Cause)
+		r.i.logf("   action: %s", se.Fix)
+		r.i.emit(r.ctx, Event{Kind: StepFailed, Step: n, Title: s.title, Err: se, Elapsed: elapsed})
+		return se
+	}
+	if r.unchanged {
+		detail = "unchanged"
+	}
+	detail = system.Redact(detail, r.redact)
+	r.lines = append(r.lines, s.title+": "+detail)
+	r.i.logf("   done: %s", detail)
+	r.i.emit(r.ctx, Event{Kind: StepDone, Step: n, Title: s.title, Detail: detail, Elapsed: elapsed})
+	return nil
+}
+
+// restoreModule puts the old value of the module back in basalith.conf and
+// modules.json, replays step 2 with it if the firewall is active (and
+// step 3 with redoCert), then puts the digest back: nothing is pending.
+func (r *run) restoreModule(n modules.Name, old string, firewallOn, redoCert bool) error {
+	r.i.logf("   %s put back to %s", n.Key(), old)
+	r.conf[n.Key()] = old
+	settings, err := mergeSettings(r.conf, *r.st, r.in, true)
+	if err != nil {
+		return err
+	}
+	r.settings = settings
+	r.in = r.in.withSettings(settings)
+	r.settings.Put(r.conf)
+	if err := r.writeConf(); err != nil {
+		return err
+	}
+	if err := modules.WriteView(r.i.Files, settings.View(r.i.alertChannels())); err != nil {
+		return err
+	}
+	if firewallOn {
+		if err := r.replay(2); err != nil {
+			return err
+		}
+	}
+	if redoCert {
+		if err := r.replay(3); err != nil {
+			return err
+		}
+	}
+	r.st.SettingsDigest = settings.Digest()
+	return r.st.Save()
+}
+
+// retargetFix rewrites the action of a refused step so that it names the
+// command being run instead of the installer interface.
+func retargetFix(fix, again string) string {
+	for _, phrase := range []string{"press Enter", "run sudo basalith install again", "run the command again"} {
+		fix = strings.Replace(fix, phrase, again, 1)
+	}
+	return fix
+}

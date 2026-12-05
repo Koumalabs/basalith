@@ -1,0 +1,11 @@
+basalith · install                                            step 2/3 · install
+
+  ✓ Docker installed                                              38 s
+  ✓ Firewall: 80 and 6432 open · console local only                2 s
+  ✓ TLS certificate for db.example.com (valid until Feb 8, 2027)  11 s
+  ✗ Postgres 18
+      The container did not start: the disk is full (0.3 GB free).
+      → Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M
+      Full log: /var/log/basalith/install.log
+
+  Run sudo basalith install again: the 3 finished steps will not be redone.

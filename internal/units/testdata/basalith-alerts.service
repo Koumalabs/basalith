@@ -1,0 +1,12 @@
+[Unit]
+Description=Basalith alert check
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/basalith alerts check
+TimeoutStartSec=4min
+NoNewPrivileges=yes
+PrivateTmp=yes

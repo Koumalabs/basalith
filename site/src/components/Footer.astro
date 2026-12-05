@@ -1,0 +1,34 @@
+---
+import { DOCS_URL, REPO_URL, SECURITY_URL } from "../config";
+---
+
+<div class="wrap">
+  <footer>
+    <span>Basalith is free software, under AGPL-3.0.</span>
+    <a href={REPO_URL}>GitHub</a>
+    <a href={DOCS_URL}>Docs</a>
+    <a href={SECURITY_URL}>Security</a>
+    <a href="/legal">Legal notice</a>
+  </footer>
+</div>
+
+<style>
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 28px 0 40px;
+    font-size: 14px;
+    color: var(--t3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+  }
+  span {
+    margin-right: auto;
+  }
+  a {
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--t1);
+  }
+</style>

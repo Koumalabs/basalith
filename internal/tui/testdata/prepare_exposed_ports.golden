@@ -1,0 +1,24 @@
+basalith · install                                        step 1/3 · preparation
+
+  Before starting anything, do these 3 things:
+
+  1. Create a DNS record  A  db.example.com → 203.0.113.10
+     At Cloudflare: gray cloud (DNS only), otherwise the pooler will not work.
+  2. In your hosting provider's firewall, open:
+       80/tcp    Let's Encrypt certificate (creation and renewal, leave it open)
+       6432/tcp  Postgres connections from your applications
+  3. Keep a backup access (your hosting provider's console) just in case.
+
+  Checks
+  ✓ System            Ubuntu 26.04 · 4 cores · 7.8 GB RAM · 76 GB free
+  ✓ Ports and Postgres no Postgres, no service on 80, 5432, 6432, 7400
+  ✓ Docker            Docker is not installed: I will install it
+  ✓ DNS               db.example.com points to this server
+  ✓ Port 80           reachable from the Internet (real test with Let's Encrypt)
+  ✓ Pooler port       connection received from 198.51.100.7
+
+  node is listening on 7400: this port will be closed (port reserved for the
+  Basalith console).
+  nginx is listening on 443: this port will be closed. Add it to the list? (Y/n)
+
+  [Enter] yes   [n] no   [q] quit

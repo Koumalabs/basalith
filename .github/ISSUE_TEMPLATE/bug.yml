@@ -1,0 +1,57 @@
+name: Bug
+description: Something does not work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you report: read `docs/troubleshooting.md` again, which explains the installer's messages.
+        **Do not report a security vulnerability here**: see `SECURITY.md`.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `basalith version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution, version and architecture (e.g. Ubuntu 24.04, amd64); hosting provider if it may matter.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Installer (basalith install)
+        - Update or uninstall
+        - Web console
+        - Data explorer
+        - Server health
+        - Backups or restore
+        - Connection from an application
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: The message shown, exactly as is, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: The useful lines of `/var/log/basalith/install.log` or of `sudo journalctl -u basalith-console`. **Remove any password, key or connection URL before you paste.**
+      render: text

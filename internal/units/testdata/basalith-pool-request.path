@@ -1,0 +1,11 @@
+[Unit]
+Description=Basalith console requests for the pool
+After=systemd-tmpfiles-setup.service
+
+[Path]
+DirectoryNotEmpty=/run/basalith/pool/requests
+Unit=basalith-pool-request.service
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target

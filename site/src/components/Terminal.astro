@@ -1,0 +1,139 @@
+---
+import Tick from "./icons/Tick.astro";
+import Circle from "./icons/Circle.astro";
+
+type Line =
+  | { kind: "title"; text: string; delay: number }
+  | { kind: "ok" | "wait"; label: string; text: string; delay: number }
+  | { kind: "gap"; delay: number };
+
+const lines: Line[] = [
+  { kind: "title", text: "Checks", delay: 0.1 },
+  { kind: "ok", label: "System", text: "Ubuntu 24.04, 2 cores, 2 GB RAM", delay: 0.4 },
+  { kind: "ok", label: "Ports", text: "80, 5432, 6432, 7400 free", delay: 0.7 },
+  { kind: "ok", label: "Docker", text: "will be installed", delay: 1 },
+  { kind: "ok", label: "DNS", text: "db.acme.dev points to this server", delay: 1.3 },
+  { kind: "ok", label: "Port 80", text: "reachable (real test, Let's Encrypt)", delay: 1.7 },
+  { kind: "ok", label: "Pooler port", text: "connection received from your laptop", delay: 2.2 },
+  { kind: "gap", delay: 2.5 },
+  { kind: "ok", label: "Postgres 18", text: "tuned for 2 GB of RAM", delay: 2.8 },
+  { kind: "ok", label: "PgBouncer", text: "TLS on 6432, transaction mode", delay: 3.3 },
+  { kind: "ok", label: "Certificate", text: "Let's Encrypt, renewed by itself", delay: 3.8 },
+  { kind: "wait", label: "Backups", text: "every night, kept 14 days", delay: 4.3 },
+];
+---
+
+<div class="term" role="img" aria-label="The installer checking the server, then installing">
+  <div class="term-bar"><i></i><i></i><i></i><em>sudo basalith install</em></div>
+  <div class="term-body" aria-hidden="true">
+    {
+      lines.map(line =>
+        line.kind === "title" ? (
+          <div class="term-line t1" style={`animation-delay:${line.delay}s`}>{line.text}</div>
+        ) : line.kind === "gap" ? (
+          <div class="term-line gap" style={`animation-delay:${line.delay}s`}></div>
+        ) : (
+          <div class="term-line" style={`animation-delay:${line.delay}s`}>
+            <span class={line.kind}>{line.kind === "ok" ? <Tick /> : <Circle />}</span>
+            <span class={line.kind === "wait" ? "t1" : undefined}>{line.label}</span>
+            <span>
+              {line.text}
+              {line.kind === "wait" && <span class="cursor" />}
+            </span>
+          </div>
+        ),
+      )
+    }
+  </div>
+</div>
+
+<style>
+  .term {
+    background: #0f1113;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.8;
+    color: var(--t2);
+    box-shadow: 0 40px 100px rgba(0, 0, 0, 0.5);
+    min-width: 0;
+  }
+  .term-bar {
+    display: flex;
+    gap: 7px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .term-bar i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--surface-3);
+  }
+  .term-bar em {
+    font-style: normal;
+    margin: 0 auto;
+    color: var(--t4);
+    font-size: 11.5px;
+    transform: translateX(-24px);
+  }
+  .term-body {
+    padding: 16px 20px 20px;
+    overflow-x: auto;
+  }
+  .term-line {
+    display: grid;
+    grid-template-columns: 18px 118px 1fr;
+    white-space: nowrap;
+    opacity: 0;
+    animation: term-in 0.01s forwards;
+  }
+  .term-line.t1 {
+    display: block;
+  }
+  .term-line.gap {
+    height: 10px;
+  }
+  .ok {
+    color: var(--olivine);
+  }
+  .wait {
+    color: var(--t4);
+  }
+  .t1 {
+    color: var(--t1);
+  }
+  .term :global(.tick) {
+    display: inline-block;
+    vertical-align: -2px;
+  }
+  .cursor {
+    display: inline-block;
+    width: 7px;
+    height: 14px;
+    margin-left: 6px;
+    background: var(--olivine);
+    vertical-align: -2px;
+    animation: term-blink 1.1s steps(1) 6;
+  }
+  @keyframes term-in {
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes term-blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .term-line {
+      animation: none;
+      opacity: 1;
+    }
+    .cursor {
+      animation: none;
+    }
+  }
+</style>

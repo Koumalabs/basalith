@@ -1,0 +1,30 @@
+[Unit]
+Description=Copy of the PgBouncer logs for the Basalith console
+After=docker.service
+Wants=docker.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=basalith-logs
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/journalctl --follow --output=cat --cursor-file=/var/lib/basalith-pooler-log/pooler.cursor CONTAINER_NAME=basalith-pgbouncer
+StandardOutput=append:/var/lib/basalith/logs/pgbouncer.log
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+StateDirectory=basalith-pooler-log
+UMask=0027
+PrivateNetwork=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

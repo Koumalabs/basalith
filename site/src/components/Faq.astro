@@ -1,0 +1,112 @@
+---
+const faq = [
+  {
+    q: "Can Vercel, Netlify or Cloudflare Workers connect to it?",
+    a: "Yes. Anything that speaks Postgres connects through the pooler on port 6432, with TLS. The console gives the exact URL and code ready to paste for Prisma, Drizzle and node-postgres.",
+  },
+  {
+    q: "Do I need a domain?",
+    a: "No. Without one, the server uses its IP address and a certificate it makes itself: connections are encrypted, but your app cannot verify the server. Add a domain later from the console.",
+  },
+  {
+    q: "What size of server?",
+    a: "1 GB of RAM and 10 GB of disk at minimum, 2 GB of RAM recommended. Postgres is tuned for the memory it finds.",
+  },
+  {
+    q: "What if an update breaks something?",
+    a: "Every update backs up the databases first, and puts the previous version back if the new one does not start. Only the program and its configuration are rolled back: if a version damaged data, the backup is your way out.",
+  },
+  {
+    q: "Is it really free?",
+    a: "Yes, under AGPL-3.0: use it, change it, run it for your company. If you change Basalith and offer it to others as a service, you share your changes. Contributions go through a contributor agreement, which also lets the project offer Basalith under other terms, for example as a hosted service.",
+  },
+  {
+    q: "Can I keep it off the Internet?",
+    a: "Yes. Install it with the server's Tailscale or WireGuard address and keep the pooler port closed at your hosting provider: only machines on that network can connect.",
+  },
+];
+---
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <div class="list">
+      {
+        faq.map((f, i) => (
+          <details open={i === 0}>
+            <summary>
+              <span>{f.q}</span>
+              <svg class="chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path d="M4 6.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </summary>
+            <p>{f.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  section {
+    padding: 96px 0 0;
+  }
+  h2 {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+    margin: 0;
+  }
+  .list {
+    margin-top: 28px;
+  }
+  details {
+    border-bottom: 1px solid var(--line);
+  }
+  summary {
+    cursor: pointer;
+    font-size: 17px;
+    font-weight: 500;
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 20px 0;
+    border-radius: 6px;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:hover .chev {
+    color: var(--t1);
+  }
+  .chev {
+    flex: none;
+    color: var(--t3);
+    transition: transform 0.15s;
+  }
+  details[open] .chev {
+    transform: rotate(180deg);
+  }
+  details p {
+    color: var(--t2);
+    margin: 0 0 20px;
+    max-width: 68ch;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chev {
+      transition: none;
+    }
+  }
+  @media (max-width: 640px) {
+    section {
+      padding-top: 64px;
+    }
+    h2 {
+      font-size: 30px;
+    }
+  }
+</style>

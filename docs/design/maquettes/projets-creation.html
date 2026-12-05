@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projets, barre latérale et Nouvelle base</title>
+<style>
+/* Jetons repris de web/src/styles.css */
+:root {
+  --s0: #0e0e10; --s1: #151517; --s2: #1c1c1f; --s3: #252529; --s4: #2e2e33;
+  --b1: rgba(255,255,255,.06); --b2: rgba(255,255,255,.10); --b3: rgba(255,255,255,.16);
+  --hi: inset 0 1px 0 rgba(255,255,255,.06); --hi-ok: inset 0 1px 0 rgba(255,255,255,.25);
+  --t1: #f2f2f3; --t2: #b4b4ba; --t3: #8e8e96;
+  --ok: #3ecf8e; --ok-ink: #04130c; --ok-soft: rgba(62,207,142,.12); --ok-line: rgba(62,207,142,.32);
+  --err: #e5484d; --err-soft: rgba(229,72,77,.10); --err-line: rgba(229,72,77,.32); --err-text: #ff8a8d;
+  --warn: #f5a524; --warn-soft: rgba(245,165,36,.12); --warn-line: rgba(245,165,36,.32);
+  --e1: 0 1px 2px rgba(0,0,0,.35); --e2: 0 4px 12px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.3);
+  --row-hover: rgba(255,255,255,.025);
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--s0); color: var(--t1); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+code, .mono { font-family: var(--mono); }
+.num { font-variant-numeric: tabular-nums; }
+.doc { max-width: 1240px; margin: 0 auto; padding: 32px 16px 80px; }
+.doc > h1 { font-size: 20px; margin: 0 0 4px; }
+.doc > p.lead { color: var(--t2); margin: 0 0 32px; max-width: 70ch; }
+.screen-title { font: 600 12px/1 var(--sans); color: var(--t3); text-transform: uppercase; letter-spacing: .06em; margin: 48px 0 12px; }
+.note { color: var(--t3); font-size: 13px; margin: 10px 0 0; max-width: 80ch; }
+.note b { color: var(--t2); font-weight: 500; }
+
+/* Cadre d'application */
+.app { display: grid; grid-template-columns: 220px 1fr; min-height: 560px; border: 1px solid var(--b2); border-radius: var(--r-lg); overflow: hidden; background: var(--s0); box-shadow: var(--e2); }
+.side { background: var(--s1); border-right: 1px solid var(--b1); padding: 12px 8px; display: flex; flex-direction: column; gap: 14px; font-size: 13px; }
+.side .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; font-weight: 600; }
+.side .brand i { width: 18px; height: 18px; border-radius: 5px; background: var(--ok); }
+.side .grp-t { font: 500 11px/1 var(--sans); color: var(--t3); padding: 0 8px 6px; text-transform: uppercase; letter-spacing: .05em; }
+.side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.side a { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: var(--r-sm); color: var(--t2); text-decoration: none; }
+.side a:hover { background: var(--s3); color: var(--t1); }
+.side a.on { background: var(--s3); color: var(--t1); box-shadow: var(--hi); }
+.side svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
+.side .bottom { margin-top: auto; border-top: 1px solid var(--b1); padding-top: 10px; }
+.side .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin: 0 4px; flex: none; }
+.side .dot.warn { background: var(--warn); } .side .dot.err { background: var(--err); }
+.side .switch { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--b2); border-radius: var(--r-sm); background: var(--s2); }
+.side .switch b { font-weight: 500; } .side .switch span { margin-left: auto; color: var(--t3); }
+
+.main { padding: 24px 28px; min-width: 0; }
+.head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
+.head h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.head .sub { color: var(--t3); font-size: 13px; margin: 2px 0 0; }
+.head .act { margin-left: auto; display: flex; gap: 8px; }
+
+/* Boutons */
+.b { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--r-sm); background: var(--s3); border: 1px solid var(--b2); color: var(--t1); font: 500 13px/1 var(--sans); white-space: nowrap; cursor: pointer; box-shadow: var(--hi), var(--e1); }
+.b:hover { background: var(--s4); border-color: var(--b3); }
+.b.pri { background: var(--ok); border-color: transparent; color: var(--ok-ink); box-shadow: var(--hi-ok), var(--e1); }
+.b.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.b.ghost { background: transparent; box-shadow: none; border-color: transparent; color: var(--t2); }
+.b svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+
+/* Ligne du serveur */
+.srv { display: flex; align-items: center; gap: 18px; padding: 10px 14px; border: 1px solid var(--b1); border-radius: var(--r-md); background: var(--s1); color: var(--t2); font-size: 13px; text-decoration: none; margin-bottom: 22px; }
+.srv:hover { border-color: var(--b2); }
+.srv .lvl { display: flex; align-items: center; gap: 7px; color: var(--t1); font-weight: 500; }
+.srv .lvl i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.srv .m { display: flex; gap: 6px; } .srv .m span { color: var(--t3); }
+.srv .go { margin-left: auto; color: var(--t3); }
+
+/* À regarder */
+.watch { border: 1px solid var(--warn-line); background: var(--warn-soft); border-radius: var(--r-md); margin-bottom: 26px; }
+.watch h3 { margin: 0; padding: 10px 14px 0; font: 600 13px/1.4 var(--sans); color: var(--warn); }
+.watch .row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.watch .row + .row { border-top: 1px solid var(--warn-line); }
+.watch .row b { font-weight: 600; min-width: 110px; }
+.watch .row .why { color: var(--t1); }
+.watch .row .fix { color: var(--t2); font-size: 12px; }
+.watch .row .b { margin-left: auto; }
+.tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 500; }
+.tag.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-line); }
+.tag.err { background: var(--err-soft); color: var(--err-text); border: 1px solid var(--err-line); }
+
+/* Liste des bases */
+.listhead { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.listhead h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.listhead .c { color: var(--t3); font-size: 13px; }
+.search { margin-left: auto; display: flex; align-items: center; gap: 7px; height: 30px; width: 230px; padding: 0 10px; border: 1px solid var(--b2); border-radius: var(--r-sm); background: var(--s1); color: var(--t3); font-size: 13px; box-shadow: inset 0 1px 2px rgba(0,0,0,.3); }
+.search svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+.sort { color: var(--t3); font-size: 12px; }
+table.bases { width: 100%; border-collapse: collapse; border: 1px solid var(--b1); border-radius: var(--r-md); overflow: hidden; font-size: 13px; }
+table.bases th { text-align: left; font: 500 11px/1 var(--sans); color: var(--t3); text-transform: uppercase; letter-spacing: .05em; padding: 10px 12px; background: var(--s1); border-bottom: 1px solid var(--b1); }
+table.bases td { padding: 0 12px; height: 48px; border-bottom: 1px solid var(--b1); color: var(--t2); white-space: nowrap; }
+table.bases tr:last-child td { border-bottom: 0; }
+table.bases tbody tr:hover td { background: var(--row-hover); }
+table.bases td.name { color: var(--t1); font-weight: 500; }
+table.bases td.name a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
+table.bases td.name i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+table.bases td.name i.warn { background: var(--warn); }
+table.bases .r { text-align: right; }
+table.bases .muted { color: var(--t3); }
+table.bases .warn-text { color: var(--warn); }
+table.bases svg.spark { width: 88px; height: 22px; display: block; }
+table.bases svg.spark path { stroke: var(--ok); fill: none; stroke-width: 1.4; }
+table.bases svg.spark path.area { stroke: none; fill: var(--ok-soft); }
+table.bases td.act { text-align: right; width: 1%; }
+
+/* Onglets de la page Serveur */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--b1); margin: -4px 0 20px; }
+.tabs a { padding: 6px 12px; border-radius: var(--r-sm); color: var(--t3); text-decoration: none; font-weight: 500; font-size: 13px; margin-bottom: 6px; }
+/* Onglet ouvert : fond et texte, sans trait de couleur. */
+.tabs a.on { background: var(--s2); color: var(--t1); font-weight: 600; }
+.ph { border: 1px dashed var(--b2); border-radius: var(--r-md); padding: 28px; color: var(--t3); text-align: center; font-size: 13px; }
+
+/* Nouvelle base */
+.wiz { max-width: 720px; }
+.steps { display: flex; gap: 8px; margin: 4px 0 24px; font-size: 13px; }
+.steps span { display: flex; align-items: center; gap: 8px; color: var(--t3); }
+.steps span + span::before { content: ""; width: 28px; height: 1px; background: var(--b2); margin-right: 0; }
+.steps b { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--b2); font: 600 11px/1 var(--sans); color: var(--t2); }
+.steps .on { color: var(--t1); font-weight: 600; } .steps .on b { background: var(--t1); border-color: var(--t1); color: var(--s0); }
+.steps .done b { background: var(--s3); color: var(--t1); }
+.card { border: 1px solid var(--b1); background: var(--s1); border-radius: var(--r-lg); padding: 22px; }
+.card + .card { margin-top: 14px; }
+.card h3 { margin: 0 0 4px; font-size: 15px; } .card p.sub { margin: 0 0 16px; color: var(--t3); font-size: 13px; }
+label.l { display: block; font-weight: 500; margin-bottom: 6px; font-size: 13px; }
+.input { height: 36px; width: 100%; padding: 0 12px; border: 1px solid var(--ok); border-radius: var(--r-sm); background: var(--s0); color: var(--t1); font: 14px var(--mono); box-shadow: 0 0 0 3px var(--ok-soft); display: flex; align-items: center; }
+.help { color: var(--t3); font-size: 12px; margin: 6px 0 0; }
+.will { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 16px; }
+.will div { border: 1px solid var(--b1); border-radius: var(--r-sm); padding: 9px 11px; background: var(--s0); font-size: 12px; color: var(--t3); }
+.will code { display: block; color: var(--t1); font-size: 13px; margin-top: 2px; }
+.foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.choice { border: 1px solid var(--b2); border-radius: var(--r-md); padding: 14px; background: var(--s0); cursor: pointer; }
+.choice:hover { border-color: var(--b3); }
+/* Choix retenu : fond et texte, bord neutre, sans halo. */
+.choice.on { background: var(--s4); border-color: var(--b3); color: var(--t1); }
+.choice b { display: block; font-size: 14px; } .choice span { color: var(--t3); font-size: 12px; }
+.ok-banner { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--ok-line); background: var(--ok-soft); border-radius: var(--r-md); margin-bottom: 14px; color: var(--t1); }
+.ok-banner i { width: 18px; height: 18px; border-radius: 50%; background: var(--ok); flex: none; }
+.code { position: relative; border: 1px solid var(--b1); background: var(--s0); border-radius: var(--r-md); padding: 12px 14px; font: 12.5px/1.7 var(--mono); color: var(--t2); white-space: pre; overflow-x: auto; }
+.code .k { color: #7cacf8; } .code .s { color: #3ecf8e; } .code .c { color: #6b6b6b; }
+.code .b { position: absolute; top: 8px; right: 8px; }
+.code-t { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; font-weight: 500; font-size: 13px; }
+.code-t span { color: var(--t3); font-weight: 400; }
+.warnline { color: var(--warn); font-size: 12px; margin: 8px 0 0; }
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pair .app { grid-template-columns: 220px; min-height: 0; }
+.pair .side { min-height: 520px; }
+.cap { font-size: 12px; color: var(--t3); margin: 8px 2px 0; }
+
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; } .side { display: none; }
+  .pair { grid-template-columns: 1fr; } .pair .side { display: flex; }
+  .choices { grid-template-columns: 1fr 1fr; }
+  table.bases .hide-sm { display: none; }
+  .srv { flex-wrap: wrap; } .search { width: 100%; margin-left: 0; } .listhead { flex-wrap: wrap; }
+}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Projets, barre latérale et Nouvelle base</h1>
+<p class="lead">Maquette du chantier 3. Les données sont fictives. Quatre écrans : la liste des projets, la barre latérale (hors d'une base et dans une base), la page Serveur réunie, et la création d'une base en trois étapes.</p>
+
+<!-- ═════════════ 1. Liste des projets ═════════════ -->
+<div class="screen-title">1 · Liste des projets, une base à regarder</div>
+<div class="app">
+  <nav class="side" aria-label="Navigation">
+    <div class="brand"><i></i>Basalith</div>
+    <div>
+      <ul>
+        <li><a class="on" href="#"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Projets</a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nouvelle base</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="grp-t">Bases</div>
+      <ul>
+        <li><a href="#"><span class="dot warn"></span>monapp</a></li>
+        <li><a href="#"><span class="dot"></span>boutique</a></li>
+        <li><a href="#"><span class="dot"></span>blog</a></li>
+        <li><a href="#"><span class="dot"></span>analytics</a></li>
+      </ul>
+    </div>
+    <div class="bottom">
+      <ul>
+        <li><a href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Serveur</a></li>
+      </ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="head">
+      <div><h2>Projets</h2><p class="sub">4 bases · Postgres 18.1</p></div>
+      <div class="act"><a class="b pri" href="#"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nouvelle base</a></div>
+    </div>
+
+    <a class="srv" href="#">
+      <span class="lvl"><i></i>Serveur : tout va bien</span>
+      <span class="m num"><span>CPU</span>4 %</span>
+      <span class="m num"><span>RAM</span>31 %</span>
+      <span class="m num"><span>Disque</span>3 %</span>
+      <span class="go">Voir le serveur →</span>
+    </a>
+
+    <section class="watch" aria-label="Bases à regarder">
+      <h3>À regarder</h3>
+      <div class="row">
+        <b>monapp</b>
+        <span class="tag warn">Sauvegarde</span>
+        <span><span class="why">Pas de sauvegarde depuis 30 h.</span> <span class="fix">La sauvegarde de cette nuit a échoué.</span></span>
+        <a class="b sm" href="#">Voir les sauvegardes</a>
+      </div>
+    </section>
+
+    <div class="listhead">
+      <h3>Toutes les bases</h3><span class="c">4</span>
+      <span class="sort">Triées par activité</span>
+      <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Rechercher une base…</div>
+    </div>
+    <table class="bases">
+      <thead><tr><th>Base</th><th>Activité, 24 h</th><th class="r">Taille</th><th class="r hide-sm">Connexions</th><th class="r hide-sm">Tables</th><th>Sauvegarde</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="name"><a href="#"><i class="warn"></i>monapp</a></td>
+          <td><svg class="spark" viewBox="0 0 88 22"><path class="area" d="M0 18 L10 15 L20 16 L30 9 L40 11 L50 6 L60 8 L70 4 L80 7 L88 5 L88 22 L0 22Z"/><path d="M0 18 L10 15 L20 16 L30 9 L40 11 L50 6 L60 8 L70 4 L80 7 L88 5"/></svg></td>
+          <td class="r num">142 Mo</td><td class="r num hide-sm">6</td><td class="r num hide-sm">23</td>
+          <td class="warn-text">il y a 30 h</td>
+          <td class="act"><a class="b sm" href="#">Connexion</a></td>
+        </tr>
+        <tr>
+          <td class="name"><a href="#"><i></i>boutique</a></td>
+          <td><svg class="spark" viewBox="0 0 88 22"><path class="area" d="M0 16 L10 17 L20 12 L30 14 L40 13 L50 15 L60 10 L70 12 L80 11 L88 13 L88 22 L0 22Z"/><path d="M0 16 L10 17 L20 12 L30 14 L40 13 L50 15 L60 10 L70 12 L80 11 L88 13"/></svg></td>
+          <td class="r num">340 Mo</td><td class="r num hide-sm">3</td><td class="r num hide-sm">41</td>
+          <td>il y a 2 h</td>
+          <td class="act"><a class="b sm" href="#">Connexion</a></td>
+        </tr>
+        <tr>
+          <td class="name"><a href="#"><i></i>blog</a></td>
+          <td><svg class="spark" viewBox="0 0 88 22"><path class="area" d="M0 20 L30 20 L40 17 L50 20 L88 20 L88 22 L0 22Z"/><path d="M0 20 L30 20 L40 17 L50 20 L88 20"/></svg></td>
+          <td class="r num">18 Mo</td><td class="r num hide-sm">1</td><td class="r num hide-sm">7</td>
+          <td>il y a 2 h</td>
+          <td class="act"><a class="b sm" href="#">Connexion</a></td>
+        </tr>
+        <tr>
+          <td class="name"><a href="#"><i></i>analytics</a></td>
+          <td class="muted">au repos</td>
+          <td class="r num">2,1 Go</td><td class="r num hide-sm">0</td><td class="r num hide-sm">12</td>
+          <td>il y a 2 h</td>
+          <td class="act"><a class="b sm" href="#">Connexion</a></td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+</div>
+<p class="note"><b>Ce qui change :</b> le serveur tient sur une ligne qui mène à sa page. Les bases en souci passent en tête, avec la raison en mots et le lien utile ; ce bloc disparaît quand tout va bien. Les bases deviennent des lignes alignées, triées par activité, avec une recherche. La sauvegarde n'est en couleur que si elle est en retard. « Connexion » ouvre le panneau d'adresse sans entrer dans la base. Sous 720 px, les colonnes Connexions et Tables disparaissent.</p>
+
+<!-- ═════════════ 2. Barre latérale ═════════════ -->
+<div class="screen-title">2 · Barre latérale dans une base, avant et après</div>
+<div class="pair">
+  <div>
+    <div class="app"><nav class="side">
+      <div class="brand"><i></i>Basalith</div>
+      <div><ul>
+        <li><a class="on" href="#">Accueil</a></li><li><a href="#">Tables</a></li><li><a href="#">SQL</a></li>
+      </ul></div>
+      <div><ul>
+        <li><a href="#">Connexion</a></li><li><a href="#">Sauvegardes</a></li><li><a href="#">Santé</a></li>
+      </ul></div>
+      <div class="bottom"><ul>
+        <li><a href="#">Réglages de la base</a></li><li><a href="#">Tous les projets</a></li><li><a href="#">État du serveur</a></li><li><a href="#">Serveur</a></li>
+      </ul></div>
+    </nav></div>
+    <p class="cap">Aujourd'hui : les réglages de la base sont mêlés aux pages du serveur, et deux entrées disent « serveur ».</p>
+  </div>
+  <div>
+    <div class="app"><nav class="side">
+      <div class="brand"><i></i>Basalith</div>
+      <a class="switch" href="#"><span class="dot warn"></span><b>monapp</b><span>⌄</span></a>
+      <div><ul>
+        <li><a class="on" href="#"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>Accueil</a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>Tables</a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7"/></svg>SQL</a></li>
+      </ul></div>
+      <div><div class="grp-t">Surveiller</div><ul>
+        <li><a href="#"><svg viewBox="0 0 24 24"><path d="M3 12h4l3 7 4-14 3 7h4"/></svg>Santé</a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg>Sauvegardes</a></li>
+      </ul></div>
+      <div><div class="grp-t">Configurer</div><ul>
+        <li><a href="#"><svg viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3"/></svg>Connexion</a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Réglages</a></li>
+      </ul></div>
+      <div class="bottom"><ul>
+        <li><a href="#"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Tous les projets</a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/></svg>Serveur</a></li>
+      </ul></div>
+    </nav></div>
+    <p class="cap">Après : la base courante en tête, avec son état ; un clic change de base. Ses pages en trois groupes nommés. Le global en bas, séparé, une seule entrée « Serveur ».</p>
+  </div>
+</div>
+
+<!-- ═════════════ 3. Page Serveur réunie ═════════════ -->
+<div class="screen-title">3 · Une seule page Serveur, deux onglets</div>
+<div class="app">
+  <nav class="side">
+    <div class="brand"><i></i>Basalith</div>
+    <div><ul>
+      <li><a href="#">Projets</a></li><li><a href="#">Nouvelle base</a></li>
+    </ul></div>
+    <div class="bottom"><ul><li><a class="on" href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/></svg>Serveur</a></li></ul></div>
+  </nav>
+  <main class="main">
+    <div class="head"><div><h2>Serveur</h2><p class="sub">Basalith 8dbbc8d · Postgres 18.1</p></div></div>
+    <nav class="tabs"><a class="on" href="#">Santé</a><a href="#">Configuration</a></nav>
+    <div class="ph">Contenu actuel de « État du serveur » : verdict, bases classées, ressources.<br>L'onglet Configuration reprend la page Serveur du chantier 2 (modules, services, journaux, configuration).</div>
+  </main>
+</div>
+<p class="note"><b>Adresses :</b> <code>/serveur</code> ouvre Santé, <code>/serveur/configuration</code> la configuration. L'ancienne adresse <code>/etat</code> mène à <code>/serveur</code>, pour que les favoris marchent encore.</p>
+
+<!-- ═════════════ 4. Nouvelle base ═════════════ -->
+<div class="screen-title">4 · Nouvelle base, étape 1 : le nom</div>
+<div class="app">
+  <nav class="side"><div class="brand"><i></i>Basalith</div><div><ul><li><a href="#">Projets</a></li><li><a class="on" href="#">Nouvelle base</a></li></ul></div></nav>
+  <main class="main"><div class="wiz">
+    <div class="head"><div><h2>Nouvelle base</h2><p class="sub">Une base Postgres avec son rôle, son accès pour les migrations et ses sauvegardes.</p></div></div>
+    <div class="steps"><span class="on"><b>1</b>Nom</span><span><b>2</b>Ton projet</span><span><b>3</b>Connexion</span></div>
+    <div class="card">
+      <label class="l" for="n">Nom de la base</label>
+      <div class="input">monapp<span style="opacity:.5">|</span></div>
+      <p class="help">Minuscules, chiffres et _ · commence par une lettre · 41 caractères au plus. Ce nom sera aussi celui du rôle.</p>
+      <div class="will">
+        <div>Base<code>monapp</code></div><div>Rôle de l'application<code>monapp</code></div>
+        <div>Accès pour les migrations (session)<code>monapp_migrate</code></div><div>Sauvegardée<code>chaque nuit vers 3 h</code></div>
+      </div>
+      <div class="foot"><a class="b ghost" href="#">Annuler</a><a class="b pri" href="#">Continuer</a></div>
+    </div>
+  </div></main>
+</div>
+
+<div class="screen-title">Étape 2 : ce que tu utilises</div>
+<div class="app">
+  <nav class="side"><div class="brand"><i></i>Basalith</div><div><ul><li><a href="#">Projets</a></li><li><a class="on" href="#">Nouvelle base</a></li></ul></div></nav>
+  <main class="main"><div class="wiz">
+    <div class="head"><div><h2>Nouvelle base</h2><p class="sub">monapp</p></div></div>
+    <div class="steps"><span class="done"><b>✓</b>Nom</span><span class="on"><b>2</b>Ton projet</span><span><b>3</b>Connexion</span></div>
+    <div class="card">
+      <h3>Avec quoi vas-tu t'y connecter ?</h3>
+      <p class="sub">On te prépare le fichier <code>.env</code> et les premières commandes. Tu pourras changer plus tard dans « Connexion ».</p>
+      <div class="choices">
+        <div class="choice on"><b>Prisma 7</b><span>prisma.config.ts</span></div>
+        <div class="choice"><b>Prisma 6</b><span>schema.prisma</span></div>
+        <div class="choice"><b>Drizzle</b><span>drizzle.config.ts</span></div>
+        <div class="choice"><b>Autre</b><span>l'adresse seule</span></div>
+      </div>
+      <div class="foot"><a class="b ghost" href="#">Retour</a><a class="b pri" href="#">Créer la base</a></div>
+    </div>
+  </div></main>
+</div>
+<p class="note"><b>Rien n'est créé avant « Créer la base ».</b> Revenir à l'étape 1 garde le nom. Le choix est retenu dans le navigateur pour la prochaine base (c'est un confort, pas une donnée).</p>
+
+<div class="screen-title">Étape 3 : la connexion</div>
+<div class="app">
+  <nav class="side"><div class="brand"><i></i>Basalith</div><div><ul><li><a href="#">Projets</a></li><li><a href="#">Nouvelle base</a></li></ul></div><div><div class="grp-t">Bases</div><ul><li><a href="#"><span class="dot"></span>monapp</a></li></ul></div></nav>
+  <main class="main"><div class="wiz">
+    <div class="head"><div><h2>monapp est prête</h2><p class="sub">Créée à l'instant · Prisma 7</p></div><div class="act"><a class="b" href="#">Ouvrir la base</a></div></div>
+    <div class="steps"><span class="done"><b>✓</b>Nom</span><span class="done"><b>✓</b>Ton projet</span><span class="on"><b>3</b>Connexion</span></div>
+    <div class="ok-banner"><i></i>Base, rôle et accès pour les migrations créés. Le mot de passe n'est affiché qu'ici : copie le <code>.env</code> maintenant.</div>
+    <div class="card">
+      <div class="code-t">1. Le fichier <code>.env</code> <span>· à mettre aussi dans les variables de Vercel</span></div>
+      <div class="code"><a class="b sm" href="#">Copier</a><span class="k">DATABASE_URL</span>=<span class="s">"postgresql://monapp:••••••••@db.exemple.fr:6432/monapp?sslmode=require"</span>
+<span class="k">DIRECT_URL</span>=<span class="s">"postgresql://monapp:••••••••@db.exemple.fr:6432/monapp_migrate?sslmode=require"</span></div>
+      <div class="code-t">2. Installer</div>
+      <div class="code"><a class="b sm" href="#">Copier</a>npm install -D prisma@7 dotenv
+npm install @prisma/client@7 @prisma/adapter-pg@7</div>
+      <div class="code-t">3. Les fichiers <span>· prisma.config.ts, prisma/schema.prisma, lib/db.ts</span></div>
+      <div class="code"><a class="b sm" href="#">Copier</a><span class="k">import</span> <span class="s">"dotenv/config"</span>
+<span class="k">import</span> { defineConfig, env } <span class="k">from</span> <span class="s">"prisma/config"</span>
+<span class="c">// …</span></div>
+      <div class="code-t">4. Les migrations</div>
+      <p class="note" style="margin:0">Contre Basalith, lance <code>npx prisma migrate deploy</code>. Crée tes migrations avec <code>migrate dev</code> sur un Postgres local.</p>
+      <p class="warnline">En quittant cette page, le mot de passe n'est plus affiché. Tu pourras en générer un nouveau dans « Réglages ».</p>
+    </div>
+  </div></main>
+</div>
+<p class="note"><b>Mêmes extraits que le panneau Connexion</b> (Prisma 7, Prisma 6, Drizzle), réutilisés et non recopiés. « Autre » montre seulement les deux adresses. Le mot de passe ne passe jamais par l'adresse de la page : il reste dans la mémoire de la page, comme aujourd'hui.</p>
+
+</div>
+</body>
+</html>

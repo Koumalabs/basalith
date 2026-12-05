@@ -1,0 +1,69 @@
+---
+import InstallCommand from "./InstallCommand.astro";
+import Terminal from "./Terminal.astro";
+---
+
+<div class="wrap">
+  <div class="hero">
+    <div class="copy">
+      <h1>Postgres for your serverless apps, on a server you own.</h1>
+      <p class="sub">
+        One command turns a blank VPS into Postgres with a pooler, TLS, backups and a web console. It checks
+        everything before it changes anything.
+      </p>
+      <InstallCommand />
+      <div class="meta">Ubuntu or Debian, 1 GB of RAM. Free and open source (AGPL-3.0).</div>
+    </div>
+    <Terminal />
+  </div>
+</div>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 56px;
+    padding: 64px 0 96px;
+    align-items: center;
+  }
+  .copy {
+    min-width: 0;
+  }
+  h1 {
+    font-size: 58px;
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1.02;
+    margin: 0;
+  }
+  .sub {
+    color: var(--t2);
+    font-size: 18.5px;
+    line-height: 1.5;
+    margin: 22px 0 0;
+    max-width: 44ch;
+  }
+  .meta {
+    margin-top: 14px;
+    font-size: 14px;
+    color: var(--t3);
+  }
+  @media (max-width: 960px) {
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 48px;
+      padding: 40px 0 72px;
+    }
+    h1 {
+      font-size: 44px;
+    }
+  }
+  @media (max-width: 640px) {
+    h1 {
+      font-size: 36px;
+    }
+    .sub {
+      font-size: 17px;
+    }
+  }
+</style>

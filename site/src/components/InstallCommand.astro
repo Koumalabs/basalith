@@ -1,0 +1,82 @@
+---
+import { INSTALL_COMMAND } from "../config";
+---
+
+<div class="cmd">
+  <span class="line"><span class="p">$ </span><code>{INSTALL_COMMAND}</code></span>
+  <button type="button" data-copy aria-label="Copy install command">Copy</button>
+  <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+</div>
+
+<script>
+  import { initCopyButtons } from "../scripts/copy";
+  initCopyButtons();
+</script>
+
+<style>
+  .cmd {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 32px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    padding: 12px 12px 12px 16px;
+    font-family: var(--mono);
+    font-size: 14px;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .line {
+    white-space: nowrap;
+  }
+  .p {
+    color: var(--t4);
+    user-select: none;
+  }
+  code {
+    font-family: inherit;
+  }
+  button {
+    position: sticky;
+    right: 0;
+    flex: none;
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--t1);
+    background: var(--surface-2);
+    border: 1px solid var(--line-2);
+    border-radius: 6px;
+    padding: 5px 11px;
+    cursor: pointer;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  button:hover {
+    background: var(--surface-3);
+  }
+  @media (max-width: 640px) {
+    .cmd {
+      flex-direction: column;
+      align-items: stretch;
+      width: auto;
+      overflow-x: visible;
+    }
+    .line {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    button {
+      position: static;
+      align-self: flex-end;
+    }
+  }
+</style>

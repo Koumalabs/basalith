@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Système de design Basalith</title>
+<style>
+/* ───────────── Jetons ───────────── */
+:root {
+  /* Surfaces : quatre niveaux, du fond vers l'avant. */
+  --s0: #0e0e10;   /* fond de page */
+  --s1: #151517;   /* cartes, barre latérale */
+  --s2: #1c1c1f;   /* fenêtres, panneaux, menus */
+  --s3: #252529;   /* contrôles (boutons, champs survolés) */
+  --s4: #2e2e33;   /* contrôle survolé */
+  /* Bords en transparence : ils s'adaptent à la surface. */
+  --b1: rgba(255,255,255,.06);
+  --b2: rgba(255,255,255,.10);
+  --b3: rgba(255,255,255,.16);
+  --hi: inset 0 1px 0 rgba(255,255,255,.06); /* reflet haut des contrôles */
+  /* Texte */
+  --t1: #f2f2f3;  /* principal  ~16:1 */
+  --t2: #b4b4ba;  /* secondaire ~9:1 */
+  --t3: #85858d;  /* discret    ~5:1 */
+  /* Couleurs de sens */
+  --ok: #3ecf8e;  --ok-hover: #5bd9a0; --ok-press: #2fb87a; --ok-ink: #04130c;
+  --ok-soft: rgba(62,207,142,.12); --ok-line: rgba(62,207,142,.32);
+  --err: #e5484d; --err-hover: #ec5d62; --err-press: #cf3a3f;
+  --err-soft: rgba(229,72,77,.10); --err-line: rgba(229,72,77,.32); --err-text: #ff8a8d;
+  --warn: #f5a524; --warn-soft: rgba(245,165,36,.12);
+  /* Ombres : une échelle, pas de valeurs au hasard. */
+  --e1: 0 1px 2px rgba(0,0,0,.35);
+  --e2: 0 4px 12px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.3);
+  --e3: 0 24px 64px rgba(0,0,0,.55), 0 4px 16px rgba(0,0,0,.35);
+  /* Échelles */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(.2,.7,.3,1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--s0); color: var(--t1); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 48px 24px 96px; }
+h1 { font-size: 28px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 6px; }
+.lead { color: var(--t2); margin: 0 0 40px; max-width: 70ch; }
+section { margin-bottom: 64px; }
+.sec-h { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; }
+.sec-h h2 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; margin: 0; }
+.sec-h span { color: var(--t3); font-size: 13px; }
+.note { color: var(--t2); font-size: 13px; margin: 10px 0 0; max-width: 72ch; }
+.note b { color: var(--t1); font-weight: 550; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+.stage { background: var(--s0); border: 1px dashed var(--b2); border-radius: var(--r-lg); padding: 28px; position: relative; min-height: 420px; display: grid; place-items: center; }
+.stage-tag { position: absolute; top: 12px; left: 14px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.stage-tag.new { color: var(--ok); }
+
+/* ───────────── Boutons ───────────── */
+.b {
+  --bg: var(--s3); --bd: var(--b2); --fg: var(--t1);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: var(--r-sm);
+  background: var(--bg); border: 1px solid var(--bd); color: var(--fg);
+  font: 500 13px/1 var(--sans); white-space: nowrap; cursor: pointer;
+  box-shadow: var(--hi), var(--e1);
+  transition: background-color .12s var(--ease), border-color .12s var(--ease), transform .08s var(--ease), box-shadow .12s var(--ease);
+}
+.b svg { width: 16px; height: 16px; stroke-width: 1.7; flex: none; }
+.b:hover { --bg: var(--s4); --bd: var(--b3); }
+.b:active { transform: translateY(1px); box-shadow: none; }
+.b:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+.b:disabled, .b[aria-disabled="true"] { cursor: not-allowed; opacity: .45; transform: none; box-shadow: none; }
+.b.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.b.lg { height: 40px; padding: 0 16px; font-size: 14px; }
+.b.full { width: 100%; }
+.b.ico { width: 32px; padding: 0; }
+.b.ico.sm { width: 28px; }
+/* Principal : une seule action par zone. */
+.b.pri { --bg: var(--ok); --bd: transparent; --fg: var(--ok-ink); font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,.25), var(--e1); }
+.b.pri:hover { --bg: var(--ok-hover); }
+.b.pri:active { --bg: var(--ok-press); }
+/* Discret : actions de second rang, sans fond. */
+.b.ghost { --bg: transparent; --bd: transparent; --fg: var(--t2); box-shadow: none; }
+.b.ghost:hover { --bg: var(--s3); --fg: var(--t1); }
+/* Danger plein : l'action irréversible, une fois confirmée. */
+.b.dng { --bg: var(--err); --bd: transparent; --fg: #fff; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,.2), var(--e1); }
+.b.dng:hover { --bg: var(--err-hover); }
+.b.dng:active { --bg: var(--err-press); }
+/* Danger désactivé : reste lisible, montre ce qui manque. */
+.b.dng:disabled { opacity: 1; --bg: var(--err-soft); --bd: var(--err-line); --fg: var(--err-text); font-weight: 500; }
+/* Danger contour : ouvre une confirmation, ne détruit rien directement. */
+.b.dng-o { --bg: transparent; --bd: var(--err-line); --fg: var(--err-text); box-shadow: none; }
+.b.dng-o:hover { --bg: var(--err-soft); --bd: var(--err); }
+/* Bouton « copié » */
+.b.done { --bd: var(--ok-line); --fg: var(--ok); }
+
+/* Tableau des états */
+.states { background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); overflow: hidden; }
+.states table { width: 100%; border-collapse: collapse; }
+.states th, .states td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--b1); vertical-align: middle; }
+.states tr:last-child td { border-bottom: 0; }
+.states th { font-size: 11px; font-weight: 600; color: var(--t3); letter-spacing: .06em; text-transform: uppercase; background: rgba(255,255,255,.015); }
+.states td:first-child { width: 220px; }
+.states td:first-child b { display: block; font-weight: 550; }
+.states td:first-child span { color: var(--t3); font-size: 12.5px; }
+/* États forcés pour la démonstration */
+.force-hover.b { --bg: var(--s4); --bd: var(--b3); }
+.force-hover.b.pri { --bg: var(--ok-hover); --bd: transparent; }
+.force-hover.b.ghost { --bg: var(--s3); --fg: var(--t1); --bd: transparent; }
+.force-hover.b.dng { --bg: var(--err-hover); --bd: transparent; }
+.force-hover.b.dng-o { --bg: var(--err-soft); --bd: var(--err); }
+.force-press.b { transform: translateY(1px); box-shadow: none; }
+.force-press.b.pri { --bg: var(--ok-press); }
+.force-press.b.dng { --bg: var(--err-press); }
+.force-focus.b { outline: 2px solid var(--ok); outline-offset: 2px; }
+
+/* ───────────── Fenêtre (avant) : reprise fidèle de l'actuelle ───────────── */
+.old { width: 460px; max-width: 100%; background: #1b1b1b; border: 1px solid #262626; border-radius: 12px; font-size: 14px; color: #ededed; }
+.old-h { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #262626; }
+.old-h h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.old-x { border: 1px solid #2e2e2e; background: #1f1f1f; border-radius: 6px; padding: 2px 10px; color: #ededed; }
+.old-w { display: flex; gap: 12px; padding: 14px 18px; background: rgba(229,72,77,.08); border-bottom: 1px solid #262626; }
+.old-w p { margin: 0; color: #a1a1a1; }
+.old-w b { color: #ededed; font-weight: 500; display: block; margin-bottom: 4px; }
+.old-b { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 10px; }
+.old-row { display: flex; justify-content: space-between; align-items: center; }
+.old-btn { border: 1px solid #2e2e2e; background: #1f1f1f; border-radius: 6px; padding: 5px 10px; color: #ededed; font-size: 13px; }
+.old-in { background: #121212; border: 1px solid #2e2e2e; border-radius: 6px; padding: 9px 11px; color: #707070; font-size: 13px; }
+.old-go { background: #e5484d; border-radius: 6px; padding: 7px; text-align: center; color: #ededed; font-size: 13px; opacity: .45; }
+
+/* ───────────── Fenêtre (après) ───────────── */
+.dlg { width: 480px; max-width: 100%; background: var(--s2); border: 1px solid var(--b2); border-radius: var(--r-lg); box-shadow: var(--e3); overflow: hidden; }
+.dlg-h { display: flex; gap: 14px; align-items: flex-start; padding: 20px 20px 0; }
+.badge-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--err-soft); border: 1px solid var(--err-line); color: var(--err-text); }
+.badge-ic svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.dlg-h h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.dlg-h p { margin: 4px 0 0; color: var(--t2); font-size: 13.5px; }
+.dlg-h .b { margin-left: auto; margin-top: -4px; margin-right: -6px; }
+.dlg-b { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+.lose { list-style: none; margin: 0; padding: 12px 14px; background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); display: grid; gap: 8px; font-size: 13px; color: var(--t2); }
+.lose li { display: flex; gap: 10px; align-items: center; }
+.lose svg { width: 15px; height: 15px; stroke-width: 1.8; color: var(--err-text); flex: none; }
+.lose li.keep svg { color: var(--ok); }
+.keepbox { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t1); cursor: pointer; }
+.keepbox input { accent-color: var(--ok); width: 15px; height: 15px; margin: 0; }
+.keepbox span { color: var(--t3); font-size: 12px; }
+.field label { display: block; font-size: 13px; color: var(--t2); margin-bottom: 8px; }
+.name-chip { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 4px 0 8px; margin: 0 2px; border-radius: 6px; background: var(--s3); border: 1px solid var(--b2); color: var(--t1); font: 500 12.5px var(--mono); vertical-align: middle; cursor: pointer; transition: border-color .12s; }
+.name-chip:hover { border-color: var(--b3); }
+.name-chip svg { width: 13px; height: 13px; stroke-width: 1.8; color: var(--t3); margin-left: 4px; }
+.name-chip .cp-l { font: 500 11px var(--sans); color: var(--t3); margin-left: 2px; padding-right: 2px; }
+.in { width: 100%; height: 38px; padding: 0 12px; background: var(--s0); border: 1px solid var(--b2); border-radius: var(--r-sm); color: var(--t1); font: 13.5px var(--mono); box-shadow: inset 0 1px 2px rgba(0,0,0,.3); transition: border-color .12s, box-shadow .12s; }
+.in::placeholder { color: var(--t3); font-family: var(--sans); }
+.in:hover { border-color: var(--b3); }
+.in:focus { outline: none; border-color: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.in.match { border-color: var(--err-line); }
+.in.match:focus { border-color: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
+.hint { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--t3); min-height: 18px; }
+.hint svg { width: 14px; height: 14px; stroke-width: 2; }
+.hint.ok { color: var(--err-text); }
+.dlg-f { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--b1); background: rgba(0,0,0,.18); }
+
+/* ───────────── Page de base (après) ───────────── */
+.app { display: grid; grid-template-columns: 220px 1fr; min-height: 520px; background: var(--s0); border: 1px solid var(--b1); border-radius: var(--r-lg); overflow: hidden; }
+@media (max-width: 860px) { .app { grid-template-columns: 1fr; } .side { display: none; } }
+.side { background: var(--s1); border-right: 1px solid var(--b1); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.side .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 14px; font-weight: 600; }
+.side .brand i { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, #5be3a6, #2a9d6c); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+.side .grp { font-size: 11px; font-weight: 600; color: var(--t3); letter-spacing: .06em; text-transform: uppercase; padding: 14px 8px 6px; }
+.nav { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: var(--r-sm); color: var(--t2); cursor: pointer; transition: background-color .12s, color .12s; position: relative; }
+.nav svg { width: 16px; height: 16px; stroke-width: 1.6; }
+.nav:hover { background: var(--s3); color: var(--t1); }
+.nav.on { background: var(--s3); color: var(--t1); box-shadow: var(--hi); }
+.nav.on::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--ok); }
+.main { padding: 22px 26px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.ph { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.ph h3 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+.ph .sub { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--t3); font: 12.5px var(--mono); }
+.ph .acts { margin-left: auto; display: flex; gap: 8px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; font: 500 12px var(--sans); }
+.pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.warn { color: var(--warn); background: var(--warn-soft); }
+.pill.ok { color: var(--ok); background: var(--ok-soft); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+.tile { background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); padding: 14px 16px; box-shadow: var(--e1); }
+.tile .k { font-size: 12px; color: var(--t3); }
+.tile .v { font-size: 22px; font-weight: 600; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.tile .d { font-size: 12.5px; color: var(--t2); margin-top: 4px; }
+.tile.alert { border-color: rgba(245,165,36,.25); background: linear-gradient(180deg, rgba(245,165,36,.06), transparent 60%), var(--s1); }
+.tile.alert .v { color: var(--warn); }
+.card { background: var(--s1); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--e1); overflow: hidden; }
+.card-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--b1); }
+.card-h b { font-size: 13.5px; font-weight: 600; }
+.rows { font-size: 13px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--b1); transition: background-color .12s; cursor: pointer; }
+.row:last-child { border-bottom: 0; }
+.row:hover { background: rgba(255,255,255,.025); }
+.row code { color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.row .ms { color: var(--t3); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Jetons affichés */
+.swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+@media (max-width: 860px) { .swatches { grid-template-columns: repeat(2, 1fr); } }
+.sw { border: 1px solid var(--b2); border-radius: var(--r-md); padding: 12px; height: 92px; display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; }
+.sw b { font-weight: 550; }
+.sw span { color: var(--t3); font-family: var(--mono); }
+.scale { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; color: var(--t2); font-size: 12px; }
+.scale div { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Système de design Basalith</h1>
+  <p class="lead">Une seule grammaire pour toute la console : quatre niveaux de surface, une échelle d'ombres, trois tailles de bouton, cinq rôles de bouton et de vrais états. Tout ce qui est ici est cliquable : survole, appuie, passe au clavier avec Tab.</p>
+
+  <!-- 1. Avant / après -->
+  <section>
+    <div class="sec-h"><h2>1. La fenêtre de suppression</h2><span>avant / après</span></div>
+    <div class="grid2">
+      <div class="stage">
+        <span class="stage-tag">Avant</span>
+        <div class="old">
+          <div class="old-h"><h3>Supprimer la base <code>verif10</code></h3><span class="old-x">✕</span></div>
+          <div class="old-w"><span style="color:#e5484d">⚠</span><p><b>Cette action est irréversible.</b>La base, son rôle et son accès migrations seront supprimés. Les connexions ouvertes seront coupées.</p></div>
+          <div class="old-b">
+            <div class="old-row"><span>Tape <code><b>verif10</b></code> pour confirmer.</span><span class="old-btn">Copier le nom</span></div>
+            <div class="old-in">Le nom de la base</div>
+            <div class="old-go">Je comprends, supprimer cette base</div>
+          </div>
+        </div>
+      </div>
+      <div class="stage">
+        <span class="stage-tag new">Après</span>
+        <div class="dlg" role="dialog" aria-labelledby="dt">
+          <div class="dlg-h">
+            <div class="badge-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></div>
+            <div><h3 id="dt">Supprimer <code>verif10</code> ?</h3><p>C'est définitif. Rien ne pourra être restauré depuis la console.</p></div>
+            <button class="b ghost ico sm" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </div>
+          <div class="dlg-b">
+            <ul class="lose">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>La base, ses 3 tables et 27 Mo de données</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>Son rôle et son accès migrations</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>Les connexions ouvertes, coupées tout de suite</li>
+
+            </ul>
+            <label class="keepbox"><input type="checkbox" checked> Garder les sauvegardes 14 jours <span>dans /var/lib/basalith/backups/verif10</span></label>
+            <div class="field">
+              <label for="cf">Pour confirmer, tape <button type="button" class="name-chip" id="chip" title="Copier le nom">verif10<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="cp-l" id="chipl">copier</span></button> ci-dessous</label>
+              <input class="in" id="cf" placeholder="verif10" autocomplete="off" spellcheck="false">
+              <div class="hint" id="hint">Le bouton s'active quand le nom est exact.</div>
+            </div>
+          </div>
+          <div class="dlg-f">
+            <button class="b" id="cancel">Annuler</button>
+            <button class="b dng" id="go" disabled>Supprimer la base</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note"><b>Ce qui change.</b> La fenêtre flotte au-dessus de la page (surface plus claire, ombre portée) au lieu de s'y fondre. Elle dit concrètement ce qui sera perdu, et garde le choix de conserver les sauvegardes. Le nom à taper est une pastille : on clique dessus pour le copier. Le bouton rouge désactivé reste lisible (contour rouge, texte rose) au lieu d'un rouge délavé illisible. Il passe au rouge plein quand le nom est exact. « Annuler » revient en bas à gauche du bouton dangereux, là où le regard le cherche. Essaie : tape <code>verif10</code>.</p>
+  </section>
+
+  <!-- 2. Boutons -->
+  <section>
+    <div class="sec-h"><h2>2. Les boutons</h2><span>un rôle = un sens</span></div>
+    <div class="states">
+      <table>
+        <tr><th>Rôle</th><th>Repos</th><th>Survol</th><th>Appui</th><th>Focus clavier</th><th>Désactivé</th></tr>
+        <tr><td><b>Principal</b><span>une seule action par zone</span></td>
+          <td><button class="b pri">Connect</button></td><td><button class="b pri force-hover">Connect</button></td><td><button class="b pri force-press">Connect</button></td><td><button class="b pri force-focus">Connect</button></td><td><button class="b pri" disabled>Connect</button></td></tr>
+        <tr><td><b>Secondaire</b><span>le choix par défaut</span></td>
+          <td><button class="b">Copier</button></td><td><button class="b force-hover">Copier</button></td><td><button class="b force-press">Copier</button></td><td><button class="b force-focus">Copier</button></td><td><button class="b" disabled>Copier</button></td></tr>
+        <tr><td><b>Discret</b><span>fermer, actions de ligne</span></td>
+          <td><button class="b ghost">Annuler</button></td><td><button class="b ghost force-hover">Annuler</button></td><td><button class="b ghost force-press">Annuler</button></td><td><button class="b ghost force-focus">Annuler</button></td><td><button class="b ghost" disabled>Annuler</button></td></tr>
+        <tr><td><b>Danger contour</b><span>ouvre une confirmation</span></td>
+          <td><button class="b dng-o">Supprimer la base</button></td><td><button class="b dng-o force-hover">Supprimer la base</button></td><td><button class="b dng-o force-press">Supprimer la base</button></td><td><button class="b dng-o force-focus">Supprimer la base</button></td><td><button class="b dng-o" disabled>Supprimer la base</button></td></tr>
+        <tr><td><b>Danger plein</b><span>détruit, après confirmation</span></td>
+          <td><button class="b dng">Supprimer</button></td><td><button class="b dng force-hover">Supprimer</button></td><td><button class="b dng force-press">Supprimer</button></td><td><button class="b dng force-focus">Supprimer</button></td><td><button class="b dng" disabled>Supprimer</button></td></tr>
+      </table>
+    </div>
+    <div style="display:flex; gap:24px; align-items:center; flex-wrap:wrap; margin-top:18px">
+      <div style="display:flex; gap:8px; align-items:center"><button class="b sm">Petit 28</button><button class="b">Moyen 32</button><button class="b lg">Grand 40</button></div>
+      <div style="display:flex; gap:8px; align-items:center">
+        <button class="b ico" aria-label="Copier"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+        <button class="b ghost ico" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <button class="b" id="copydemo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copier la valeur</span></button>
+      </div>
+    </div>
+    <p class="note"><b>Les règles.</b> Chaque bouton réagit : il s'éclaircit au survol et s'enfonce d'un pixel à l'appui. Au clavier, il prend un anneau vert. Un léger reflet en haut lui donne du relief, sans effet gadget. Un seul bouton vert par zone : c'est lui que l'œil trouve en premier. Le rouge plein ne sert qu'à l'action qui détruit vraiment. La croix est un carré discret de 28 px, plus le rectangle large d'aujourd'hui. « Copier » confirme par une coche verte pendant 1,5 s : clique sur « Copier la valeur ».</p>
+  </section>
+
+  <!-- 3. Page -->
+  <section>
+    <div class="sec-h"><h2>3. Appliqué à une page</h2><span>accueil d'une base</span></div>
+    <div class="app">
+      <aside class="side">
+        <div class="brand"><i></i>Basalith</div>
+        <div class="nav on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Accueil</div>
+        <div class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>Tables</div>
+        <div class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6M12 19h8"/></svg>SQL</div>
+        <div class="grp">Exploitation</div>
+        <div class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8"/></svg>Connexion</div>
+        <div class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Sauvegardes</div>
+        <div class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Activité</div>
+        <div class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>Erreurs</div>
+      </aside>
+      <div class="main">
+        <div class="ph">
+          <div>
+            <div style="display:flex; align-items:center; gap:10px"><h3>verif10</h3><span class="pill warn"><i></i>Attention</span></div>
+            <div class="sub">db.exemple.com:6432/verif10
+              <button class="b ghost ico sm" aria-label="Copier l'adresse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+          </div>
+          <div class="acts">
+            <button class="b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6M12 19h8"/></svg>Ouvrir SQL</button>
+            <button class="b pri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8"/></svg>Connect</button>
+          </div>
+        </div>
+        <div class="tiles">
+          <div class="tile alert"><div class="k">Dernière sauvegarde</div><div class="v">il y a 26 h</div><div class="d">La prochaine passe cette nuit à 3 h.</div></div>
+          <div class="tile"><div class="k">Taille</div><div class="v">27 Mo</div><div class="d">3 tables</div></div>
+          <div class="tile"><div class="k">Connexions</div><div class="v">0 / 100</div><div class="d">aucune ouverte</div></div>
+          <div class="tile"><div class="k">Postgres</div><div class="v">18.6</div><div class="d">pooler en mode transaction</div></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><b>Requêtes les plus lentes</b><button class="b ghost sm">Tout voir</button></div>
+          <div class="rows">
+            <div class="row"><code>SELECT left(CAST("id" AS text), $1), left(CAST("nom" AS text), $2)…</code><span class="ms">1,7 ms</span></div>
+            <div class="row"><code>SELECT c.relname::text, CASE WHEN c.relkind = $1 THEN …</code><span class="ms">1,4 ms</span></div>
+            <div class="row"><code>SELECT a.attname::text, format_type(a.atttypid, a.atttypmod)…</code><span class="ms">1,4 ms</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note"><b>Ce qui change.</b> La barre latérale, les cartes et le fond n'ont plus le même gris : on voit tout de suite ce qui est posé sur quoi. La page en cours est marquée d'un trait vert. Le statut de la base devient une pastille colorée à côté du nom, et la carte qui pose problème (la sauvegarde) est teintée au lieu d'avoir un simple point. Une seule action verte en haut à droite (Connect), l'autre en secondaire. Les lignes de tableau réagissent au survol.</p>
+  </section>
+
+  <!-- 4. Jetons -->
+  <section>
+    <div class="sec-h"><h2>4. Les jetons</h2><span>ce qui remplace les 29 couleurs en dur</span></div>
+    <div class="swatches">
+      <div class="sw" style="background:var(--s0)"><b>Fond</b><span>s0</span></div>
+      <div class="sw" style="background:var(--s1)"><b>Carte, barre</b><span>s1</span></div>
+      <div class="sw" style="background:var(--s2); box-shadow:var(--e2)"><b>Fenêtre, panneau</b><span>s2 + ombre</span></div>
+      <div class="sw" style="background:var(--s3)"><b>Contrôle</b><span>s3</span></div>
+      <div class="sw" style="background:var(--s4)"><b>Contrôle survolé</b><span>s4</span></div>
+    </div>
+    <div class="scale" style="margin-top:22px">
+      <div><span style="font-size:28px; font-weight:650; color:var(--t1); letter-spacing:-.02em">Aa</span>28 titre de page</div>
+      <div><span style="font-size:20px; font-weight:600; color:var(--t1)">Aa</span>20 section</div>
+      <div><span style="font-size:16px; font-weight:600; color:var(--t1)">Aa</span>16 titre de carte</div>
+      <div><span style="font-size:14px; color:var(--t1)">Aa</span>14 texte</div>
+      <div><span style="font-size:13px; color:var(--t1)">Aa</span>13 contrôles</div>
+      <div><span style="font-size:12px; color:var(--t1)">Aa</span>12 légendes</div>
+      <div style="margin-left:24px"><span style="display:block; width:36px; height:24px; border:1px solid var(--b3); border-radius:6px"></span>6 contrôles</div>
+      <div><span style="display:block; width:36px; height:24px; border:1px solid var(--b3); border-radius:10px"></span>10 cartes</div>
+      <div><span style="display:block; width:36px; height:24px; border:1px solid var(--b3); border-radius:14px"></span>14 fenêtres</div>
+    </div>
+    <p class="note"><b>Aujourd'hui :</b> 10 tailles de texte, 9 arrondis, 29 couleurs en dur. <b>Demain :</b> 6 tailles, 3 arrondis, 5 surfaces, 3 niveaux de texte (tous au-dessus du contraste AA), 3 ombres.</p>
+  </section>
+</div>
+<script>
+const cf = document.getElementById("cf"), go = document.getElementById("go"), hint = document.getElementById("hint");
+cf.addEventListener("input", () => {
+  const ok = cf.value === "verif10";
+  go.disabled = !ok; cf.classList.toggle("match", ok);
+  hint.className = "hint" + (ok ? " ok" : "");
+  hint.innerHTML = ok ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Nom exact : la suppression est possible.' : (cf.value ? "Ce n'est pas encore le nom exact." : "Le bouton s'active quand le nom est exact.");
+});
+const chip = document.getElementById("chip"), chipl = document.getElementById("chipl");
+chip.addEventListener("click", () => { navigator.clipboard?.writeText("verif10").catch(() => {}); chipl.textContent = "copié"; chip.style.borderColor = "var(--ok-line)"; setTimeout(() => { chipl.textContent = "copier"; chip.style.borderColor = ""; }, 1500); });
+const cd = document.getElementById("copydemo");
+cd.addEventListener("click", () => { const s = cd.querySelector("span"); cd.classList.add("done"); s.textContent = "Copié"; setTimeout(() => { cd.classList.remove("done"); s.textContent = "Copier la valeur"; }, 1500); });
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+[Unit]
+Description=Basalith console
+After=network-online.target docker.service tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=basalith
+Group=basalith
+EnvironmentFile=/etc/basalith/basalith.conf
+ExecStart=/usr/local/bin/basalith console
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/etc/basalith/pgbouncer/aliases /var/lib/basalith/backups /var/lib/basalith/logs -/run/basalith/alerts
+ReadWritePaths=-/run/basalith/pool
+ReadWritePaths=-/run/basalith/domain
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

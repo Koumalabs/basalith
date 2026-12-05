@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Système de design</title>
+<style>
+:root{
+  /* Surfaces, du fond vers l'avant */
+  --bg-alt:#161616;   /* en-tête, barre latérale, panneau secondaire */
+  --bg:#1a1a1a;       /* zone de contenu */
+  --surface:#1f1f1f;  /* cartes, contrôles au repos */
+  --surface-2:#262626;/* survol */
+  --surface-3:#2e2e2e;/* sélectionné, actif */
+  --overlay:#212121;  /* menus, fenêtres, panneaux (avec ombre) */
+  /* Filets */
+  --line:#262626;     /* séparateurs */
+  --line-2:#313131;   /* bord des contrôles et cartes */
+  --line-3:#424242;   /* survol */
+  /* Texte */
+  --t1:#ededed; --t2:#b4b4b4; --t3:#8f8f8f; --t4:#5e5e5e; /* t4 : désactivé uniquement */
+  /* Sens */
+  --brand:#3ecf8e; --brand-solid:#006239; --brand-solid-h:#00744a; --brand-edge:#1a9a63;
+  --brand-soft:rgba(62,207,142,.10); --brand-line:rgba(62,207,142,.35);
+  --warn:#f5a524; --warn-soft:rgba(245,165,36,.10); --warn-line:rgba(245,165,36,.35);
+  --err:#e5484d; --err-text:#ff8a8d; --err-solid:#b8262b; --err-solid-h:#cc3036;
+  --err-soft:rgba(229,72,77,.10); --err-line:rgba(229,72,77,.35);
+  --info:#8fb8ff; --info-soft:rgba(143,184,255,.10);
+  /* Ombres : réservées à ce qui flotte */
+  --sh-pop:0 8px 24px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.4);
+  --sh-dlg:0 24px 64px rgba(0,0,0,.6),0 4px 16px rgba(0,0,0,.4);
+  --veil:rgba(0,0,0,.6);
+  --r-sm:6px; --r-md:8px; --r-lg:12px; --r-pill:999px;
+  --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t1);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+code,.mono{font-family:var(--mono)}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.s14{width:14px;height:14px}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+button{font:inherit;color:inherit}
+
+/* ---------- Page de la planche ---------- */
+.ds{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+.ds-toc{position:sticky;top:0;height:100vh;overflow:auto;background:var(--bg-alt);border-right:1px solid var(--line);padding:20px 10px}
+.ds-toc b{display:block;padding:0 10px 14px;font-size:14px}
+.ds-toc a{display:block;padding:5px 10px;border-radius:var(--r-sm);color:var(--t2);text-decoration:none}
+.ds-toc a:hover{background:var(--surface-2);color:var(--t1)}
+.ds-main{padding:40px 48px 120px;max-width:1180px}
+.ds-main>h1{font-size:28px;font-weight:500;letter-spacing:-.015em;margin:0 0 8px}
+.lead{color:var(--t2);max-width:76ch;margin:0 0 18px;font-size:14px}
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:0 0 48px}
+.rule{border:1px solid var(--line-2);border-radius:var(--r-md);padding:12px 14px;background:var(--surface)}
+.rule b{display:block;margin-bottom:2px}.rule span{color:var(--t2)}
+section.s{margin:0 0 64px;scroll-margin-top:20px}
+section.s>h2{font-size:18px;font-weight:500;margin:0 0 4px}
+section.s>p.d{color:var(--t2);margin:0 0 18px;max-width:80ch}
+h3.sh{font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);font-weight:400;margin:26px 0 10px}
+.board{border:1px solid var(--line);border-radius:var(--r-lg);padding:22px;background:var(--bg)}
+.board.alt{background:var(--bg-alt)}
+.rowx{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.col{display:flex;flex-direction:column;gap:10px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.cap{font-size:12px;color:var(--t3);margin-top:6px}
+.why{font-size:12px;color:var(--t2);margin:10px 0 0;max-width:80ch}
+.why b{color:var(--t1);font-weight:500}
+.matrix{display:grid;grid-template-columns:130px repeat(5,1fr);gap:10px 12px;align-items:center}
+.matrix .h{font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--t3)}
+
+/* ---------- Fondations ---------- */
+.sw{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.sw div{border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden;background:var(--surface)}
+.sw i{display:block;height:54px}
+.sw span{display:block;padding:7px 9px;font-size:11.5px;color:var(--t2)}
+.sw span b{display:block;color:var(--t1);font-weight:500;font-family:var(--mono);font-size:11px}
+.type-row{display:grid;grid-template-columns:150px 1fr;gap:14px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--line)}
+.type-row:last-child{border:0}
+.type-row .k{font-family:var(--mono);font-size:11px;color:var(--t3)}
+
+/* ---------- Typo de l'interface ---------- */
+.t-page{font-size:26px;font-weight:500;letter-spacing:-.015em}
+.t-sec{font-size:16px;font-weight:500}
+.t-body{font-size:13px}
+.t-small{font-size:12px;color:var(--t2)}
+.lab{font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--t2)}
+.lab.dim{color:var(--t3)}
+.num{font-size:22px;font-variant-numeric:tabular-nums}
+
+/* ---------- Boutons ---------- */
+.btn{--bg:var(--surface);--bd:var(--line-2);--fg:var(--t1);
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 11px;
+  border-radius:var(--r-sm);background:var(--bg);border:1px solid var(--bd);color:var(--fg);
+  font:500 13px/1 var(--sans);white-space:nowrap;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
+.btn:hover{--bg:var(--surface-2);--bd:var(--line-3)}
+.btn:active{--bg:var(--surface-3)}
+.btn.sm{height:26px;padding:0 9px;font-size:12px}
+.btn.lg{height:36px;padding:0 14px;font-size:14px}
+.btn.icon{width:30px;padding:0}.btn.icon.sm{width:26px}.btn.icon.lg{width:36px}
+.btn.primary{--bg:var(--brand-solid);--bd:var(--brand-edge);--fg:#fff}
+.btn.primary:hover{--bg:var(--brand-solid-h);--bd:var(--brand)}
+.btn.primary:active{--bg:#00552f}
+.btn.ghost{--bg:transparent;--bd:transparent;--fg:var(--t2)}
+.btn.ghost:hover{--bg:var(--surface-2);--fg:var(--t1)}
+.btn.danger{--bg:transparent;--bd:var(--err-line);--fg:var(--err-text)}
+.btn.danger:hover{--bg:var(--err-soft);--bd:var(--err)}
+.btn.danger-solid{--bg:var(--err-solid);--bd:var(--err);--fg:#fff}
+.btn.danger-solid:hover{--bg:var(--err-solid-h)}
+.btn.link{--bg:transparent;--bd:transparent;--fg:var(--t2);height:auto;padding:0;text-decoration:underline;text-decoration-color:var(--line-3);text-underline-offset:3px}
+.btn.link:hover{--fg:var(--t1);text-decoration-color:var(--t3)}
+.btn.f-hover{--bg:var(--surface-2);--bd:var(--line-3)}
+.btn.primary.f-hover{--bg:var(--brand-solid-h);--bd:var(--brand)}
+.btn.ghost.f-hover{--bg:var(--surface-2);--bd:transparent;--fg:var(--t1)}
+.btn.danger.f-hover{--bg:var(--err-soft);--bd:var(--err)}
+.btn.danger-solid.f-hover{--bg:var(--err-solid-h)}
+.btn.f-focus{outline:2px solid var(--brand);outline-offset:2px}
+.btn:disabled,.btn.f-dis{opacity:.45;cursor:not-allowed;pointer-events:none}
+.btn.danger-solid:disabled{opacity:1;--bg:var(--err-soft);--bd:var(--err-line);--fg:var(--err-text)}
+.btn.on{--bg:var(--surface-3);--bd:var(--line-3);--fg:var(--t1)}
+.btn.copied{--bd:var(--brand-line);--fg:var(--brand)}
+.btn kbd,.kbd{font:11px var(--mono);color:var(--t3);margin-left:2px}
+.btn.primary kbd{color:rgba(255,255,255,.7)}
+.spin{width:14px;height:14px;border-radius:50%;border:1.5px solid currentColor;border-right-color:transparent;animation:r .7s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}
+.split{display:inline-flex}.split .btn:first-child{border-radius:var(--r-sm) 0 0 var(--r-sm)}
+.split .btn:last-child{border-radius:0 var(--r-sm) var(--r-sm) 0;margin-left:-1px;width:28px;padding:0}
+.seg{display:inline-flex;padding:2px;gap:2px;background:var(--bg-alt);border:1px solid var(--line-2);border-radius:var(--r-sm)}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:var(--t2);font-size:12px;cursor:pointer}
+.seg button:hover{color:var(--t1)}
+.seg button[aria-pressed="true"]{background:var(--surface-3);color:var(--t1)}
+
+/* ---------- Champs ---------- */
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field>label{font-size:13px;color:var(--t2)}
+.help{font-size:12px;color:var(--t3)}
+.ferr{font-size:12px;color:var(--err-text);display:flex;gap:6px;align-items:center}
+.input{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;background:var(--bg-alt);border:1px solid var(--line-2);border-radius:var(--r-sm);color:var(--t1);transition:border-color .12s,box-shadow .12s;min-width:0}
+.input:hover{border-color:var(--line-3)}
+.input:focus-within,.input.f-focus{border-color:var(--brand-line);box-shadow:0 0 0 3px var(--brand-soft)}
+.input input,.input textarea{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:13px;padding:0}
+.input input::placeholder,.input textarea::placeholder{color:var(--t3)}
+.input svg{color:var(--t3)}
+.input.sm{height:26px;font-size:12px}
+.input.area{height:auto;padding:8px 10px;align-items:flex-start}
+.input.area textarea{min-height:64px;resize:vertical;font-family:var(--mono);font-size:12.5px}
+.input.bad{border-color:var(--err-line)}.input.bad:focus-within{box-shadow:0 0 0 3px var(--err-soft);border-color:var(--err)}
+.input.dis{opacity:.5;cursor:not-allowed}
+.input.ro{background:var(--surface)}
+.input .pre{color:var(--t3)}
+.input .end{margin-left:auto;display:flex;gap:4px;align-items:center}
+.select{cursor:pointer;justify-content:flex-start;white-space:nowrap}
+.select .val{color:var(--t1)}
+.select .chev{margin-left:auto;color:var(--t3)}
+
+/* ---------- Choix ---------- */
+.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--t1)}
+.box{width:16px;height:16px;border-radius:4px;border:1px solid var(--line-3);background:var(--bg-alt);display:grid;place-items:center;flex:none}
+.box.on{background:var(--t1);border-color:var(--t1);color:#111}
+.box.mid{background:var(--t1);border-color:var(--t1)}
+.box.mid::after{content:"";width:8px;height:2px;background:#111;border-radius:1px}
+.box svg{width:12px;height:12px;stroke-width:2.4}
+.rad{width:16px;height:16px;border-radius:50%;border:1px solid var(--line-3);background:var(--bg-alt);display:grid;place-items:center;flex:none}
+.rad.on::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--t1)}
+.choices{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.choice{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface);cursor:pointer}
+.choice:hover{background:var(--surface-2)}
+.choice.on{background:var(--surface-3);border-color:var(--line-3)}
+.choice b{display:block;font-weight:500}.choice small{color:var(--t2);font-size:12px}
+.sw-t{width:30px;height:18px;border-radius:var(--r-pill);background:var(--surface-3);border:1px solid var(--line-3);position:relative;cursor:pointer;flex:none;padding:0}
+.sw-t::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--t2);transition:transform .15s}
+.sw-t[aria-checked="true"]{background:var(--brand-solid);border-color:var(--brand-edge)}
+.sw-t[aria-checked="true"]::after{transform:translateX(12px);background:#fff}
+
+/* ---------- Badges ---------- */
+.tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid var(--line-3);border-radius:var(--r-sm);font:10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--t2)}
+.tag.new{color:var(--brand);border-color:var(--brand-line);background:var(--brand-soft);border-radius:var(--r-pill)}
+.tag.prod{color:var(--warn);border-color:var(--warn-line);background:var(--warn-soft);border-radius:var(--r-pill)}
+.tag.round{border-radius:var(--r-pill)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:var(--r-pill);font-size:12px;font-weight:500}
+.pill i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--brand);background:var(--brand-soft)}
+.pill.warn{color:var(--warn);background:var(--warn-soft)}
+.pill.err{color:var(--err-text);background:var(--err-soft)}
+.pill.mute{color:var(--t3);background:var(--surface-2)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--brand);display:inline-block}
+.dot.warn{background:var(--warn)}.dot.err{background:var(--err)}.dot.off{background:var(--t4)}
+.count{min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);background:var(--surface-3);color:var(--t2);font-size:11px;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums}
+.kbdk{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border:1px solid var(--line-2);border-radius:4px;background:var(--surface);font:11px var(--mono);color:var(--t2)}
+
+/* ---------- Coque ---------- */
+.app{border:1px solid var(--line-2);border-radius:var(--r-lg);overflow:hidden;background:var(--bg)}
+.top{height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg-alt);border-bottom:1px solid var(--line)}
+.crumb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 6px;border-radius:var(--r-sm);color:var(--t1);cursor:pointer}
+.crumb:hover{background:var(--surface-2)}
+.crumb .up{color:var(--t3)}
+.slash{color:var(--line-3);font-size:16px}
+.logo{width:20px;height:20px;border-radius:5px;background:var(--brand);display:grid;place-items:center;color:#04130c;font-weight:800;font-size:12px}
+.searchbtn{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface);color:var(--t3);min-width:190px;cursor:pointer}
+.searchbtn:hover{border-color:var(--line-3);color:var(--t2)}
+.searchbtn .kbd{margin-left:auto}
+.avatar{width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#3a3a3a,#262626);border:1px solid var(--line-3);display:grid;place-items:center;font-size:11px;color:var(--t2)}
+.frame{display:flex;min-height:420px}
+.side{width:200px;flex:none;background:var(--bg-alt);border-right:1px solid var(--line);padding:8px;display:flex;flex-direction:column}
+.side.coll{width:50px;padding:8px 6px}
+.nav{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:var(--r-sm);color:var(--t2);cursor:pointer;text-decoration:none}
+.nav:hover{background:var(--surface-2);color:var(--t1)}
+.nav.on{background:var(--surface-3);color:var(--t1)}
+.nav .tag{margin-left:auto}
+.side.coll .nav{justify-content:center;padding:0}
+.side hr{border:0;height:1px;background:var(--line);margin:6px 4px}
+.side .foot{margin-top:auto}
+.panel2{width:250px;flex:none;background:var(--bg-alt);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.panel2-h{height:44px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--line);font-size:14px}
+.panel2-b{padding:12px;display:flex;flex-direction:column;gap:8px}
+.litem{display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;border-radius:var(--r-sm);color:var(--t2);cursor:pointer}
+.litem:hover{background:var(--surface-2);color:var(--t1)}
+.litem.on{background:var(--surface-3);color:var(--t1)}
+.litem .more{margin-left:auto;opacity:0;color:var(--t3)}
+.litem:hover .more,.litem.on .more{opacity:1}
+.litem svg{color:var(--t3)}
+.grp-h{display:flex;align-items:center;gap:6px;height:28px;padding:0 6px;font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--t3);cursor:pointer}
+.grp-h:hover{color:var(--t2)}
+.content{flex:1;min-width:0;padding:28px 32px}
+
+/* ---------- Onglets ---------- */
+.tabs{display:flex;gap:2px;align-items:center}
+.tab{height:28px;padding:0 10px;border-radius:var(--r-sm);color:var(--t2);display:inline-flex;align-items:center;gap:6px;cursor:pointer;border:0;background:transparent}
+.tab:hover{color:var(--t1);background:var(--surface-2)}
+.tab[aria-selected="true"]{background:var(--surface-3);color:var(--t1)}
+.ftabs{display:flex;height:40px;background:var(--bg-alt);border-bottom:1px solid var(--line)}
+.ftab{display:flex;align-items:center;gap:8px;padding:0 14px;color:var(--t3);border-right:1px solid var(--line);cursor:pointer;min-width:0;font-style:normal}
+.ftab:hover{color:var(--t2);background:var(--surface)}
+.ftab[aria-selected="true"]{background:var(--bg);color:var(--t1)}
+.ftab .x{opacity:0;color:var(--t3);margin-left:6px}
+.ftab:hover .x,.ftab[aria-selected="true"] .x{opacity:1}
+.ftab.preview{font-style:italic}
+
+/* ---------- Surfaces ---------- */
+.card{border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface)}
+.card-b{padding:14px 16px}
+.card-h{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.card-h .t{font-weight:500}
+.card-f{display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:var(--bg-alt);border-radius:0 0 var(--r-md) var(--r-md)}
+.card.click{cursor:pointer;transition:background-color .12s,border-color .12s}
+.card.click:hover{background:var(--surface-2);border-color:var(--line-3)}
+.fact{display:flex;gap:14px;align-items:center}
+.ictile{width:44px;height:44px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--bg-alt);display:grid;place-items:center;color:var(--t2);flex:none}
+.ictile.brand{color:var(--brand);background:var(--brand-soft);border-color:var(--brand-line)}
+.ictile.sm{width:32px;height:32px;border-radius:var(--r-sm)}
+.empty{border:1px dashed var(--line-3);border-radius:var(--r-md);padding:26px;text-align:center;color:var(--t2);display:flex;flex-direction:column;align-items:center;gap:4px}
+.empty svg{color:var(--t3);margin-bottom:6px}
+.empty b{color:var(--t1);font-weight:500}
+.dots{background-image:radial-gradient(var(--line-2) 1px,transparent 1px);background-size:14px 14px}
+.callout{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--r-md);border:1px solid var(--line-2);background:var(--surface)}
+.callout b{display:block;font-weight:500}.callout span{color:var(--t2)}
+.callout.warn{background:var(--warn-soft);border-color:transparent}.callout.warn>svg{color:var(--warn)}
+.callout.err{background:var(--err-soft);border-color:transparent}.callout.err>svg{color:var(--err-text)}
+.callout.ok{background:var(--brand-soft);border-color:transparent}.callout.ok>svg{color:var(--brand)}
+.callout.info>svg{color:var(--t2)}
+.callout .act{margin-left:auto;display:flex;gap:6px}
+.toast{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--r-md);background:var(--overlay);border:1px solid var(--line-2);box-shadow:var(--sh-pop);width:340px}
+.toast svg{color:var(--brand)}
+.stat .num{margin:4px 0 0}
+.legend{display:flex;gap:14px}.legend span{display:inline-flex;align-items:center;gap:6px}
+
+/* ---------- Menus ---------- */
+.menu{width:240px;padding:4px;background:var(--overlay);border:1px solid var(--line-2);border-radius:var(--r-md);box-shadow:var(--sh-pop)}
+.mi{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:4px;color:var(--t1);cursor:pointer}
+.mi svg{color:var(--t3)}
+.mi:hover,.mi.hov{background:var(--surface-3)}
+.mi.cur{background:var(--surface-2)}
+.mi .kbd{margin-left:auto}
+.mi .ck{margin-left:auto;color:var(--t1)}
+.mi.danger{color:var(--err-text)}.mi.danger svg{color:var(--err-text)}
+.mi.danger:hover{background:var(--err-soft)}
+.mi.dis{color:var(--t4);cursor:not-allowed}.mi.dis:hover{background:none}
+.msep{height:1px;background:var(--line);margin:4px -4px}
+.mlab{padding:6px 8px 2px;font:10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--t3)}
+.palette{width:560px;background:var(--overlay);border:1px solid var(--line-2);border-radius:var(--r-lg);box-shadow:var(--sh-dlg);overflow:hidden}
+.palette .pin{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
+.palette .pin input{flex:1;background:none;border:0;outline:0;color:var(--t1);font-size:15px}
+.palette .pl{padding:6px}
+.palette .pf{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--line);color:var(--t3);font-size:12px}
+.tip{display:inline-block;padding:5px 8px;border-radius:var(--r-sm);background:var(--surface-3);border:1px solid var(--line-3);font-size:12px;box-shadow:var(--sh-pop)}
+
+/* ---------- Fenêtres ---------- */
+.veil{background:var(--veil);border-radius:var(--r-lg);padding:36px;display:grid;place-items:center}
+.dlg{width:460px;max-width:100%;background:var(--overlay);border:1px solid var(--line-2);border-radius:var(--r-lg);box-shadow:var(--sh-dlg)}
+.dlg-h{display:flex;align-items:flex-start;gap:12px;padding:16px 18px 0}
+.dlg-h .t{font-size:15px;font-weight:500;margin:0}
+.dlg-h p{margin:2px 0 0;color:var(--t2)}
+.dlg-h .x{margin-left:auto}
+.dlg-b{padding:14px 18px 18px;display:flex;flex-direction:column;gap:12px}
+.dlg-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:var(--bg-alt);border-radius:0 0 var(--r-lg) var(--r-lg)}
+.lose{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.lose li{display:flex;gap:8px;align-items:center;color:var(--t2)}.lose svg{color:var(--err-text)}
+.sheet-wrap{position:relative;height:420px;border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--line-2);background:var(--bg)}
+.sheet-wrap .veil2{position:absolute;inset:0;background:var(--veil)}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:440px;background:var(--overlay);border-left:1px solid var(--line-2);box-shadow:var(--sh-dlg);display:flex;flex-direction:column}
+.sheet-h{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--line)}
+.sheet-h .t{font-weight:500;font-size:14px}
+.sheet-b{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.sheet-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);background:var(--bg-alt)}
+.steps{display:flex;align-items:center;gap:10px;list-style:none;margin:0;padding:0}
+.steps li{display:flex;align-items:center;gap:8px;color:var(--t3)}
+.steps li+li::before{content:"";width:28px;height:1px;background:var(--line-3)}
+.steps b{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line-3);font-size:11px;font-weight:500}
+.steps .on{color:var(--t1)}.steps .on b{background:var(--surface-3);border-color:var(--t3)}
+.steps .done{color:var(--t2)}.steps .done b{background:var(--brand-soft);border-color:transparent;color:var(--brand)}
+
+/* ---------- Données ---------- */
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{text-align:left;font:10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--t3);font-weight:400;padding:8px 12px;border-bottom:1px solid var(--line)}
+.tbl td{padding:9px 12px;border-bottom:1px solid var(--line);color:var(--t1)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover td{background:var(--surface)}
+.tbl th.n,.tbl td.n{text-align:right;font-variant-numeric:tabular-nums}
+.tbl td.m{font-family:var(--mono);font-size:12px;color:var(--t2)}
+.grid{border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden;background:var(--bg)}
+.gbar{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg-alt)}
+.gbar .filter{flex:1;display:flex;align-items:center;gap:8px;color:var(--t3)}
+.gt{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.gt th{height:34px;padding:0 10px;text-align:left;font-weight:500;border-right:1px solid var(--line);border-bottom:1px solid var(--line-2);background:var(--bg-alt);white-space:nowrap;overflow:hidden}
+.gt th .ty{color:var(--t3);font-weight:400;margin-left:6px;font-family:var(--mono);font-size:11px}
+.gt th .pk{color:#e5c07b;margin-right:4px;vertical-align:-3px}
+.gt td{height:32px;padding:0 10px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gt tr:hover td{background:var(--surface)}
+.gt tr.sel td{background:var(--surface-2)}
+.gt td.null{color:var(--t4)}
+.gt td.cb,.gt th.cb{width:40px;text-align:center;padding:0}
+.gt td.edit{box-shadow:inset 0 0 0 1px var(--line-3);background:var(--surface-2)}
+.gt td.dirty{background:var(--warn-soft)}
+.gfoot{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid var(--line);background:var(--bg-alt);color:var(--t2)}
+.selbar{display:flex;align-items:center;gap:10px;padding:6px 10px;background:var(--surface-2);border-bottom:1px solid var(--line)}
+.code{position:relative;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--bg-alt);font:12.5px/1.6 var(--mono);overflow:hidden}
+.code pre{margin:0;padding:12px 14px;overflow:auto}
+.code .cp{position:absolute;top:8px;right:8px}
+.code-h{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-bottom:1px solid var(--line);font-family:var(--sans);color:var(--t2);font-size:12px}
+.sy-k{color:#c3a6ff}.sy-s{color:#e0b97a}.sy-n{color:#8fb8ff}.sy-c{color:var(--t3)}
+.editor{display:grid;grid-template-columns:44px 1fr;border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden;font:13px/1.7 var(--mono);background:var(--bg)}
+.editor .ln{background:var(--bg);color:var(--t4);text-align:right;padding:10px 10px 10px 0;border-right:1px solid var(--line)}
+.editor .src{padding:10px 14px}
+.editor .bad{background:var(--err-soft);text-decoration:underline wavy var(--err) 1px;text-underline-offset:4px}
+.bar{height:6px;border-radius:var(--r-pill);background:var(--surface-3);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--t2);border-radius:inherit}
+.bar.warn i{background:var(--warn)}.bar.err i{background:var(--err)}
+.skel{height:12px;border-radius:4px;background:linear-gradient(90deg,var(--surface) 0%,var(--surface-2) 50%,var(--surface) 100%);background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.kv{display:grid;grid-template-columns:140px 1fr auto;gap:0;border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden}
+.kv>*{padding:9px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center}
+.kv>*:nth-last-child(-n+3){border-bottom:0}
+.kv .kk{color:var(--t2);background:var(--bg-alt)}
+.kv .vv{font-family:var(--mono);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+ <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+ <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></symbol>
+ <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h4"/></symbol>
+ <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+ <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></symbol>
+ <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></symbol>
+ <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a6 6 0 0 0-4-5.6"/></symbol>
+ <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+ <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M7 6.5h.01M7 17.5h.01"/></symbol>
+ <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3-3"/></symbol>
+ <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+ <symbol id="i-chevr" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+ <symbol id="i-chevl" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+ <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></symbol>
+ <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+ <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+ <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+ <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+ <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+ <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol>
+ <symbol id="i-sort" viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></symbol>
+ <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M4 13a8 8 0 0 0 14.6 4.5L21 15M3 4v5h5M21 20v-5h-5"/></symbol>
+ <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+ <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+ <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20zM12 10v4M12 17h.01"/></symbol>
+ <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+ <symbol id="i-okc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+ <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M15 8l2 2"/></symbol>
+ <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 10l-2 2 2 2"/></symbol>
+ <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/></symbol>
+ <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></symbol>
+ <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+ <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+ <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+</svg>
+
+<div class="ds">
+<nav class="ds-toc">
+  <b>Système de design</b>
+  <a href="#principes">Principes</a><a href="#couleurs">Couleurs</a><a href="#typo">Typographie</a><a href="#formes">Formes, ombres, icônes</a>
+  <a href="#boutons">Boutons</a><a href="#champs">Champs</a><a href="#choix">Cases, radios, interrupteurs</a><a href="#badges">Badges et états</a>
+  <a href="#coque">Coque de l'application</a><a href="#onglets">Onglets</a><a href="#surfaces">Cartes et surfaces</a><a href="#retours">Messages et retours</a>
+  <a href="#menus">Menus, palette, infobulle</a><a href="#fenetres">Fenêtres et panneaux</a><a href="#donnees">Tableaux et grille</a><a href="#code">Code et SQL</a><a href="#ecran">Écran assemblé</a>
+</nav>
+
+<main class="ds-main">
+<h1>Système de design de la console</h1>
+<p class="lead">La référence commune avant de réécrire la console avec Tailwind. Chaque bloc ci-dessous deviendra un composant React dans <code>web/src/ui/</code>, et chaque couleur un jeton Tailwind. Les éléments sont interactifs : survole, clique, tabule.</p>
+
+<div class="rules" id="principes">
+  <div class="rule"><b>Plat</b><span>Tout tient par des filets d'1 px. Les ombres sont réservées à ce qui flotte : menus, fenêtres, panneaux.</span></div>
+  <div class="rule"><b>L'actif se lit au fond</b><span>Élément choisi = fond plus clair et texte blanc. Jamais de trait ou de liseré de couleur, nulle part.</span></div>
+  <div class="rule"><b>Le vert est rare</b><span>Il sert à l'action principale (une par zone) et à l'état « sain ». Rien d'autre.</span></div>
+  <div class="rule"><b>Monospace pour le technique</b><span>Code, SQL, cellules de la grille, adresses. Et les petits libellés en capitales espacées.</span></div>
+  <div class="rule"><b>Gris neutres</b><span>Pas de teinte bleutée : six niveaux de gris, du plus sombre (barres) au plus clair (actif).</span></div>
+  <div class="rule"><b>13 px par défaut</b><span>Corps de texte à 13 px, contrôles de 30 px de haut. Dense comme un outil, sans être serré.</span></div>
+</div>
+
+<!-- ================= COULEURS ================= -->
+<section class="s" id="couleurs"><h2>Couleurs</h2>
+<p class="d">Les noms deviennent des classes Tailwind (<code>bg-surface-2</code>, <code>text-t2</code>, <code>border-line-2</code>…). Aucune couleur écrite en dur dans les composants.</p>
+<h3 class="sh">Surfaces</h3>
+<div class="sw">
+  <div><i style="background:#161616"></i><span><b>bg-alt</b>En-tête, barres</span></div>
+  <div><i style="background:#1a1a1a"></i><span><b>bg</b>Contenu</span></div>
+  <div><i style="background:#1f1f1f"></i><span><b>surface</b>Cartes, contrôles</span></div>
+  <div><i style="background:#262626"></i><span><b>surface-2</b>Survol</span></div>
+  <div><i style="background:#2e2e2e"></i><span><b>surface-3</b>Actif, choisi</span></div>
+  <div><i style="background:#212121"></i><span><b>overlay</b>Menus, fenêtres</span></div>
+</div>
+<h3 class="sh">Filets et texte</h3>
+<div class="sw">
+  <div><i style="background:#1a1a1a;box-shadow:inset 0 -4px 0 #262626"></i><span><b>line</b>Séparateurs</span></div>
+  <div><i style="background:#1a1a1a;box-shadow:inset 0 -4px 0 #313131"></i><span><b>line-2</b>Bords</span></div>
+  <div><i style="background:#1a1a1a;box-shadow:inset 0 -4px 0 #424242"></i><span><b>line-3</b>Survol</span></div>
+  <div><i style="background:#1a1a1a;display:grid;place-items:center;color:#ededed;font-size:20px">Aa</i><span><b>t1 #ededed</b>Principal</span></div>
+  <div><i style="background:#1a1a1a;display:grid;place-items:center;color:#b4b4b4;font-size:20px">Aa</i><span><b>t2 #b4b4b4</b>Secondaire</span></div>
+  <div><i style="background:#1a1a1a;display:grid;place-items:center;color:#8f8f8f;font-size:20px">Aa</i><span><b>t3 #8f8f8f</b>Discret (5,3:1)</span></div>
+</div>
+<h3 class="sh">Couleurs de sens</h3>
+<div class="sw">
+  <div><i style="background:#3ecf8e"></i><span><b>brand</b>Sain, texte vert</span></div>
+  <div><i style="background:#006239;box-shadow:inset 0 0 0 1px #1a9a63"></i><span><b>brand-solid</b>Bouton principal</span></div>
+  <div><i style="background:#f5a524"></i><span><b>warn</b>À surveiller</span></div>
+  <div><i style="background:#e5484d"></i><span><b>err</b>Panne, danger</span></div>
+  <div><i style="background:#b8262b"></i><span><b>err-solid</b>Supprimer</span></div>
+  <div><i style="background:#8fb8ff"></i><span><b>info</b>Code seulement</span></div>
+</div>
+<p class="why">Chaque couleur de sens a une version douce (<code>-soft</code>, fond à 10 %) et un contour (<code>-line</code>, 35 %) pour les pastilles, les bandeaux et les boutons de danger.</p>
+</section>
+
+<!-- ================= TYPO ================= -->
+<section class="s" id="typo"><h2>Typographie</h2>
+<p class="d">Police du système (San Francisco, Inter, Segoe). Deux graisses seulement : 400 et 500. Les chiffres sont à chasse fixe dans les tableaux et les mesures.</p>
+<div class="board">
+  <div class="type-row"><span class="sy-k">page · 26/500</span><span class="t-page">boutique</span></div>
+  <div class="type-row"><span class="sy-k">section · 16/500</span><span class="t-sec">Requêtes lentes</span></div>
+  <div class="type-row"><span class="sy-k">corps · 13/400</span><span class="t-body">Le collecteur relève l'activité de la base toutes les 10 secondes.</span></div>
+  <div class="type-row"><span class="sy-k">petit · 12/400 · t2</span><span class="t-small">Dernière mesure il y a 4 s</span></div>
+  <div class="type-row"><span class="sy-k">libellé · 11 mono caps</span><span class="lab">Dernière sauvegarde</span></div>
+  <div class="type-row"><span class="sy-k">mesure · 22 tabulaire</span><span class="num">1 284</span></div>
+  <div class="type-row"><span class="sy-k">code · 12.5 mono</span><span class="mono">postgres://app@db.exemple.fr:6432/boutique</span></div>
+</div>
+</section>
+
+<!-- ================= FORMES ================= -->
+<section class="s" id="formes"><h2>Formes, ombres, icônes</h2>
+<div class="g3">
+  <div class="board"><h3 class="sh" style="margin-top:0">Arrondis</h3>
+    <div class="rowx"><div style="width:54px;height:40px;border:1px solid var(--line-3);border-radius:4px"></div><div style="width:54px;height:40px;border:1px solid var(--line-3);border-radius:6px"></div><div style="width:54px;height:40px;border:1px solid var(--line-3);border-radius:8px"></div><div style="width:54px;height:40px;border:1px solid var(--line-3);border-radius:12px"></div></div>
+    <p class="cap">4 cases et éléments de menu · 6 contrôles · 8 cartes · 12 fenêtres</p></div>
+  <div class="board"><h3 class="sh" style="margin-top:0">Ombres</h3>
+    <div class="rowx" style="gap:18px"><div style="width:70px;height:40px;border-radius:8px;background:var(--surface);border:1px solid var(--line-2)"></div><div style="width:70px;height:40px;border-radius:8px;background:var(--overlay);border:1px solid var(--line-2);box-shadow:var(--sh-pop)"></div><div style="width:70px;height:40px;border-radius:8px;background:var(--overlay);border:1px solid var(--line-2);box-shadow:var(--sh-dlg)"></div></div>
+    <p class="cap">aucune (posé) · pop (menu, infobulle) · dlg (fenêtre, panneau)</p></div>
+  <div class="board"><h3 class="sh" style="margin-top:0">Icônes (Lucide, 16 px, trait 1,5)</h3>
+    <div class="rowx" style="color:var(--t2);gap:14px">
+      <svg class="i"><use href="#i-home"/></svg><svg class="i"><use href="#i-table"/></svg><svg class="i"><use href="#i-term"/></svg><svg class="i"><use href="#i-pulse"/></svg><svg class="i"><use href="#i-archive"/></svg><svg class="i"><use href="#i-plug"/></svg><svg class="i"><use href="#i-users"/></svg><svg class="i"><use href="#i-cog"/></svg><svg class="i"><use href="#i-server"/></svg><svg class="i"><use href="#i-db"/></svg><svg class="i"><use href="#i-bell"/></svg><svg class="i"><use href="#i-box"/></svg></div>
+    <p class="cap">Gris t2 au repos, t1 au survol. Jamais colorées, sauf dans une pastille d'état.</p></div>
+</div>
+</section>
+
+<!-- ================= BOUTONS ================= -->
+<section class="s" id="boutons"><h2>Boutons</h2>
+<p class="d">Six rôles, trois tailles. Un seul bouton principal par zone. Le danger « contour » ouvre une confirmation ; le danger « plein » détruit, et n'apparaît que dans la confirmation.</p>
+<div class="board">
+  <div class="matrix">
+    <span></span><span class="h">Repos</span><span class="h">Survol</span><span class="h">Focus clavier</span><span class="h">Désactivé</span><span class="h">Chargement</span>
+    <span class="h">Principal</span><button class="btn primary">Créer la base</button><button class="btn primary f-hover">Créer la base</button><button class="btn primary f-focus">Créer la base</button><button class="btn primary" disabled>Créer la base</button><button class="btn primary"><span class="spin"></span>Création…</button>
+    <span class="h">Secondaire</span><button class="btn">Annuler</button><button class="btn f-hover">Annuler</button><button class="btn f-focus">Annuler</button><button class="btn" disabled>Annuler</button><button class="btn"><span class="spin"></span>Export…</button>
+    <span class="h">Discret</span><button class="btn ghost">Voir tout</button><button class="btn ghost f-hover">Voir tout</button><button class="btn ghost f-focus">Voir tout</button><button class="btn ghost" disabled>Voir tout</button><button class="btn ghost"><span class="spin"></span>Chargement</button>
+    <span class="h">Danger</span><button class="btn danger">Supprimer…</button><button class="btn danger f-hover">Supprimer…</button><button class="btn danger f-focus">Supprimer…</button><button class="btn danger" disabled>Supprimer…</button><button class="btn danger"><span class="spin"></span>Suppression</button>
+    <span class="h">Danger plein</span><button class="btn danger-solid">Supprimer boutique</button><button class="btn danger-solid f-hover">Supprimer boutique</button><button class="btn danger-solid f-focus">Supprimer boutique</button><button class="btn danger-solid" disabled>Tapez « boutique »</button><button class="btn danger-solid"><span class="spin"></span>Suppression…</button>
+    <span class="h">Lien</span><button class="btn link">Lire la doc</button><button class="btn link" style="--fg:var(--t1);text-decoration-color:var(--t3)">Lire la doc</button><button class="btn link f-focus">Lire la doc</button><button class="btn link" disabled>Lire la doc</button><span></span>
+  </div>
+  <p class="why"><b>Danger plein désactivé</b> : il reste lisible et dit ce qui manque (« Tapez « boutique » ») au lieu de simplement s'estomper.</p>
+
+  <h3 class="sh">Tailles</h3>
+  <div class="rowx"><button class="btn sm">Petit 26</button><button class="btn">Moyen 30</button><button class="btn lg">Grand 36</button>
+    <span style="width:20px"></span><button class="btn primary sm"><svg class="i s14"><use href="#i-plus"/></svg>Insérer</button><button class="btn primary"><svg class="i"><use href="#i-plus"/></svg>Nouvelle base</button><button class="btn primary lg">Se connecter</button></div>
+
+  <h3 class="sh">Avec icône, raccourci, seule icône</h3>
+  <div class="rowx">
+    <button class="btn"><svg class="i"><use href="#i-plus"/></svg>Nouvelle table</button>
+    <button class="btn primary"><svg class="i s14"><use href="#i-play"/></svg>Exécuter <kbd>⌘↵</kbd></button>
+    <button class="btn">Enregistrer <kbd>⌘S</kbd></button>
+    <button class="btn icon" aria-label="Rafraîchir"><svg class="i"><use href="#i-refresh"/></svg></button>
+    <button class="btn icon ghost" aria-label="Plus d'actions"><svg class="i"><use href="#i-more"/></svg></button>
+    <button class="btn icon sm" aria-label="Filtrer"><svg class="i s14"><use href="#i-filter"/></svg></button>
+    <button class="btn ghost"><svg class="i"><use href="#i-sort"/></svg>Trier</button>
+  </div>
+
+  <h3 class="sh">Groupes, bascule, copie</h3>
+  <div class="rowx">
+    <span class="split"><button class="btn">Copier</button><button class="btn" aria-label="Autres formats"><svg class="i s14"><use href="#i-chev"/></svg></button></span>
+    <span class="seg" role="group"><button aria-pressed="false" onclick="seg(this)">1 h</button><button aria-pressed="true" onclick="seg(this)">24 h</button><button aria-pressed="false" onclick="seg(this)">7 j</button></span>
+    <button class="btn on"><svg class="i"><use href="#i-filter"/></svg>Filtres <span class="count">2</span></button>
+    <button class="btn copied"><svg class="i"><use href="#i-check"/></svg>Copié</button>
+    <button class="btn" onclick="copied(this)"><svg class="i"><use href="#i-copy"/></svg><span>Copier l'URL</span></button>
+  </div>
+  <p class="why"><b>Bascule active</b> (« Filtres ») : fond <code>surface-3</code>, bord neutre. <b>Copié</b> : le seul cas où un bouton prend un contour vert, pendant 1,5 s, parce que ce n'est pas un état choisi mais une confirmation.</p>
+</div>
+</section>
+
+<!-- ================= CHAMPS ================= -->
+<section class="s" id="champs"><h2>Champs</h2>
+<p class="d">Champs en creux (fond <code>bg-alt</code>, plus sombre que la carte). Au focus : contour vert léger et halo. Libellé au-dessus, aide ou erreur en dessous.</p>
+<div class="board">
+<div class="g3">
+  <div class="field"><label>Nom de la base</label><div class="input"><input placeholder="boutique"></div><span class="help">Minuscules, chiffres et tirets.</span></div>
+  <div class="field"><label>Nom de la base</label><div class="input f-focus"><input value="boutique"></div><span class="help">Au focus.</span></div>
+  <div class="field"><label>Nom de la base</label><div class="input bad"><input value="Boutique!"></div><span class="ferr"><svg class="i s14"><use href="#i-alert"/></svg>Seulement a-z, 0-9 et « - ».</span></div>
+
+  <div class="field"><label>Recherche</label><div class="input"><svg class="i"><use href="#i-search"/></svg><input placeholder="Rechercher une table…"><span class="end"><span class="kbdk">/</span></span></div></div>
+  <div class="field"><label>Schéma (sélecteur)</label><div class="input select" tabindex="0"><span class="pre">schéma</span><span class="val">public</span><svg class="i chev"><use href="#i-chev"/></svg></div><span class="help">Préfixe discret, valeur en blanc.</span></div>
+  <div class="field"><label>Mot de passe</label><div class="input"><input type="password" value="motdepasse"><span class="end"><button class="btn icon sm ghost" aria-label="Afficher"><svg class="i s14"><use href="#i-eye"/></svg></button></span></div></div>
+
+  <div class="field"><label>Lecture seule, à copier</label><div class="input ro"><input class="mono" readonly value="db.exemple.fr:6432/boutique" style="font-family:var(--mono);font-size:12px"><span class="end"><button class="btn icon sm ghost" aria-label="Copier"><svg class="i s14"><use href="#i-copy"/></svg></button></span></div></div>
+  <div class="field"><label>Désactivé</label><div class="input dis"><input disabled value="postgres"></div><span class="help">Rôle propriétaire, non modifiable.</span></div>
+  <div class="field"><label>Nombre, avec unité</label><div class="input"><input value="500"><span class="end pre">ms</span></div></div>
+</div>
+<div class="g2" style="margin-top:16px">
+  <div class="field"><label>Valeur (texte long, JSON)</label><div class="input area"><textarea>{ "plan": "pro", "seats": 12 }</textarea></div></div>
+  <div class="field"><label>Petite taille (barre d'outils, filtres)</label>
+    <div class="rowx"><div class="input sm" style="width:120px"><span class="pre">colonne</span><span class="val">email</span></div><div class="input sm" style="width:70px"><span class="val">contient</span></div><div class="input sm" style="flex:1"><input placeholder="valeur"></div><button class="btn icon sm ghost" aria-label="Retirer"><svg class="i s14"><use href="#i-x"/></svg></button></div></div>
+</div>
+</div>
+</section>
+
+<!-- ================= CHOIX ================= -->
+<section class="s" id="choix"><h2>Cases, radios, interrupteurs</h2>
+<p class="d">Cochés en blanc, pas en vert : cocher une case n'est pas une action principale. Seul l'interrupteur allumé est vert, parce qu'il dit « actif ».</p>
+<div class="board">
+  <div class="rowx" style="gap:22px">
+    <label class="chk"><span class="box"></span>Non cochée</label>
+    <label class="chk"><span class="box on"><svg class="i"><use href="#i-check"/></svg></span>Cochée</label>
+    <label class="chk"><span class="box mid"></span>Partielle</label>
+    <label class="chk" style="color:var(--t4)"><span class="box" style="opacity:.5"></span>Désactivée</label>
+    <span style="width:16px"></span>
+    <label class="chk"><span class="rad"></span>Lecture</label>
+    <label class="chk"><span class="rad on"></span>Lecture et écriture</label>
+    <span style="width:16px"></span>
+    <label class="chk"><button class="sw-t" role="switch" aria-checked="true" onclick="sw(this)"></button>Alertes par e-mail</label>
+    <label class="chk"><button class="sw-t" role="switch" aria-checked="false" onclick="sw(this)"></button>Webhook</label>
+  </div>
+  <h3 class="sh">Cartes de choix (nouvelle base, rôle d'un compte)</h3>
+  <div class="choices">
+    <div class="choice" onclick="pick(this)"><span class="rad"></span><div><b>Lecture seule</b><small>Pour un outil d'analyse ou un tableau de bord.</small></div></div>
+    <div class="choice on" onclick="pick(this)"><span class="rad on"></span><div><b>Application</b><small>Lire et écrire les données, sans toucher au schéma.</small></div></div>
+    <div class="choice" onclick="pick(this)"><span class="rad"></span><div><b>Migrations</b><small>Tout, y compris créer et modifier les tables.</small></div></div>
+  </div>
+  <h3 class="sh">Droits par table (grille de cases)</h3>
+  <table class="tbl" style="max-width:560px">
+    <thead><tr><th>Table</th><th>Lire</th><th>Ajouter</th><th>Modifier</th><th>Supprimer</th></tr></thead>
+    <tbody>
+      <tr><td class="m">orders</td><td><span class="box on"><svg class="i"><use href="#i-check"/></svg></span></td><td><span class="box on"><svg class="i"><use href="#i-check"/></svg></span></td><td><span class="box on"><svg class="i"><use href="#i-check"/></svg></span></td><td><span class="box"></span></td></tr>
+      <tr><td class="m">users</td><td><span class="box on"><svg class="i"><use href="#i-check"/></svg></span></td><td><span class="box"></span></td><td><span class="box"></span></td><td><span class="box"></span></td></tr>
+    </tbody></table>
+</div>
+</section>
+
+<!-- ================= BADGES ================= -->
+<section class="s" id="badges"><h2>Badges et états</h2>
+<div class="board">
+  <h3 class="sh" style="margin-top:0">Étiquettes (capitales monospace)</h3>
+  <div class="rowx"><span class="tag">gratuit</span><span class="tag round">pro</span><span class="tag new">nouveau</span><span class="tag prod">production</span><span class="tag">postgres 17</span><span class="tag">varchar</span></div>
+  <h3 class="sh">Pastilles d'état</h3>
+  <div class="rowx"><span class="pill ok"><i></i>En bonne santé</span><span class="pill warn"><i></i>Disque à 82 %</span><span class="pill err"><i></i>Arrêtée</span><span class="pill mute">Rien à signaler</span></div>
+  <h3 class="sh">Points, compteurs, touches</h3>
+  <div class="rowx" style="gap:18px"><span class="rowx" style="gap:6px"><span class="dot"></span>actif</span><span class="rowx" style="gap:6px"><span class="dot warn"></span>lent</span><span class="rowx" style="gap:6px"><span class="dot err"></span>en panne</span><span class="rowx" style="gap:6px"><span class="dot off"></span>arrêté</span>
+    <span class="count">3</span><span class="count">128</span><span class="rowx" style="gap:4px"><span class="kbdk">⌘</span><span class="kbdk">K</span></span><span class="rowx" style="gap:4px"><span class="kbdk">Échap</span></span></div>
+</div>
+</section>
+
+<!-- ================= COQUE ================= -->
+<section class="s" id="coque"><h2>Coque de l'application</h2>
+<p class="d">En-tête de 44 px avec un fil d'Ariane. Chaque morceau est un sélecteur (flèches haut-bas). La barre latérale a des groupes séparés par des filets, sans titres. Elle se replie en icônes seules.</p>
+<div class="app">
+  <div class="top">
+    <span class="logo">B</span><span class="slash">/</span>
+    <span class="crumb"><svg class="i"><use href="#i-server"/></svg>vps-prod<span class="tag round">v0.9</span><svg class="i s14 up"><use href="#i-updown"/></svg></span><span class="slash">/</span>
+    <span class="crumb"><svg class="i"><use href="#i-db"/></svg>boutique<span class="tag prod">production</span><svg class="i s14 up"><use href="#i-updown"/></svg></span>
+    <button class="btn sm" style="margin-left:6px"><svg class="i s14"><use href="#i-plug"/></svg>Connect</button>
+    <span style="flex:1"></span>
+    <span class="searchbtn"><svg class="i"><use href="#i-search"/></svg>Rechercher…<span class="kbd">⌘K</span></span>
+    <button class="btn icon sm ghost" aria-label="Alertes"><svg class="i s14"><use href="#i-bell"/></svg></button>
+    <span class="avatar">TV</span>
+  </div>
+  <div class="frame">
+    <div class="side">
+      <a class="nav on"><svg class="i"><use href="#i-home"/></svg>Accueil</a>
+      <a class="nav"><svg class="i"><use href="#i-table"/></svg>Tables</a>
+      <a class="nav"><svg class="i"><use href="#i-term"/></svg>SQL</a>
+      <hr>
+      <a class="nav"><svg class="i"><use href="#i-pulse"/></svg>Santé</a>
+      <a class="nav"><svg class="i"><use href="#i-archive"/></svg>Sauvegardes<span class="tag new">nouveau</span></a>
+      <hr>
+      <a class="nav"><svg class="i"><use href="#i-plug"/></svg>Connexion</a>
+      <a class="nav"><svg class="i"><use href="#i-users"/></svg>Comptes</a>
+      <a class="nav"><svg class="i"><use href="#i-cog"/></svg>Réglages</a>
+      <div class="foot"><a class="nav" aria-label="Replier la barre"><svg class="i"><use href="#i-panel"/></svg>Replier</a></div>
+    </div>
+    <div class="side coll">
+      <a class="nav"><svg class="i"><use href="#i-home"/></svg></a><a class="nav on"><svg class="i"><use href="#i-table"/></svg></a><a class="nav"><svg class="i"><use href="#i-term"/></svg></a><hr>
+      <a class="nav"><svg class="i"><use href="#i-pulse"/></svg></a><a class="nav"><svg class="i"><use href="#i-archive"/></svg></a><hr>
+      <a class="nav"><svg class="i"><use href="#i-plug"/></svg></a><a class="nav"><svg class="i"><use href="#i-users"/></svg></a><a class="nav"><svg class="i"><use href="#i-cog"/></svg></a>
+    </div>
+    <div class="panel2">
+      <div class="panel2-h">Tables</div>
+      <div class="panel2-b">
+        <div class="input select sm" style="height:30px"><span class="pre">schéma</span><span class="val">public</span><svg class="i chev"><use href="#i-chev"/></svg></div>
+        <button class="btn" style="justify-content:flex-start"><svg class="i"><use href="#i-plus"/></svg>Nouvelle table</button>
+        <div class="rowx" style="gap:6px;flex-wrap:nowrap"><div class="input" style="height:30px;flex:1"><svg class="i"><use href="#i-search"/></svg><input placeholder="Rechercher…"></div><button class="btn icon" aria-label="Filtrer"><svg class="i"><use href="#i-filter"/></svg></button></div>
+        <div style="margin-top:4px">
+          <div class="litem"><svg class="i"><use href="#i-table"/></svg>accounts<svg class="i more"><use href="#i-more"/></svg></div>
+          <div class="litem on"><svg class="i"><use href="#i-table"/></svg>orders<svg class="i more"><use href="#i-more"/></svg></div>
+          <div class="litem"><svg class="i"><use href="#i-table"/></svg>order_items<svg class="i more"><use href="#i-more"/></svg></div>
+          <div class="litem"><svg class="i"><use href="#i-table"/></svg>products<svg class="i more"><use href="#i-more"/></svg></div>
+          <div class="litem"><svg class="i"><use href="#i-table"/></svg>users<svg class="i more"><use href="#i-more"/></svg></div>
+        </div>
+      </div>
+    </div>
+    <div class="content" style="padding:0">
+      <div class="ftabs">
+        <span class="ftab" aria-selected="true"><svg class="i s14"><use href="#i-table"/></svg>orders<svg class="i s14 x"><use href="#i-x"/></svg></span>
+        <span class="ftab preview"><svg class="i s14"><use href="#i-table"/></svg>users<svg class="i s14 x"><use href="#i-x"/></svg></span>
+        <span class="ftab"><svg class="i s14"><use href="#i-term"/></svg>Requête 1</span>
+        <span class="ftab" style="border:0"><svg class="i s14"><use href="#i-plus"/></svg></span>
+      </div>
+      <div style="padding:24px"><div class="empty dots"><svg class="i"><use href="#i-table"/></svg><b>Le contenu de la table s'affiche ici</b><span>Voir la grille plus bas.</span></div></div>
+    </div>
+  </div>
+</div>
+<p class="why">Ici, trois niveaux sont « actifs » en même temps : la barre (Accueil), la liste (orders) et l'onglet (orders). Les trois se lisent à leur fond, sans aucun trait. Un onglet en italique est un <b>aperçu</b> : il est remplacé au prochain clic, comme dans l'explorateur actuel.</p>
+</section>
+
+<!-- ================= ONGLETS ================= -->
+<section class="s" id="onglets"><h2>Onglets</h2>
+<div class="board">
+  <h3 class="sh" style="margin-top:0">Onglets de page ou de résultat</h3>
+  <div class="tabs" role="tablist"><button class="tab" role="tab" aria-selected="true" onclick="tab(this)">Résultats <span class="count">17</span></button><button class="tab" role="tab" aria-selected="false" onclick="tab(this)">Messages</button><button class="tab" role="tab" aria-selected="false" onclick="tab(this)">Historique</button><button class="tab" role="tab" aria-selected="false" onclick="tab(this)">Plan</button></div>
+  <p class="why">Tes captures soulignent l'onglet actif d'un trait. Ici, il prend un fond <code>surface-3</code>, pour respecter la règle « l'actif se lit au fond ».</p>
+  <h3 class="sh">Étapes (nouvelle base)</h3>
+  <ol class="steps"><li class="done"><b>✓</b>Nom</li><li class="on"><b>2</b>Région et taille</li><li><b>3</b>Accès</li></ol>
+  <h3 class="sh">Pagination</h3>
+  <div class="rowx"><button class="btn icon sm" aria-label="Page précédente" disabled><svg class="i s14"><use href="#i-chevl"/></svg></button><span style="color:var(--t2)">Page</span><div class="input sm" style="width:46px"><input value="1"></div><span style="color:var(--t2)">sur 4</span><button class="btn icon sm" aria-label="Page suivante"><svg class="i s14"><use href="#i-chevr"/></svg></button><div class="input sm select" style="width:120px"><span class="val">100 lignes</span><svg class="i chev s14"><use href="#i-chev"/></svg></div><span style="color:var(--t3)">342 lignes</span></div>
+</div>
+</section>
+
+<!-- ================= SURFACES ================= -->
+<section class="s" id="surfaces"><h2>Cartes et surfaces</h2>
+<div class="board">
+  <h3 class="sh" style="margin-top:0">Informations clés (tuile d'icône et libellé)</h3>
+  <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px 32px;max-width:680px">
+    <div class="fact"><div class="ictile brand"><svg class="i"><use href="#i-pulse"/></svg></div><div><div class="lab">État</div><div style="font-size:15px">En bonne santé</div></div></div>
+    <div class="fact"><div class="ictile"><svg class="i"><use href="#i-cpu"/></svg></div><div><div class="lab">Taille</div><span class="tag">248 Mo</span></div></div>
+    <div class="fact"><div class="ictile"><svg class="i"><use href="#i-archive"/></svg></div><div><div class="lab">Dernière sauvegarde</div><div style="font-size:15px">il y a 3 h</div></div></div>
+    <div class="fact"><div class="ictile"><svg class="i"><use href="#i-users"/></svg></div><div><div class="lab">Connexions</div><div style="font-size:15px;color:var(--t2)">Aucune pour l'instant</div></div></div>
+  </div>
+
+  <h3 class="sh">Cartes de mesure</h3>
+  <div class="g3">
+    <div class="card card-b stat"><div class="rowx" style="justify-content:space-between"><span class="lab">Requêtes / s</span><span class="legend lab dim"><span><span class="dot warn"></span>lentes</span><span><span class="dot err"></span>erreurs</span></span></div><div class="num">42</div>
+      <svg viewBox="0 0 200 50" style="width:100%;height:60px;margin-top:8px"><polyline fill="none" stroke="#b4b4b4" stroke-width="1.5" points="0,40 20,36 40,38 60,28 80,30 100,18 120,22 140,14 160,20 180,12 200,16"/></svg></div>
+    <div class="card card-b stat"><span class="lab">Requêtes lentes</span><div class="num">0</div><div class="empty" style="margin-top:10px;padding:16px"><svg class="i"><use href="#i-chart"/></svg><span style="font-size:12px">Aucune sur la période</span></div></div>
+    <div class="card card-b stat"><span class="lab">Disque</span><div class="num">82 %</div><div class="bar warn" style="margin-top:14px"><i style="width:82%"></i></div><p class="cap">41 Go sur 50 Go</p></div>
+  </div>
+
+  <h3 class="sh">Carte avec en-tête et pied (réglages)</h3>
+  <div class="card" style="max-width:640px">
+    <div class="card-h"><span class="t">Nom de la base</span><span style="margin-left:auto;color:var(--t3);font-size:12px">Modifié il y a 2 j</span></div>
+    <div class="card-b"><div class="field"><label>Nom affiché</label><div class="input"><input value="Boutique en ligne"></div><span class="help">Le nom technique <code>boutique</code> ne change pas.</span></div></div>
+    <div class="card-f"><button class="btn">Annuler</button><button class="btn primary">Enregistrer</button></div>
+  </div>
+
+  <h3 class="sh">Zone dangereuse</h3>
+  <div class="card" style="max-width:640px;border-color:var(--err-line)">
+    <div class="card-b rowx" style="justify-content:space-between;flex-wrap:nowrap"><div><b style="font-weight:500">Supprimer la base</b><div style="color:var(--t2)">La base, ses comptes et ses sauvegardes sont effacés.</div></div><button class="btn danger">Supprimer…</button></div>
+  </div>
+
+  <h3 class="sh">Cartes cliquables (liste des projets) et état vide</h3>
+  <div class="g3">
+    <div class="card card-b click"><div class="rowx" style="justify-content:space-between"><div class="rowx"><div class="ictile sm"><svg class="i"><use href="#i-db"/></svg></div><div><b style="font-weight:500">boutique</b><div class="mono" style="font-size:11.5px;color:var(--t3)">248 Mo · 17 tables</div></div></div><span class="pill ok"><i></i>Saine</span></div></div>
+    <div class="card card-b click"><div class="rowx" style="justify-content:space-between"><div class="rowx"><div class="ictile sm"><svg class="i"><use href="#i-db"/></svg></div><div><b style="font-weight:500">blog</b><div class="mono" style="font-size:11.5px;color:var(--t3)">12 Mo · 4 tables</div></div></div><span class="pill warn"><i></i>Lente</span></div></div>
+    <div class="empty"><svg class="i"><use href="#i-plus"/></svg><b>Nouvelle base</b><span style="font-size:12px">Prête en 10 secondes.</span></div>
+  </div>
+  <div class="empty dots" style="margin-top:16px;padding:40px"><svg class="i"><use href="#i-table"/></svg><b>Aucune table dans ce schéma</b><span>Créez-en une, ou lancez vos migrations depuis votre application.</span><div class="rowx" style="margin-top:10px"><button class="btn primary sm"><svg class="i s14"><use href="#i-plus"/></svg>Nouvelle table</button><button class="btn sm ghost">Voir Connect</button></div></div>
+</div>
+</section>
+
+<!-- ================= RETOURS ================= -->
+<section class="s" id="retours"><h2>Messages et retours</h2>
+<div class="board col">
+  <div class="callout info"><svg class="i"><use href="#i-info"/></svg><div><b>Mise à jour disponible : 0.10.0</b><span>Elle redémarre la console, les bases ne s'arrêtent pas.</span></div><div class="act"><button class="btn sm">Plus tard</button><button class="btn sm primary">Mettre à jour</button></div></div>
+  <div class="callout warn"><svg class="i"><use href="#i-alert"/></svg><div><b>Disque à 82 %</b><span>Au-delà de 90 %, les écritures ralentissent.</span></div><div class="act"><button class="btn sm">Voir la santé</button></div></div>
+  <div class="callout err"><svg class="i"><use href="#i-alert"/></svg><div><b>La requête a échoué</b><span class="mono" style="font-size:12px">ERROR: relation "order" does not exist (ligne 1)</span></div></div>
+  <div class="callout ok"><svg class="i"><use href="#i-okc"/></svg><div><b>Sauvegarde restaurée</b><span>boutique est revenue au 14 nov. à 03:00.</span></div></div>
+  <div class="rowx" style="gap:20px;align-items:flex-start">
+    <div class="toast"><svg class="i"><use href="#i-check"/></svg><span style="flex:1">Ligne enregistrée</span><button class="btn sm ghost">Annuler</button></div>
+    <div style="flex:1;display:flex;flex-direction:column;gap:8px;max-width:260px"><span class="lab dim">Chargement (squelette)</span><div class="skel" style="width:70%"></div><div class="skel"></div><div class="skel" style="width:45%"></div></div>
+    <div class="rowx" style="color:var(--t2)"><span class="spin"></span>Connexion au serveur…</div>
+  </div>
+</div>
+</section>
+
+<!-- ================= MENUS ================= -->
+<section class="s" id="menus"><h2>Menus, palette, infobulle</h2>
+<div class="board alt">
+<div class="rowx" style="align-items:flex-start;gap:24px">
+  <div class="menu" role="menu">
+    <div class="mlab">Colonne email</div>
+    <div class="mi"><svg class="i"><use href="#i-sort"/></svg>Trier croissant</div>
+    <div class="mi hov"><svg class="i"><use href="#i-sort"/></svg>Trier décroissant</div>
+    <div class="mi"><svg class="i"><use href="#i-filter"/></svg>Filtrer sur cette colonne</div>
+    <div class="mi"><svg class="i"><use href="#i-copy"/></svg>Copier le nom<span class="kbd">⌘C</span></div>
+    <div class="msep"></div>
+    <div class="mi dis"><svg class="i"><use href="#i-key"/></svg>Clé primaire (déjà)</div>
+    <div class="mi danger"><svg class="i"><use href="#i-trash"/></svg>Supprimer la colonne…</div>
+  </div>
+  <div class="menu" style="width:250px">
+    <div style="padding:4px 4px 6px"><div class="input sm"><svg class="i s14"><use href="#i-search"/></svg><input placeholder="Trouver une base…"></div></div>
+    <div class="mi cur"><span class="dot"></span>boutique<svg class="i s14 ck"><use href="#i-check"/></svg></div>
+    <div class="mi"><span class="dot warn"></span>blog</div>
+    <div class="mi"><span class="dot off"></span>staging</div>
+    <div class="msep"></div>
+    <div class="mi"><svg class="i"><use href="#i-plus"/></svg>Nouvelle base</div>
+    <div class="mi"><svg class="i"><use href="#i-db"/></svg>Tous les projets</div>
+  </div>
+  <div class="col" style="gap:14px"><span class="tip">Copier l'adresse</span><span class="tip">Replier la barre <span class="kbd">⌘B</span></span></div>
+</div>
+<p class="why">Dans le sélecteur de base, la base en cours se lit à son fond et à la coche. Le survol est un cran plus clair (<code>surface-3</code>).</p>
+<h3 class="sh">Palette de commandes (⌘K)</h3>
+<div class="palette">
+  <div class="pin"><svg class="i" style="color:var(--t3)"><use href="#i-search"/></svg><input value="ord"><span class="kbdk">Échap</span></div>
+  <div class="pl"><div class="mlab">Tables</div><div class="mi hov"><svg class="i"><use href="#i-table"/></svg>orders<span class="kbd">boutique</span></div><div class="mi"><svg class="i"><use href="#i-table"/></svg>order_items<span class="kbd">boutique</span></div><div class="mlab">Pages</div><div class="mi"><svg class="i"><use href="#i-term"/></svg>Éditeur SQL</div></div>
+  <div class="pf"><span>↑↓ naviguer</span><span>↵ ouvrir</span><span>Échap fermer</span></div>
+</div>
+</div>
+</section>
+
+<!-- ================= FENÊTRES ================= -->
+<section class="s" id="fenetres"><h2>Fenêtres et panneaux</h2>
+<div class="g2">
+  <div class="veil"><div class="dlg" role="dialog">
+    <div class="dlg-h"><div><h4 class="t">Régénérer le mot de passe ?</h4><p>Les applications connectées avec l'ancien seront déconnectées.</p></div><button class="btn icon sm ghost x" aria-label="Fermer"><svg class="i s14"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-b"><label class="chk"><span class="box on"><svg class="i"><use href="#i-check"/></svg></span>Afficher le nouveau mot de passe une fois</label></div>
+    <div class="dlg-f"><button class="btn">Annuler</button><button class="btn primary">Régénérer</button></div>
+  </div></div>
+  <div class="veil"><div class="dlg" role="dialog">
+    <div class="dlg-h"><div class="ictile sm" style="color:var(--err-text);background:var(--err-soft);border-color:transparent"><svg class="i"><use href="#i-trash"/></svg></div><div><h4 class="t">Supprimer <code>boutique</code> ?</h4><p>Action définitive.</p></div><button class="btn icon sm ghost x" aria-label="Fermer"><svg class="i s14"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-b">
+      <ul class="lose"><li><svg class="i s14"><use href="#i-x"/></svg>17 tables et 248 Mo de données</li><li><svg class="i s14"><use href="#i-x"/></svg>3 comptes d'accès</li><li><svg class="i s14"><use href="#i-x"/></svg>Les sauvegardes, sauf si vous les gardez</li></ul>
+      <label class="chk"><span class="box"></span>Garder les sauvegardes 7 jours</label>
+      <div class="field"><label>Tapez <code>boutique</code> pour confirmer</label><div class="input"><input placeholder="boutique"></div></div>
+    </div>
+    <div class="dlg-f"><button class="btn">Annuler</button><button class="btn danger-solid" disabled>Tapez « boutique »</button></div>
+  </div></div>
+</div>
+<h3 class="sh">Panneau latéral (ligne de la grille, Connect, filtres)</h3>
+<div class="sheet-wrap"><div class="veil2"></div>
+  <div class="sheet">
+    <div class="sheet-h"><span class="t">Modifier la ligne</span><span class="tag">orders · id 42</span><button class="btn icon sm ghost" style="margin-left:auto" aria-label="Fermer"><svg class="i s14"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-b">
+      <div class="field"><label><span class="mono" style="color:var(--t1)">id</span> <span class="mono" style="color:var(--t3);font-size:11px">int8 · clé</span></label><div class="input dis"><input value="42" disabled></div></div>
+      <div class="field"><label><span class="mono" style="color:var(--t1)">email</span> <span class="mono" style="color:var(--t3);font-size:11px">text</span></label><div class="input"><input value="ada@exemple.fr"></div></div>
+      <div class="field"><label><span class="mono" style="color:var(--t1)">shipped_at</span> <span class="mono" style="color:var(--t3);font-size:11px">timestamptz · NULL possible</span></label><div class="input"><input placeholder="NULL"><span class="end"><button class="btn sm ghost">Maintenant</button></span></div></div>
+    </div>
+    <div class="sheet-f"><button class="btn">Annuler</button><button class="btn primary">Enregistrer</button></div>
+  </div>
+</div>
+</section>
+
+<!-- ================= DONNÉES ================= -->
+<section class="s" id="donnees"><h2>Tableaux et grille</h2>
+<div class="board">
+  <h3 class="sh" style="margin-top:0">Tableau simple (requêtes, comptes, services)</h3>
+  <table class="tbl">
+    <thead><tr><th>Requête</th><th class="n">Appels</th><th class="n">Moyenne</th><th>État</th><th></th></tr></thead>
+    <tbody>
+      <tr><td class="m">SELECT * FROM orders WHERE user_id = $1</td><td class="n">12 408</td><td class="n">3,2 ms</td><td><span class="pill ok"><i></i>Rapide</span></td><td style="text-align:right"><button class="btn icon sm ghost" aria-label="Actions"><svg class="i s14"><use href="#i-more"/></svg></button></td></tr>
+      <tr><td class="m">UPDATE products SET stock = stock - $1</td><td class="n">2 911</td><td class="n">184 ms</td><td><span class="pill warn"><i></i>Lente</span></td><td style="text-align:right"><button class="btn icon sm ghost" aria-label="Actions"><svg class="i s14"><use href="#i-more"/></svg></button></td></tr>
+      <tr><td class="m">SELECT count(*) FROM audit_logs</td><td class="n">88</td><td class="n">1,4 s</td><td><span class="pill err"><i></i>Très lente</span></td><td style="text-align:right"><button class="btn icon sm ghost" aria-label="Actions"><svg class="i s14"><use href="#i-more"/></svg></button></td></tr>
+    </tbody></table>
+
+  <h3 class="sh">Grille de données (explorateur)</h3>
+  <div class="grid">
+    <div class="gbar"><span class="filter"><svg class="i"><use href="#i-search"/></svg>Filtrer par id, email, total…</span><button class="btn sm ghost"><svg class="i s14"><use href="#i-sort"/></svg>Trier</button><button class="btn sm on"><svg class="i s14"><use href="#i-filter"/></svg>Filtres<span class="count">1</span></button><button class="btn icon sm" aria-label="Rafraîchir"><svg class="i s14"><use href="#i-refresh"/></svg></button><button class="btn icon sm" aria-label="Exporter"><svg class="i s14"><use href="#i-download"/></svg></button><button class="btn sm primary"><svg class="i s14"><use href="#i-plus"/></svg>Insérer</button></div>
+    <div class="selbar"><span class="box mid"></span><span>2 lignes choisies</span><button class="btn sm ghost">Copier</button><button class="btn sm ghost">Exporter en CSV</button><button class="btn sm danger" style="margin-left:auto"><svg class="i s14"><use href="#i-trash"/></svg>Supprimer 2 lignes…</button></div>
+    <table class="gt">
+      <colgroup><col style="width:40px"><col style="width:110px"><col><col style="width:130px"><col style="width:190px"></colgroup>
+      <thead><tr><th class="cb"><span class="box mid" style="margin:auto"></span></th><th><svg class="i s14 pk"><use href="#i-key"/></svg>id<span class="ty">int8</span></th><th>email<span class="ty">text</span></th><th>total<span class="ty">numeric</span></th><th>shipped_at<span class="ty">timestamptz</span></th></tr></thead>
+      <tbody>
+        <tr class="sel"><td class="cb"><span class="box on" style="margin:auto"><svg class="i"><use href="#i-check"/></svg></span></td><td>40</td><td>lin@exemple.fr</td><td>129.90</td><td>2026-11-14 09:12:04+00</td></tr>
+        <tr class="sel"><td class="cb"><span class="box on" style="margin:auto"><svg class="i"><use href="#i-check"/></svg></span></td><td>41</td><td>grace@exemple.fr</td><td>18.00</td><td class="null">NULL</td></tr>
+        <tr><td class="cb"><span class="box" style="margin:auto"></span></td><td>42</td><td class="edit">ada@exemple.fr|</td><td class="dirty">54.50</td><td class="null">NULL</td></tr>
+        <tr><td class="cb"><span class="box" style="margin:auto"></span></td><td>43</td><td>alan@exemple.fr</td><td>7.20</td><td>2026-11-16 17:40:11+00</td></tr>
+      </tbody></table>
+    <div class="gfoot"><button class="btn icon sm" disabled aria-label="Précédente"><svg class="i s14"><use href="#i-chevl"/></svg></button><span>Page</span><div class="input sm" style="width:42px"><input value="1"></div><span>sur 4</span><button class="btn icon sm" aria-label="Suivante"><svg class="i s14"><use href="#i-chevr"/></svg></button><span style="margin-left:8px;color:var(--t3)">342 lignes</span><span style="margin-left:auto" class="rowx"><span class="seg"><button aria-pressed="true" onclick="seg(this)">Données</button><button aria-pressed="false" onclick="seg(this)">Structure</button><button aria-pressed="false" onclick="seg(this)">Index</button></span></span></div>
+  </div>
+  <p class="why">Légende : lignes <b>choisies</b> en <code>surface-2</code> · cellule <b>en cours d'édition</b> encadrée d'un filet neutre · cellule <b>modifiée non enregistrée</b> en orange doux · <b>NULL</b> en gris très discret · icône de clé jaune pâle sur la clé primaire.</p>
+
+  <h3 class="sh">Liste clé-valeur (Connect, détails d'un service)</h3>
+  <div class="kv" style="max-width:640px">
+    <span class="kk">Hôte</span><span class="vv">db.exemple.fr</span><span><button class="btn icon sm ghost" aria-label="Copier"><svg class="i s14"><use href="#i-copy"/></svg></button></span>
+    <span class="kk">Port</span><span class="vv">6432</span><span><button class="btn icon sm ghost" aria-label="Copier"><svg class="i s14"><use href="#i-copy"/></svg></button></span>
+    <span class="kk">Mot de passe</span><span class="vv">••••••••••••</span><span><button class="btn sm ghost"><svg class="i s14"><use href="#i-eye"/></svg>Afficher</button></span>
+  </div>
+</div>
+</section>
+
+<!-- ================= CODE ================= -->
+<section class="s" id="code"><h2>Code et SQL</h2>
+<div class="g2">
+  <div class="code"><div class="code-h"><span class="seg"><button aria-pressed="true" onclick="seg(this)">.env</button><button aria-pressed="false" onclick="seg(this)">Prisma</button><button aria-pressed="false" onclick="seg(this)">Node</button></span><button class="btn icon sm ghost" style="margin-left:auto" aria-label="Copier"><svg class="i s14"><use href="#i-copy"/></svg></button></div>
+<pre><span class="sy-c"># Connexion poolée</span>
+DATABASE_URL=<span class="sy-s">"postgres://app:••••@db.exemple.fr:6432/boutique"</span>
+DIRECT_URL=<span class="sy-s">"postgres://app:••••@db.exemple.fr:5432/boutique"</span></pre></div>
+  <div class="code"><pre><span class="sy-c">$</span> basalith upgrade <span class="sy-n">--version</span> 0.10.0</pre><button class="btn icon sm ghost cp" aria-label="Copier"><svg class="i s14"><use href="#i-copy"/></svg></button></div>
+</div>
+<h3 class="sh">Éditeur SQL</h3>
+<div class="col">
+  <div class="rowx" style="justify-content:flex-end"><button class="btn icon sm ghost" aria-label="Mettre en forme"><svg class="i s14"><use href="#i-sort"/></svg></button><div class="input sm select" style="width:auto;padding-right:8px"><svg class="i s14"><use href="#i-db"/></svg><span class="val">boutique</span><svg class="i s14 chev"><use href="#i-chev"/></svg></div><button class="btn sm">Enregistrer <kbd>⌘S</kbd></button><button class="btn sm primary">Exécuter <kbd>⌘↵</kbd></button></div>
+  <div class="editor"><div class="ln">1<br>2<br>3</div><div class="src"><span class="sy-k">SELECT</span> id, email, total<br><span class="sy-k">FROM</span> <span class="bad">order</span><br><span class="sy-k">WHERE</span> total &gt; <span class="sy-n">100</span> <span class="sy-k">LIMIT</span> <span class="sy-n">50</span>;</div></div>
+  <div class="tabs"><button class="tab" role="tab" aria-selected="false" onclick="tab(this)">Résultats</button><button class="tab" role="tab" aria-selected="true" onclick="tab(this)">Messages <span class="count">1</span></button><button class="tab" role="tab" aria-selected="false" onclick="tab(this)">Historique</button><span style="margin-left:auto;color:var(--t3);font-size:12px">échec en 4 ms</span></div>
+  <div class="callout err"><svg class="i"><use href="#i-alert"/></svg><div><b>relation "order" does not exist</b><span>Ligne 2. Vouliez-vous dire <code>orders</code> ?</span></div><div class="act"><button class="btn sm">Corriger</button></div></div>
+</div>
+</section>
+
+<!-- ================= ÉCRAN ================= -->
+<section class="s" id="ecran"><h2>Écran assemblé : accueil d'une base</h2>
+<div class="app">
+  <div class="top"><span class="logo">B</span><span class="slash">/</span><span class="crumb"><svg class="i"><use href="#i-db"/></svg>boutique<span class="tag prod">production</span><svg class="i s14 up"><use href="#i-updown"/></svg></span><button class="btn sm" style="margin-left:6px"><svg class="i s14"><use href="#i-plug"/></svg>Connect</button><span style="flex:1"></span><span class="searchbtn"><svg class="i"><use href="#i-search"/></svg>Rechercher…<span class="kbd">⌘K</span></span><span class="avatar">TV</span></div>
+  <div class="frame">
+    <div class="side"><a class="nav on"><svg class="i"><use href="#i-home"/></svg>Accueil</a><a class="nav"><svg class="i"><use href="#i-table"/></svg>Tables</a><a class="nav"><svg class="i"><use href="#i-term"/></svg>SQL</a><hr><a class="nav"><svg class="i"><use href="#i-pulse"/></svg>Santé</a><a class="nav"><svg class="i"><use href="#i-archive"/></svg>Sauvegardes</a><hr><a class="nav"><svg class="i"><use href="#i-plug"/></svg>Connexion</a><a class="nav"><svg class="i"><use href="#i-users"/></svg>Comptes</a><a class="nav"><svg class="i"><use href="#i-cog"/></svg>Réglages</a></div>
+    <div class="content">
+      <div class="t-page">boutique</div>
+      <div class="rowx" style="margin:6px 0 28px"><span class="mono" style="color:var(--t2)">db.exemple.fr:6432/boutique</span><span class="split"><button class="btn sm">Copier</button><button class="btn sm" aria-label="Autres formats" style="width:26px"><svg class="i s14"><use href="#i-chev"/></svg></button></span></div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px 32px;max-width:640px;margin-bottom:32px">
+        <div class="fact"><div class="ictile brand"><svg class="i"><use href="#i-pulse"/></svg></div><div><div class="lab">État</div><div style="font-size:15px">En bonne santé</div></div></div>
+        <div class="fact"><div class="ictile"><svg class="i"><use href="#i-db"/></svg></div><div><div class="lab">Taille</div><div style="font-size:15px">248 Mo · 17 tables</div></div></div>
+        <div class="fact"><div class="ictile"><svg class="i"><use href="#i-archive"/></svg></div><div><div class="lab">Dernière sauvegarde</div><div style="font-size:15px">il y a 3 h</div></div></div>
+        <div class="fact"><div class="ictile"><svg class="i"><use href="#i-users"/></svg></div><div><div class="lab">Connexions</div><div style="font-size:15px">5 / 60</div></div></div>
+      </div>
+      <div class="rowx" style="justify-content:space-between;margin-bottom:12px"><div class="rowx" style="gap:20px"><span style="font-size:18px">1 284 <span style="color:var(--t2)">requêtes</span></span><span style="font-size:18px">0,0 % <span style="color:var(--t2)">d'erreurs</span></span></div><span class="seg"><button aria-pressed="true" onclick="seg(this)">1 h</button><button aria-pressed="false" onclick="seg(this)">24 h</button><button aria-pressed="false" onclick="seg(this)">7 j</button></span></div>
+      <div class="g3">
+        <div class="card card-b"><span class="lab">Requêtes / s</span><div class="num">42</div><svg viewBox="0 0 200 50" style="width:100%;height:56px;margin-top:6px"><polyline fill="none" stroke="#b4b4b4" stroke-width="1.5" points="0,40 20,36 40,38 60,28 80,30 100,18 120,22 140,14 160,20 180,12 200,16"/></svg></div>
+        <div class="card card-b"><span class="lab">Requêtes lentes</span><div class="num">0</div><div class="empty" style="margin-top:8px;padding:14px"><span style="font-size:12px">Aucune sur la période</span></div></div>
+        <div class="card card-b"><span class="lab">Erreurs</span><div class="num">0</div><div class="empty" style="margin-top:8px;padding:14px"><span style="font-size:12px">Aucune sur la période</span></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+</main></div>
+<script>
+function seg(b){b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));}
+function tab(b){b.parentNode.querySelectorAll('[role=tab]').forEach(x=>x.setAttribute('aria-selected',x===b));}
+function sw(b){b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true');}
+function pick(c){c.parentNode.querySelectorAll('.choice').forEach(x=>{x.classList.toggle('on',x===c);x.querySelector('.rad').classList.toggle('on',x===c);});}
+function copied(b){const s=b.querySelector('span'),t=s.textContent;b.classList.add('copied');s.textContent='Copié';setTimeout(()=>{b.classList.remove('copied');s.textContent=t},1500);}
+</script>
+</body></html>

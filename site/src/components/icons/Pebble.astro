@@ -1,0 +1,12 @@
+---
+interface Props {
+  width?: number;
+  height?: number;
+  tone?: "dark" | "light";
+}
+const { width = 22, height = 17, tone = "dark" } = Astro.props;
+const fills =
+  tone === "light" ? ["#7c8086", "#424448", "#a3c27a"] : ["#4c4e52", "#323337", "#6a6d72"];
+---
+
+<svg width={width} height={height} viewBox="80 20 370 265" aria-hidden="true"><polygon fill={fills[0]} points="92,178 145,86 177,55 240,38 322,32 356,44 396,74 426,120 436,170 416,236 330,273 186,273 114,246"></polygon><polygon fill={fills[1]} points="104,218 154,236 158,240 214,216 249,201 270,206 304,226 330,216 354,196 378,201 404,210 416,236 330,273 186,273 114,246"></polygon><polygon fill={fills[2]} points="322,32 356,44 372,96 362,150 344,148 351,100 345,54"></polygon></svg>

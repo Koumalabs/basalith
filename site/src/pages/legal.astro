@@ -1,0 +1,161 @@
+---
+import Base from "../layouts/Base.astro";
+import Footer from "../components/Footer.astro";
+import Pebble from "../components/icons/Pebble.astro";
+import { readLegal } from "../legal";
+
+const legal = readLegal(process.env);
+const toc = [
+  ["publisher", "Publisher"],
+  ["director", "Director of publication"],
+  ["host", "Host"],
+  ["personal-data", "Personal data"],
+  ["intellectual-property", "Intellectual property"],
+] as const;
+---
+
+<Base
+  title="Legal notice | Basalith"
+  description="Who publishes the Basalith website, who hosts it, and how personal data is handled."
+>
+  <div class="wrap">
+    <nav class="top" aria-label="Main">
+      <a class="brand" href="/"><Pebble />basalith</a>
+    </nav>
+  </div>
+  <main class="wrap">
+    <article class="legal">
+      <h1>Legal notice</h1>
+      <p class="intro">
+        This notice is provided under French law (article 1-1 of the law of 21 June 2004 on trust in the digital economy, LCEN) for the Basalith website.
+      </p>
+      <nav aria-label="Contents" class="toc">
+        <ol>
+          {toc.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}
+        </ol>
+      </nav>
+
+      <section aria-labelledby="publisher">
+        <h2 id="publisher">1. Publisher</h2>
+        <dl>
+          <dt>Name</dt><dd>{legal.LEGAL_PUBLISHER_NAME}</dd>
+          <dt>Legal status</dt><dd>{legal.LEGAL_PUBLISHER_STATUS}</dd>
+          <dt>Trade name</dt><dd>{legal.LEGAL_TRADE_NAME}</dd>
+          <dt>SIREN</dt><dd>{legal.LEGAL_SIREN}</dd>
+          <dt>Address</dt><dd>{legal.LEGAL_ADDRESS}</dd>
+          <dt>Phone</dt><dd>{legal.LEGAL_PHONE}</dd>
+          <dt>E-mail</dt><dd><a href={`mailto:${legal.LEGAL_EMAIL}`}>{legal.LEGAL_EMAIL}</a></dd>
+        </dl>
+      </section>
+
+      <section aria-labelledby="director">
+        <h2 id="director">2. Director of publication</h2>
+        <p>{legal.LEGAL_DIRECTOR}.</p>
+      </section>
+
+      <section aria-labelledby="host">
+        <h2 id="host">3. Host</h2>
+        <dl>
+          <dt>Company</dt><dd>Vercel Inc.</dd>
+          <dt>Address</dt><dd>440 N Barranca Avenue #4133, Covina, CA 91723, United States</dd>
+          <dt>Contact</dt><dd><a href="https://vercel.com/contact">vercel.com/contact</a>, or <a href="mailto:legalnotices@vercel.com">legalnotices@vercel.com</a></dd>
+        </dl>
+      </section>
+
+      <section aria-labelledby="personal-data">
+        <h2 id="personal-data">4. Personal data</h2>
+        <p>
+          This website sets no cookies and collects no personal data: it has no forms, no accounts, no analytics and no third-party requests. Like any host, Vercel keeps technical server logs, which include visitors' IP addresses. The publisher has no access to them beyond what the host provides.
+        </p>
+        <p>
+          For any question about personal data, write to the publisher at <a href={`mailto:${legal.LEGAL_EMAIL}`}>{legal.LEGAL_EMAIL}</a>.
+        </p>
+      </section>
+
+      <section aria-labelledby="intellectual-property">
+        <h2 id="intellectual-property">5. Intellectual property</h2>
+        <p>
+          Basalith is free software under AGPL-3.0; its source code and licence are in the <a href="https://github.com/Koumalabs/basalith">GitHub repository</a>. The Neon and Supabase logos shown in the comparison belong to their owners and appear only to name those products.
+        </p>
+      </section>
+    </article>
+  </main>
+  <Footer />
+</Base>
+
+<style>
+  .top {
+    height: 68px;
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    text-decoration: none;
+    font-weight: 600;
+    color: var(--t1);
+  }
+  .legal {
+    max-width: 720px;
+    padding: 40px 0 72px;
+  }
+  h1 {
+    font-size: 36px;
+    letter-spacing: -0.02em;
+    margin: 0 0 16px;
+  }
+  h2 {
+    font-size: 20px;
+    margin: 0 0 12px;
+    scroll-margin-top: 24px;
+  }
+  .intro,
+  p {
+    color: var(--t2);
+  }
+  .toc {
+    margin: 24px 0 40px;
+    padding: 16px 20px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+  }
+  .toc ol {
+    margin: 0;
+    padding-left: 20px;
+    color: var(--t3);
+  }
+  .toc a,
+  p a,
+  dd a {
+    color: var(--olivine);
+  }
+  section {
+    margin-bottom: 36px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    gap: 8px 20px;
+    margin: 0;
+  }
+  dt {
+    color: var(--t3);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 640px) {
+    dl {
+      grid-template-columns: 1fr;
+      gap: 2px;
+    }
+    dd {
+      margin-bottom: 10px;
+    }
+  }
+</style>

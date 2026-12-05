@@ -1,0 +1,59 @@
+:root {
+  --bg: #15171a;
+  --bg-alt: #111316;
+  --surface: #1b1e22;
+  --surface-2: #22262b;
+  --surface-3: #2b3036;
+  --line: #252a2f;
+  --line-2: #30363c;
+  --line-3: #414950;
+  --t1: #e8eaec;
+  --t2: #a9b0b7;
+  --t3: #8a929a;
+  --t4: #555c63;
+  --olivine: #a3c27a;
+  --olivine-soft: rgba(163, 194, 122, 0.11);
+  --warn: #e0b64a;
+  --sans: "Instrument Sans Variable", -apple-system, sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  color: var(--t1);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+}
+
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--olivine);
+  outline-offset: 2px;
+}
+
+.wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 40px;
+}
+
+@media (max-width: 640px) {
+  .wrap {
+    padding: 0 20px;
+  }
+}

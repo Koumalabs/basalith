@@ -1,0 +1,10 @@
+[Unit]
+Description=Basalith nightly database backup
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/basalith backup run
+NoNewPrivileges=yes
+PrivateTmp=yes

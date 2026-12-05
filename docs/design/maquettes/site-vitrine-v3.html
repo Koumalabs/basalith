@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Basalith: Postgres for your serverless apps, on a server you own</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#15171a; --bg-alt:#111316; --surface:#1b1e22; --surface-2:#22262b; --surface-3:#2b3036;
+    --line:#252a2f; --line-2:#30363c; --t1:#e8eaec; --t2:#a9b0b7; --t3:#8a929a; --t4:#555c63;
+    --olivine:#a3c27a; --olivine-soft:rgba(163,194,122,.11); --warn:#e0b64a;
+    --sans:"Instrument Sans",-apple-system,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+  }
+  *{box-sizing:border-box}
+  html{background:var(--bg)}
+  body{margin:0;color:var(--t1);font-family:var(--sans);font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  a{color:inherit}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 40px}
+  .nav{display:flex;align-items:center;gap:28px;height:68px;font-size:14px;color:var(--t2)}
+  .brand{display:flex;align-items:center;gap:9px;color:var(--t1);font-weight:600;font-size:17px;letter-spacing:-.02em;margin-right:auto;text-decoration:none}
+  .nav a{text-decoration:none}
+  .nav a:hover{color:var(--t1)}
+  .nav .gh{color:var(--t1);border:1px solid var(--line-2);border-radius:8px;padding:6px 12px}
+
+  /* hero */
+  .hero{display:grid;grid-template-columns:1fr 1.05fr;gap:56px;padding:64px 0 96px;align-items:center}
+  h1{font-size:58px;font-weight:600;letter-spacing:-.035em;line-height:1.02;margin:0}
+  .sub{color:var(--t2);font-size:18.5px;line-height:1.5;margin:22px 0 0;max-width:44ch}
+  .cmd{display:flex;align-items:center;gap:14px;margin-top:32px;background:var(--surface);border:1px solid var(--line-2);border-radius:10px;padding:12px 12px 12px 16px;font-family:var(--mono);font-size:14px;width:max-content;max-width:100%}
+  .cmd .p{color:var(--t4)}
+  .cmd button{font-family:var(--sans);font-size:13px;color:var(--t1);background:var(--surface-2);border:1px solid var(--line-2);border-radius:6px;padding:5px 11px;cursor:pointer}
+  .meta{margin-top:14px;font-size:14px;color:var(--t3)}
+  .term{background:#0f1113;border:1px solid var(--line-2);border-radius:12px;font-family:var(--mono);font-size:12.5px;line-height:1.8;color:var(--t2);box-shadow:0 40px 100px rgba(0,0,0,.5)}
+  .term-bar{display:flex;gap:7px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .term-bar i{width:10px;height:10px;border-radius:50%;background:var(--surface-3)}
+  .term-bar em{font-style:normal;margin:0 auto;color:var(--t4);font-size:11.5px;transform:translateX(-24px)}
+  .term-body{padding:16px 20px 20px}
+  .row{display:grid;grid-template-columns:18px 118px 1fr;white-space:nowrap;opacity:0;animation:in .01s forwards}
+  .ok{color:var(--olivine)} .t1{color:var(--t1)} .wait{color:var(--t4)}
+  .cursor{display:inline-block;width:7px;height:14px;background:var(--olivine);vertical-align:-2px;animation:b 1.1s steps(1) infinite}
+  @keyframes b{50%{opacity:0}}
+  @keyframes in{to{opacity:1}}
+  @media (prefers-reduced-motion:reduce){.row{animation:none;opacity:1}}
+
+  /* sections */
+  section{padding:96px 0;border-top:1px solid var(--line)}
+  h2{font-size:36px;font-weight:600;letter-spacing:-.025em;line-height:1.1;margin:0;max-width:22ch}
+  .lead{color:var(--t2);font-size:17px;margin:14px 0 0;max-width:62ch}
+
+  /* compare */
+  table{width:100%;border-collapse:collapse;margin-top:44px;font-size:15px}
+  th,td{text-align:left;padding:15px 18px 15px 0;vertical-align:top;border-bottom:1px solid var(--line)}
+  thead th{font-weight:600;color:var(--t1);font-size:15px;padding-bottom:12px}
+  thead th.us{color:var(--olivine)}
+  tbody th{font-weight:500;color:var(--t3);width:18%}
+  td{color:var(--t2);width:27%}
+  td.us{color:var(--t1)}
+  .no{color:var(--t3)}
+  .pick{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin-top:48px}
+  .pick h3{font-size:16px;font-weight:600;margin:0 0 6px}
+  .pick p{margin:0;color:var(--t2);font-size:15px}
+  .pick .us h3{color:var(--olivine)}
+
+  /* what you get */
+  .get{display:grid;grid-template-columns:1fr 1fr;gap:0 64px;margin-top:40px}
+  .get div{padding:22px 0;border-bottom:1px solid var(--line)}
+  .get h3{font-size:16px;font-weight:600;margin:0 0 4px}
+  .get p{margin:0;color:var(--t2);font-size:15px}
+  code{font-family:var(--mono);font-size:.88em;color:var(--t1);background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+
+  /* steps */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;margin-top:44px;counter-reset:s}
+  .steps div{counter-increment:s}
+  .steps div::before{content:counter(s);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-2);color:var(--t2);font-size:13px;margin-bottom:16px}
+  .steps h3{font-size:17px;font-weight:600;margin:0 0 6px}
+  .steps p{margin:0;color:var(--t2);font-size:15px}
+
+  /* faq */
+  details{border-bottom:1px solid var(--line);padding:20px 0}
+  details:first-of-type{margin-top:28px}
+  summary{cursor:pointer;font-size:17px;font-weight:500;list-style:none;display:flex;justify-content:space-between}
+  summary::after{content:"+";color:var(--t3);font-weight:400}
+  details[open] summary::after{content:"−"}
+  details p{color:var(--t2);margin:10px 0 0;max-width:68ch}
+
+  .end{text-align:left;padding:96px 0}
+  footer{border-top:1px solid var(--line);padding:28px 0 40px;font-size:14px;color:var(--t3);display:flex;gap:24px}
+  footer span{margin-right:auto}
+
+  /* open source */
+  .oss{display:grid;grid-template-columns:1.1fr 1fr;gap:64px;align-items:start}
+  .oss-facts div{padding:18px 0;border-bottom:1px solid var(--line)}
+  .oss-facts div:first-child{padding-top:0}
+  .oss-facts h3{font-size:16px;font-weight:600;margin:0 0 4px}
+  .oss-facts p{margin:0;color:var(--t2);font-size:15px}
+  .repo{display:inline-flex;align-items:center;gap:10px;margin-top:28px;border:1px solid var(--line-2);border-radius:8px;padding:9px 14px;font-size:14.5px;color:var(--t1);text-decoration:none}
+  .repo:hover{border-color:var(--t4)}
+
+  /* sorter */
+  .sorter{display:grid;grid-template-columns:340px 1fr;gap:48px;margin-top:44px;align-items:start}
+  .crit{border:0;margin:0;padding:0}
+  .crit legend{font-size:14px;color:var(--t3);margin-bottom:10px;padding:0}
+  .crit label{display:flex;gap:12px;align-items:flex-start;padding:11px 12px;margin:0 -12px;border-radius:8px;cursor:pointer}
+  .crit label:hover{background:var(--surface)}
+  .crit input{appearance:none;flex:none;width:18px;height:18px;margin:2px 0 0;border:1.5px solid var(--line-3,#414950);border-radius:5px;display:grid;place-items:center;cursor:pointer}
+  .crit input:checked{background:var(--olivine);border-color:var(--olivine)}
+  .crit input:checked::after{content:"";width:9px;height:5px;border:2px solid #15171a;border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+  .crit input:focus-visible{outline:2px solid var(--olivine);outline-offset:2px}
+  .crit b{display:block;font-weight:500;font-size:15px;color:var(--t1)}
+  .crit i{display:block;font-style:normal;font-size:13.5px;color:var(--t3)}
+  .ranking{list-style:none;margin:0;padding:0;position:relative}
+  .ranking li{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:12px;transition:transform .45s cubic-bezier(.2,.8,.2,1),border-color .3s}
+  .ranking li.top{border-color:var(--line-3,#414950)}
+  .ph{display:flex;align-items:center;gap:11px}
+  .ph b{font-size:18px;font-weight:600;letter-spacing:-.01em}
+  .badge{font-size:12px;color:var(--olivine);background:var(--olivine-soft);border-radius:999px;padding:3px 9px;opacity:0;transition:opacity .3s}
+  .top .badge{opacity:1}
+  .score{margin-left:auto;font-size:14px;color:var(--t2);font-variant-numeric:tabular-nums}
+  .bar{height:4px;background:var(--surface-3);border-radius:2px;margin:14px 0 12px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:var(--t3);border-radius:2px;transition:width .45s cubic-bezier(.2,.8,.2,1)}
+  .top .bar i{background:var(--olivine)}
+  .verdicts{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px 24px}
+  .verdicts li{display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--t2);background:none;border:0;padding:0;margin:0;border-radius:0}
+  .verdicts svg{flex:none;margin-top:3px}
+  .verdicts .y{color:var(--t1)}
+  .verdicts .n{color:var(--t3)}
+  .fine{font-size:13px;color:var(--t4);margin-top:18px}
+  .tick{display:inline-block;width:14px;height:14px;vertical-align:-2px}
+  @media (prefers-reduced-motion:reduce){.ranking li,.bar i{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="nav">
+    <a class="brand" href="#"><svg width="22" height="17" viewBox="80 20 370 265" aria-hidden="true"><polygon fill="#4c4e52" points="92,178 145,86 177,55 240,38 322,32 356,44 396,74 426,120 436,170 416,236 330,273 186,273 114,246"/><polygon fill="#323337" points="104,218 154,236 158,240 214,216 249,201 270,206 304,226 330,216 354,196 378,201 404,210 416,236 330,273 186,273 114,246"/><polygon fill="#6a6d72" points="322,32 356,44 372,96 362,150 344,148 351,100 345,54"/></svg>basalith</a>
+    <a href="#compare">Compare</a><a href="#open-source">Open source</a><a href="#faq">FAQ</a><a href="#">Docs</a><a class="gh" href="#">GitHub</a>
+  </nav>
+
+  <div class="hero">
+    <div>
+      <h1>Postgres for your serverless apps, on a server you own.</h1>
+      <p class="sub">One command turns a blank VPS into Postgres with a pooler, TLS, backups and a web console. It checks everything before it changes anything.</p>
+      <div class="cmd"><span><span class="p">$ </span>curl -fsSL https://get.basalith.dev | sh</span><button>Copy</button></div>
+      <div class="meta">Ubuntu or Debian, 1 GB of RAM. Free and open source (AGPL-3.0).</div>
+    </div>
+    <div class="term" aria-label="The installer checking the server, then installing">
+      <div class="term-bar"><i></i><i></i><i></i><em>sudo basalith install</em></div>
+      <div class="term-body">
+        <div class="t1 row" style="animation-delay:.1s">Checks</div>
+        <div class="row" style="animation-delay:.4s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>System</span><span>Ubuntu 24.04, 2 cores, 2 GB RAM</span></div>
+        <div class="row" style="animation-delay:.7s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Ports</span><span>80, 5432, 6432, 7400 free</span></div>
+        <div class="row" style="animation-delay:1s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Docker</span><span>will be installed</span></div>
+        <div class="row" style="animation-delay:1.3s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>DNS</span><span>db.acme.dev points to this server</span></div>
+        <div class="row" style="animation-delay:1.7s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Port 80</span><span>reachable (real test, Let's Encrypt)</span></div>
+        <div class="row" style="animation-delay:2.2s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Pooler port</span><span>connection received from your laptop</span></div>
+        <div class="row" style="animation-delay:2.5s;height:10px"></div>
+        <div class="row" style="animation-delay:2.8s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Postgres 18</span><span>tuned for 2 GB of RAM</span></div>
+        <div class="row" style="animation-delay:3.3s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>PgBouncer</span><span>TLS on 6432, transaction mode</span></div>
+        <div class="row" style="animation-delay:3.8s"><span class="ok"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Certificate</span><span>Let's Encrypt, renewed by itself</span></div>
+        <div class="row" style="animation-delay:4.3s"><span class="wait"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="none" stroke="#555c63" stroke-width="1.5"/></svg></span><span class="t1">Backups</span><span>every night, kept 14 days <span class="cursor"></span></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section id="compare"><div class="wrap">
+  <h2>Why not Neon or Supabase?</h2>
+  <p class="lead">They are good products, and for some projects the better pick. Tick what matters to you: the three reorder, and you see what each one gives you.</p>
+  <div class="sorter">
+    <fieldset class="crit" aria-label="What matters to you">
+      <legend>What matters to you</legend>
+      <label><input type="checkbox" value="price" checked><span><b>A fixed monthly price</b><i>No bill that grows with traffic</i></span></label>
+      <label><input type="checkbox" value="data" checked><span><b>Data on a server I control</b><i>The machine and the country are yours</i></span></label>
+      <label><input type="checkbox" value="oss" checked><span><b>All the code open source</b><i>Read it, run it, fork it</i></span></label>
+      <label><input type="checkbox" value="branch"><span><b>A database branch per pull request</b><i>Preview deployments with their own data</i></span></label>
+      <label><input type="checkbox" value="zero"><span><b>Scales to zero when idle</b><i>Side projects that cost nothing at rest</i></span></label>
+      <label><input type="checkbox" value="pitr"><span><b>Restore to any minute</b><i>Point-in-time recovery</i></span></label>
+      <label><input type="checkbox" value="baas"><span><b>Auth, storage and realtime</b><i>A backend next to the database</i></span></label>
+      <label><input type="checkbox" value="noops"><span><b>No server to look after</b><i>Someone else is on call</i></span></label>
+    </fieldset>
+    <ol class="ranking" aria-live="polite">
+      <li data-p="basalith"><div class="ph"><svg width="26" height="20" viewBox="80 20 370 265" aria-hidden="true"><polygon fill="#7c8086" points="92,178 145,86 177,55 240,38 322,32 356,44 396,74 426,120 436,170 416,236 330,273 186,273 114,246"/><polygon fill="#424448" points="104,218 154,236 158,240 214,216 249,201 270,206 304,226 330,216 354,196 378,201 404,210 416,236 330,273 186,273 114,246"/><polygon fill="#a3c27a" points="322,32 356,44 372,96 362,150 344,148 351,100 345,54"/></svg><b>Basalith</b><span class="badge">Best match</span><span class="score"></span></div><div class="bar"><i></i></div><ul class="verdicts"></ul></li>
+      <li data-p="neon"><div class="ph"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="#00E599" d="M24 0V24l-9.365-8.045V24H0V0ZM2.942 21.087h8.751V9.563l9.365 8.204V2.919L2.942 2.914Z"/></svg><b>Neon</b><span class="badge">Best match</span><span class="score"></span></div><div class="bar"><i></i></div><ul class="verdicts"></ul></li>
+      <li data-p="supabase"><div class="ph"><svg width="22" height="22" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#3FCF8E" d="M11.9 1.036c-.015-.986-1.26-1.41-1.874-.637L.764 12.05C-.33 13.427.65 15.455 2.409 15.455h9.579l.113 7.51c.014.985 1.259 1.408 1.873.636l9.262-11.653c1.093-1.375.113-3.403-1.645-3.403h-9.642z"/></svg><b>Supabase</b><span class="badge">Best match</span><span class="score"></span></div><div class="bar"><i></i></div><ul class="verdicts"></ul></li>
+    </ol>
+  </div>
+  <p class="fine">Based on the public pages of Neon and Supabase in December 2026. Plans change: check theirs before you decide.</p>
+</div></section>
+
+<section id="open-source"><div class="wrap oss">
+  <div>
+    <h2>Open source, all of it.</h2>
+    <p class="lead">The installer, the console and every module live in one public repository under AGPL-3.0. There is no account to create and no telemetry: the server only reaches out to check for signed updates.</p>
+    <a class="repo" href="#"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>Read the code on GitHub</a>
+  </div>
+  <div class="oss-facts">
+    <div><h3>Read it before it runs as root</h3><p>The install script and the binary it fetches are both in the repository. Releases are signed, and the script checks the signature before running anything.</p></div>
+    <div><h3>Your server does not need us</h3><p>Nothing depends on a service we run. If the project stopped tomorrow, your Postgres would keep running, and you could build Basalith yourself.</p></div>
+    <div><h3>Change it, send it back</h3><p>Fork it, adapt a module, open a pull request. The docs explain every check and every message.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Everything a serverless app needs from Postgres</h2>
+  <div class="get">
+    <div><h3>A pooler in front</h3><p>PgBouncer in transaction mode, so a burst of function calls shares a few connections. A <code>_migrate</code> alias in session mode for migrations.</p></div>
+    <div><h3>TLS everywhere</h3><p>A Let's Encrypt certificate renewed by itself. No domain yet? A self-signed one on the IP, and you add the domain later.</p></div>
+    <div><h3>A console in the browser</h3><p>Create databases and accounts, copy the URLs, browse tables, run SQL, find slow queries. Behind an SSH tunnel, never on the Internet.</p></div>
+    <div><h3>Backups and alerts</h3><p>A dump of every database each night, kept 14 days. Telegram or Discord when the disk fills up or a backup fails.</p></div>
+    <div><h3>Updates that roll back</h3><p>Signed releases, a backup before each update, and the previous version back if the new one does not start.</p></div>
+    <div><h3>Protected by default</h3><p>A firewall with only the ports it needs, and fail2ban on the pooler against password guessing.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>From a blank VPS to a DATABASE_URL</h2>
+  <div class="steps">
+    <div><h3>Run one command</h3><p>On Ubuntu 24.04 or 26.04, or Debian 12 or 13. A domain is optional.</p></div>
+    <div><h3>Pass the checks</h3><p>DNS, ports, memory, your hosting provider's firewall, tested for real. Nothing changes on the server until they pass.</p></div>
+    <div><h3>Copy the URL</h3><p>Open the console, create a database, paste its URL in Vercel. That's it.</p></div>
+  </div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <h2>Questions</h2>
+  <details open><summary>Can Vercel, Netlify or Cloudflare Workers connect to it?</summary><p>Yes. Anything that speaks Postgres connects through the pooler on port 6432, with TLS. The console gives the exact URL for Prisma, Drizzle, node-postgres and psql.</p></details>
+  <details><summary>Do I need a domain?</summary><p>No. Without one, the server uses its IP address and a certificate it makes itself: connections are encrypted, but your app cannot verify the server. Add a domain later from the console.</p></details>
+  <details><summary>What size of server?</summary><p>1 GB of RAM and 10 GB of disk at minimum, 2 GB recommended. Postgres is tuned for the memory it finds.</p></details>
+  <details><summary>What if an update breaks something?</summary><p>Every update backs up the databases first, and puts the previous version back if the new one does not start.</p></details>
+  <details><summary>Is it really free?</summary><p>Yes, under AGPL-3.0: use it, change it, run it for your company. If you change Basalith and offer it to others as a service, you share your changes. Contributions go through a contributor agreement, which also lets the project offer Basalith under other terms, for example as a hosted service.</p></details>
+  <details><summary>Can I keep it off the Internet?</summary><p>Yes. Install it with the server's Tailscale or WireGuard address, and only machines on that network can connect.</p></details>
+</div></section>
+
+<div class="wrap end">
+  <h2>Try it on a $5 VPS.</h2>
+  <div class="cmd"><span><span class="p">$ </span>curl -fsSL https://get.basalith.dev | sh</span><button>Copy</button></div>
+</div>
+
+<div class="wrap"><footer><span>Basalith is free software, under AGPL-3.0.</span><a href="#">GitHub</a><a href="#">Docs</a><a href="#">Security</a></footer></div>
+
+<script>
+(function(){
+  const Y='y',P='p',N='n';
+  const data={
+    basalith:{price:[Y,'Fixed: your VPS'],data:[Y,'On your own server'],oss:[Y,'All of it, AGPL-3.0'],branch:[N,'No branching'],zero:[N,'Always on'],pitr:[N,'Nightly dumps only'],baas:[N,'Plain Postgres'],noops:[P,'You run it; updates install by themselves']},
+    neon:{price:[P,'Plans, plus usage'],data:[N,'Their cloud'],oss:[P,'Open-source core'],branch:[Y,'Branches in seconds'],zero:[Y,'Scales to zero'],pitr:[Y,'Point-in-time restore'],baas:[N,'Database only'],noops:[Y,'Fully managed']},
+    supabase:{price:[P,'Plans, plus usage'],data:[P,'Their cloud, or self-host'],oss:[Y,'Open source, self-hostable'],branch:[P,'Branching on paid plans'],zero:[N,'Always on'],pitr:[P,'Point-in-time as an add-on'],baas:[Y,'Auth, storage, realtime'],noops:[Y,'Fully managed']}
+  };
+  const icon={y:'<svg width="14" height="14" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#a3c27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    p:'<svg width="14" height="14" viewBox="0 0 16 16"><path d="M4 8h8" stroke="#e0b64a" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    n:'<svg width="14" height="14" viewBox="0 0 16 16"><path d="M5 5l6 6M11 5l-6 6" stroke="#6b737b" stroke-width="1.6" stroke-linecap="round"/></svg>'};
+  const order=['basalith','neon','supabase'];
+  const list=document.querySelector('.ranking');
+  const boxes=[...document.querySelectorAll('.crit input')];
+  function render(){
+    const on=boxes.filter(b=>b.checked).map(b=>b.value);
+    const sc={};
+    order.forEach(p=>{sc[p]=on.reduce((a,c)=>a+(data[p][c][0]===Y?1:data[p][c][0]===P?.5:0),0)});
+    const ranked=[...order].sort((a,b)=>sc[b]-sc[a]||order.indexOf(a)-order.indexOf(b));
+    const items=[...list.children];
+    const first=new Map(items.map(li=>[li,li.getBoundingClientRect().top]));
+    items.forEach(li=>{
+      const p=li.dataset.p;
+      li.querySelector('.verdicts').innerHTML=on.length?on.map(c=>{const [v,t]=data[p][c];return '<li class="'+v+'">'+icon[v]+'<span>'+t+'</span></li>'}).join(''):'<li class="n"><span>Tick what matters to you.</span></li>';
+      li.querySelector('.score').textContent=on.length?(sc[p]%1?sc[p].toFixed(1):sc[p])+' of '+on.length:'';
+      li.querySelector('.bar i').style.width=on.length?(sc[p]/on.length*100)+'%':'0';
+      li.classList.toggle('top',on.length>0&&p===ranked[0]&&sc[ranked[0]]>sc[ranked[1]]);
+    });
+    ranked.forEach(p=>list.appendChild(list.querySelector('[data-p="'+p+'"]')));
+    items.forEach(li=>{const d=first.get(li)-li.getBoundingClientRect().top;if(d){li.style.transition='none';li.style.transform='translateY('+d+'px)';requestAnimationFrame(()=>{li.style.transition='';li.style.transform='';});}});
+  }
+  boxes.forEach(b=>b.addEventListener('change',render));
+  render();
+})();
+</script>
+</body>
+</html>

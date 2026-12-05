@@ -1,0 +1,203 @@
+package firewall_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/basalith/basalith/internal/firewall"
+)
+
+func TestRules_Golden(t *testing.T) {
+	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, Tailscale: true}.Nft()
+	require.NoError(t, err)
+	want, err := os.ReadFile("testdata/basalith.nft")
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+}
+
+func TestRules_NoTailscale(t *testing.T) {
+	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432}.Nft()
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "tailscale0")
+	assert.NotContains(t, string(got), "41641")
+	assert.NotContains(t, string(got), "443")
+	assert.NotContains(t, string(got), "5432")
+	assert.NotContains(t, string(got), "7400")
+}
+
+func TestRules_AllSSHPorts(t *testing.T) {
+	got, err := firewall.Spec{SSHPorts: []int{2222, 22, 2222}, PoolerPort: 6432}.Nft()
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "tcp dport { 22, 2222 } accept")
+}
+
+func TestRules_NoSSHPortsRefused(t *testing.T) {
+	_, err := firewall.Spec{PoolerPort: 6432}.Nft()
+	var fe *firewall.Error
+	require.ErrorAs(t, err, &fe)
+	assert.NotEmpty(t, fe.Fix)
+}
+
+func TestValidate(t *testing.T) {
+	cases := map[string]firewall.Spec{
+		"ssh 0":            {SSHPorts: []int{0}, PoolerPort: 6432},
+		"ssh 65536":        {SSHPorts: []int{65536}, PoolerPort: 6432},
+		"pooler 0":         {SSHPorts: []int{22}},
+		"pooler 5432":      {SSHPorts: []int{22}, PoolerPort: 5432},
+		"pooler 7400":      {SSHPorts: []int{22}, PoolerPort: 7400},
+		"pooler 443":       {SSHPorts: []int{22}, PoolerPort: 443},
+		"pooler = ssh":     {SSHPorts: []int{22, 6432}, PoolerPort: 6432},
+		"pooler too large": {SSHPorts: []int{22}, PoolerPort: 70000},
+	}
+	for name, s := range cases {
+		t.Run(name, func(t *testing.T) {
+			var fe *firewall.Error
+			require.ErrorAs(t, s.Validate(), &fe)
+			assert.NotEmpty(t, fe.Fix)
+			_, err := s.Nft()
+			assert.Error(t, err)
+		})
+	}
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22, 2222}, PoolerPort: 6432}.Validate())
+}
+
+func TestUnit(t *testing.T) {
+	want := `[Unit]
+Description=Basalith firewall
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/basalith firewall boot
+
+[Install]
+WantedBy=multi-user.target
+`
+	assert.Equal(t, want, string(firewall.Unit()))
+}
+
+// TestNft_Syntax checks the generated file with "nft -c -f" in debian:13
+// (pinned image, nftables installed at startup: it is slow).
+func TestNft_Syntax(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: skipped with -short")
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker absent")
+	}
+	if err := exec.Command("docker", "info").Run(); err != nil {
+		t.Skip("docker unreachable")
+	}
+	ctx := context.Background()
+	for name, s := range map[string]firewall.Spec{
+		"without tailscale": {SSHPorts: []int{22, 2222}, PoolerPort: 6432},
+		"with tailscale":    {SSHPorts: []int{22}, PoolerPort: 6432, Tailscale: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules, err := s.Nft()
+			require.NoError(t, err)
+			ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+				ContainerRequest: testcontainers.ContainerRequest{
+					Image: "debian:13",
+					Cmd: []string{"sh", "-c",
+						"apt-get update -qq >/dev/null && apt-get install -y -qq nftables >/dev/null && touch /ready && sleep 600"},
+					Files: []testcontainers.ContainerFile{{
+						Reader: bytes.NewReader(rules), ContainerFilePath: "/tmp/basalith.nft", FileMode: 0o644,
+					}},
+					HostConfigModifier: func(hc *container.HostConfig) { hc.CapAdd = []string{"NET_ADMIN"} },
+					WaitingFor: wait.ForExec([]string{"test", "-f", "/ready"}).
+						WithStartupTimeout(5 * time.Minute).WithPollInterval(2 * time.Second),
+				},
+				Started: true,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
+
+			code, r, err := ctr.Exec(ctx, []string{"nft", "-c", "-f", "/tmp/basalith.nft"}, tcexec.Multiplexed())
+			require.NoError(t, err)
+			var out bytes.Buffer
+			_, _ = out.ReadFrom(r)
+			assert.Equal(t, 0, code, strings.TrimSpace(out.String()))
+		})
+	}
+}
+
+func TestSpecValidate_PoolerOnConfiguredPostgresPort(t *testing.T) {
+	var fe *firewall.Error
+	s := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 5433, PostgresPort: 5433}
+	require.ErrorAs(t, s.Validate(), &fe)
+	assert.Contains(t, fe.Cause, "5433")
+	assert.NotEmpty(t, fe.Fix)
+
+	s = firewall.Spec{SSHPorts: []int{22}, PoolerPort: 7500, ConsolePort: 7500}
+	require.ErrorAs(t, s.Validate(), &fe)
+
+	// Moved ports: 5432 and 7400 become free again for the pooler.
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 5432, PostgresPort: 5433}.Validate())
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 7400, ConsolePort: 7500}.Validate())
+
+	// Zero: the usual ports (spec written by a previous version).
+	b, err := json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "postgres_port")
+	assert.NotContains(t, string(b), "console_port")
+	b, err = json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, ConsolePort: 7500})
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"postgres_port":5433`)
+	assert.Contains(t, string(b), `"console_port":7500`)
+}
+
+func TestNft_ExtraPortsAndNoHTTP(t *testing.T) {
+	// Unsorted list, with duplicates and the pooler itself.
+	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432,
+		ExtraPorts: []int{8443, 3000, 8443, 6432}, CloseHTTP: true}.Nft()
+	require.NoError(t, err)
+	want, err := os.ReadFile("testdata/extra-no-http.nft")
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+
+	got, err = firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{80, 3000}}.Nft()
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "tcp dport { 80, 3000, 6432 } accept")
+}
+
+func TestSpecValidate_ExtraPortPostgresRefused(t *testing.T) {
+	for name, s := range map[string]firewall.Spec{
+		"postgres":       {SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{8080, 5432}},
+		"postgres moved": {SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, ExtraPorts: []int{5433}},
+		"console":        {SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{7400}},
+		"console moved":  {SSHPorts: []int{22}, PoolerPort: 6432, ConsolePort: 7500, ExtraPorts: []int{7500}},
+		"zero":           {SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{0}},
+		"too big":        {SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{65536}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fe *firewall.Error
+			require.ErrorAs(t, s.Validate(), &fe)
+			assert.NotEmpty(t, fe.Fix)
+			_, err := s.Nft()
+			assert.Error(t, err)
+		})
+	}
+	var fe *firewall.Error
+	require.ErrorAs(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{5432}}.Validate(), &fe)
+	assert.Contains(t, fe.Cause, "5432")
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, ExtraPorts: []int{5432, 8080}}.Validate())
+}

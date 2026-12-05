@@ -1,0 +1,33 @@
+# Persistent development stack: Postgres + PgBouncer, same options as
+# internal/testenv. Start with `make dev-stack`. Dev passwords only, ports
+# bound to 127.0.0.1.
+name: basalith-dev
+services:
+  postgres:
+    image: postgres:18.7
+    command: ["-c", "shared_preload_libraries=pg_stat_statements", "-c", "password_encryption=scram-sha-256", "-c", "logging_collector=on", "-c", "log_destination=jsonlog", "-c", "log_directory=log", "-c", "log_filename=postgresql-%a-%H.log", "-c", "log_rotation_age=60", "-c", "log_rotation_size=0", "-c", "log_truncate_on_rotation=on", "-c", "log_min_error_statement=panic", "-c", "log_timezone=UTC", "-c", "pg_stat_statements.track_utility=off", "-c", "lc_messages=C"]
+    environment:
+      POSTGRES_PASSWORD: postgres-dev-password
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  pgbouncer:
+    build: ../pgbouncer
+    environment:
+      PGBOUNCER_AUTH_PASSWORD: pooler-auth-dev-password
+      PGBOUNCER_ADMIN_PASSWORD: pooler-admin-dev-password
+    ports:
+      - "127.0.0.1:16432:6432"
+    volumes:
+      - ./aliases:/etc/pgbouncer/aliases
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  pgdata:

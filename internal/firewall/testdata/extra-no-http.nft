@@ -1,0 +1,13 @@
+table inet basalith; delete table inet basalith;
+table inet basalith {
+	chain input {
+		type filter hook input priority 0; policy drop;
+		iif lo accept
+		ct state established,related accept
+		ct state invalid drop
+		meta l4proto { icmp, ipv6-icmp } accept
+		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+		tcp dport { 22 } accept
+		tcp dport { 3000, 6432, 8443 } accept
+	}
+}

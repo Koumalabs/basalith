@@ -1,0 +1,218 @@
+<style>
+  .ui{--bg:#171717;--panel:#1c1c1c;--line:#2e2e2e;--line2:#262626;--tx:#ededed;--mut:#a1a1a1;--acc:#3ecf8e;--err:#e5484d;--warn:#f5a524;
+      font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13px;margin-bottom:34px}
+  .ui .top{display:flex;align-items:center;gap:10px;height:46px;padding:0 14px;border-bottom:1px solid var(--line)}
+  .ui .logo{width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#3ecf8e,#1d7a55)}
+  .ui .sep{color:#444}
+  .ui .chip{font:500 10px ui-monospace,monospace;letter-spacing:.06em;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--mut)}
+  .ui .chip.g{color:var(--acc);border-color:#1f5c43;background:#12291f}
+  .ui .chip.w{color:var(--warn);border-color:#5c461f;background:#2a2112}
+  .ui .b{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 10px;color:var(--tx);font-size:12px;white-space:nowrap}
+  .ui .b.p{background:#12291f;border-color:#1f5c43;color:var(--acc)}
+  .ui .b.solid{background:var(--acc);border-color:var(--acc);color:#07140e;font-weight:600}
+  .ui .row{display:flex}
+  .ui .rail{width:46px;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px 0}
+  .ui .rail i{width:18px;height:18px;border:1.5px solid #5a5a5a;border-radius:4px;display:block}
+  .ui .rail i.on{border-color:var(--tx);box-shadow:0 0 0 6px #262626}
+  .ui .body{flex:1;padding:26px 30px;min-width:0}
+  .ui .lab{font:500 10.5px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
+  .ui h1{font-size:24px;font-weight:500;margin:0 0 6px;color:var(--tx)}
+  .ui .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .ui .pc{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:16px}
+  .ui .pc h4{margin:0;font-size:14px;font-weight:500;display:flex;justify-content:space-between;align-items:center;color:var(--tx)}
+  .ui .st{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
+  .ui .d{width:7px;height:7px;border-radius:50%;background:var(--acc)}.ui .d.w{background:var(--warn)}
+  .ui .meta{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:14px}
+  .ui .meta .v{font-size:13px;margin-top:3px}
+  .ui .tile{display:flex;gap:12px;align-items:center}
+  .ui .ic{width:46px;height:46px;border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--mut);background:var(--panel);flex:none}
+  .ui .two{display:grid;grid-template-columns:1fr 1fr;gap:18px 26px;margin-top:18px}
+  .ui .canvas{border:1px solid var(--line2);border-radius:10px;background-image:radial-gradient(#2a2a2a 1px,transparent 1px);background-size:14px 14px;display:flex;align-items:center;justify-content:center;min-height:230px}
+  .ui .node{border:1px solid var(--line);background:var(--panel);border-radius:8px;width:270px}
+  .ui .node .h{display:flex;gap:10px;padding:12px}
+  .ui .node .f{border-top:1px solid var(--line);padding:8px 12px;font-size:11.5px;color:var(--mut)}
+  .ui .field{background:#121212;border:1px solid var(--line);border-radius:6px;padding:9px 11px;font:12px ui-monospace,monospace;color:#d4d4d4;margin:6px 0 14px;display:flex;justify-content:space-between;gap:10px}
+  .ui .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:4px 0 0}
+  .ui .tab{padding:8px 12px;color:var(--mut);font-size:12.5px}.ui .tab.on{color:var(--tx);box-shadow:inset 0 -2px 0 var(--acc)}
+  .ui pre{background:#121212;border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;padding:14px;font:12px/1.6 ui-monospace,monospace;color:#d4d4d4;margin:0}
+  .ui .k{color:#ff7b72}.ui .s{color:#a5d6ff}.ui .c{color:#6e6e6e}
+  .ui .modal{max-width:620px;margin:10px auto;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:22px 24px}
+  .ui .input{background:#121212;border:1px solid #3a3a3a;border-radius:6px;padding:9px 11px;font-size:13px;color:var(--tx);margin:6px 0 4px}
+  .ui .note{border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--mut);font-size:12px;margin-top:14px}
+  .term{font-family:ui-monospace,"SF Mono",Menlo,monospace;background:#111;color:#ddd;border:1px solid #2e2e2e;border-radius:10px;padding:18px 20px;font-size:12.5px;line-height:1.65;margin-bottom:22px;white-space:pre;overflow:auto}
+  .term .g{color:#3ecf8e}.term .y{color:#f5a524}.term .r{color:#e5484d}.term .m{color:#7a7a7a}.term .bb{color:#fff;font-weight:600}.term .c{color:#7cc4ff}
+  .sec{font:500 11px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:#888;margin:8px 0 10px}
+</style>
+
+<h2>Basalith · maquettes de la v1</h2>
+<p class="subtitle">Toutes les maquettes réunies, aux couleurs retenues, sans les migrations. Données fictives. Logo et couleur d'accent provisoires.</p>
+
+<!-- ============ 1. CONNEXION ============ -->
+<div class="sec">1 · Connexion</div>
+<div class="ui">
+  <div style="min-height:300px;display:flex;align-items:center;justify-content:center;background-image:radial-gradient(#232323 1px,transparent 1px);background-size:16px 16px">
+    <div style="width:340px;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:26px">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:18px"><div class="logo"></div><b style="font-weight:500;font-size:15px">Basalith</b><span class="chip" style="margin-left:auto">db.exemple.com</span></div>
+      <div class="lab">E-mail</div><div class="input">toi@exemple.com</div>
+      <div class="lab" style="margin-top:10px">Mot de passe</div><div class="input">••••••••••••••</div>
+      <div class="b solid" style="text-align:center;margin-top:16px;padding:9px">Se connecter</div>
+      <div style="color:var(--mut);font-size:11.5px;margin-top:14px;text-align:center">Console accessible uniquement par tunnel SSH ou Tailscale</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 2. PROJETS ============ -->
+<div class="sec">2 · Tous les projets (page d'accueil)</div>
+<div class="ui">
+  <div class="top"><div class="logo"></div><b style="font-weight:500">Basalith</b><span class="sep">/</span><span>db.exemple.com</span><span class="chip g">EN LIGNE</span><span style="flex:1"></span><span class="b">Rechercher… ⌘K</span><span class="b p">+ Nouvelle base</span></div>
+  <div class="row">
+    <div class="rail"><i class="on"></i><i></i><i></i><i></i></div>
+    <div class="body">
+      <h1>Projets</h1>
+      <div style="color:var(--mut);margin-bottom:20px">3 bases · Postgres 18.6 · CPU 3 % · RAM 31 % · Disque 4 % · sauvegarde cette nuit à 3 h 30</div>
+      <div class="grid">
+        <div class="pc"><h4>pilote <span class="st"><span class="d"></span>Sain</span></h4>
+          <div class="meta"><div><div class="lab">Taille</div><div class="v">128 Mo</div></div><div><div class="lab">Connexions</div><div class="v">8</div></div><div><div class="lab">Tables</div><div class="v">23</div></div><div><div class="lab">Sauvegarde</div><div class="v">cette nuit</div></div></div></div>
+        <div class="pc"><h4>boutique <span class="st"><span class="d w"></span>Connexions élevées</span></h4>
+          <div class="meta"><div><div class="lab">Taille</div><div class="v">412 Mo</div></div><div><div class="lab">Connexions</div><div class="v">36 / 40</div></div><div><div class="lab">Tables</div><div class="v">41</div></div><div><div class="lab">Sauvegarde</div><div class="v">cette nuit</div></div></div></div>
+        <div class="pc"><h4>blog <span class="st"><span class="d"></span>Sain</span></h4>
+          <div class="meta"><div><div class="lab">Taille</div><div class="v">24 Mo</div></div><div><div class="lab">Connexions</div><div class="v">1</div></div><div><div class="lab">Tables</div><div class="v">6</div></div><div><div class="lab">Sauvegarde</div><div class="v">cette nuit</div></div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 3. PROJET ============ -->
+<div class="sec">3 · Un projet</div>
+<div class="ui">
+  <div class="top"><div class="logo"></div><b style="font-weight:500">Basalith</b><span class="sep">/</span><span>pilote</span><span class="chip g">SAIN</span><span class="b" style="margin-left:6px">⇄ Connect</span><span style="flex:1"></span><span class="b">Rechercher… ⌘K</span></div>
+  <div class="row">
+    <div class="rail"><i class="on"></i><i></i><i></i><i></i></div>
+    <div class="body">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:30px">
+        <div>
+          <h1>pilote</h1>
+          <div style="display:flex;gap:8px;align-items:center;color:var(--mut)">db.exemple.com:6432/pilote <span class="b">Copier ▾</span></div>
+          <div class="two">
+            <div class="tile"><div class="ic">●●</div><div><div class="lab">Statut</div><div style="margin-top:3px">Sain</div></div></div>
+            <div class="tile"><div class="ic">⛁</div><div><div class="lab">Taille</div><div style="margin-top:3px">128 Mo · 23 tables</div></div></div>
+            <div class="tile"><div class="ic">⇆</div><div><div class="lab">Connexions</div><div style="margin-top:3px">8 actives · max 40</div></div></div>
+            <div class="tile"><div class="ic">▤</div><div><div class="lab">Dernière sauvegarde</div><div style="margin-top:3px">Cette nuit, 3 h 30 · 31 Mo</div></div></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:24px"><span class="b">Régénérer le mot de passe</span><span class="b" style="color:var(--err);border-color:#5c2626">Supprimer la base</span></div>
+        </div>
+        <div class="canvas"><div class="node"><div class="h"><div class="ic" style="width:32px;height:32px">⛁</div><div><div>Base principale</div><div style="color:var(--mut);font-size:12px">Postgres 18.6 · pooler TLS</div></div></div><div class="f">CPU 3 % · Disque 4 % · RAM 31 % · 8/100 conns</div></div></div>
+      </div>
+      <div class="note" style="margin-top:24px">Graphiques d'activité (requêtes, connexions, temps de réponse) : version 3.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 4. NOUVELLE BASE ============ -->
+<div class="sec">4 · Nouvelle base</div>
+<div class="ui">
+  <div class="top"><div class="logo"></div><b style="font-weight:500">Basalith</b><span class="sep">/</span><span>Nouvelle base</span></div>
+  <div style="padding:26px">
+    <div class="modal">
+      <div style="font-size:17px;font-weight:500">Créer une base</div>
+      <div style="color:var(--mut);margin:4px 0 16px">Une base, son rôle dédié et son accès pour les migrations, prêts pour Vercel.</div>
+      <div class="lab">Nom</div>
+      <div class="input" style="border-color:#1f5c43">mon_app<span style="color:var(--mut)">▍</span></div>
+      <div style="color:var(--mut);font-size:11.5px">Minuscules, chiffres et _ · commence par une lettre</div>
+      <div class="note">Sera créé : rôle <b style="color:var(--tx)">mon_app</b> · base <b style="color:var(--tx)">mon_app</b> · accès migrations <b style="color:var(--tx)">mon_app_migrate</b> · statistiques de requêtes</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px"><span class="b">Annuler</span><span class="b solid">Créer la base</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 5. CONNECT ============ -->
+<div class="sec">5 · Connect (juste après la création, puis via le bouton « Connect »)</div>
+<div class="ui">
+  <div class="top"><div class="logo"></div><b style="font-weight:500">Basalith</b><span class="sep">/</span><span>mon_app</span><span class="chip g">CRÉÉE</span></div>
+  <div style="padding:26px 30px">
+    <div style="font-size:17px;font-weight:500">Brancher mon_app sur ton projet</div>
+    <div style="color:var(--mut);margin:4px 0 18px">Ajoute ces deux variables dans Vercel → Settings → Environment Variables. Région conseillée : <b style="color:var(--tx)">cdg1 (Paris)</b>.</div>
+    <div style="border:1px solid #5c461f;background:#2a2112;color:var(--warn);border-radius:8px;padding:9px 12px;font-size:12px;margin-bottom:16px">Le mot de passe n'est affiché qu'une fois. Copie-le maintenant : ensuite il faudra le régénérer.</div>
+    <div class="lab">DATABASE_URL · l'app (mode transaction)</div>
+    <div class="field"><span>postgresql://mon_app:••••••••@db.exemple.com:6432/mon_app?sslmode=verify-full</span><span style="color:var(--mut)">👁 ⧉</span></div>
+    <div class="lab">DIRECT_URL · les migrations au build (mode session)</div>
+    <div class="field"><span>postgresql://mon_app:••••••••@db.exemple.com:6432/mon_app_migrate?sslmode=verify-full</span><span style="color:var(--mut)">👁 ⧉</span></div>
+    <div class="tabs"><span class="tab on">Prisma 7</span><span class="tab">Prisma 6</span><span class="tab">Drizzle</span><span class="tab">node-postgres</span><span class="tab">.env</span></div>
+<pre><span class="c">// prisma.config.ts — les migrations passent par DIRECT_URL</span>
+<span class="k">import</span> { defineConfig, env } <span class="k">from</span> <span class="s">"prisma/config"</span>
+
+<span class="k">export default</span> defineConfig({
+  schema: <span class="s">"prisma/schema.prisma"</span>,
+  datasource: { url: env(<span class="s">"DIRECT_URL"</span>) },
+})
+
+<span class="c">// lib/db.ts — l'app passe par DATABASE_URL (pooler, mode transaction)</span>
+<span class="k">import</span> { PrismaClient } <span class="k">from</span> <span class="s">"./generated/prisma"</span>
+<span class="k">import</span> { PrismaPg } <span class="k">from</span> <span class="s">"@prisma/adapter-pg"</span>
+
+<span class="k">export const</span> db = <span class="k">new</span> PrismaClient({
+  adapter: <span class="k">new</span> PrismaPg({ connectionString: process.env.DATABASE_URL }),
+})</pre>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px"><span class="b solid">J'ai copié, c'est bon</span></div>
+  </div>
+</div>
+
+<!-- ============ 6. INSTALLATION ============ -->
+<div class="sec">6 · Installation · avant de commencer</div>
+<div class="term"><span class="bb">basalith · installation</span>                                     <span class="m">étape 1/3 · préparation</span>
+
+  Avant de lancer quoi que ce soit, fais ces 3 choses :
+
+  <span class="c">1.</span> Crée un enregistrement DNS  <span class="bb">A  db.exemple.com → 203.0.113.10</span>
+     <span class="m">Chez Cloudflare : nuage gris (DNS only), sinon le pooler ne marchera pas.</span>
+  <span class="c">2.</span> Dans le pare-feu de ton hébergeur, ouvre :
+       <span class="bb">80/tcp</span>    <span class="m">certificat Let's Encrypt (création et renouvellement, à laisser ouvert)</span>
+       <span class="bb">6432/tcp</span>  <span class="m">connexions Postgres depuis Vercel</span>
+  <span class="c">3.</span> Garde un accès de secours (console de ton hébergeur) au cas où.
+
+  <span class="bb">Vérifications</span>
+  <span class="g">✓</span> Système        Ubuntu 26.04 · 4 cœurs · 7,8 Go RAM · 76 Go libres
+  <span class="g">✓</span> Serveur dédié  aucun Postgres, aucun service sur 80, 5432, 6432
+  <span class="g">✓</span> Docker         absent → sera installé
+  <span class="g">✓</span> DNS            db.exemple.com pointe bien vers ce serveur
+  <span class="r">✗</span> Port 80        <span class="r">injoignable depuis Internet</span>
+                   <span class="y">→ Ouvre 80/tcp dans le pare-feu de ton hébergeur, puis appuie sur Entrée.</span>
+                   <span class="m">  Test réel : Let's Encrypt (environnement de test) a essayé de joindre le serveur.</span>
+
+  <span class="m">[Entrée] revérifier   [q] quitter</span></div>
+
+<div class="sec">7 · Installation · en cours</div>
+<div class="term"><span class="bb">basalith · installation</span>                                     <span class="m">étape 2/3 · installation</span>
+
+  <span class="g">✓</span> Docker installé                                              <span class="m">38 s</span>
+  <span class="g">✓</span> Pare-feu : 80 et 6432 ouverts · console en local seulement   <span class="m">2 s</span>
+  <span class="g">✓</span> Certificat TLS pour db.exemple.com (valable jusqu'au 8 fév.)  <span class="m">11 s</span>
+  <span class="g">⠼</span> <span class="bb">Postgres 18 : démarrage et réglage pour 7,8 Go de RAM</span>         <span class="m">0:14</span>
+      <span class="m">│ shared_buffers = 2GB · effective_cache_size = 6GB</span>
+  <span class="m">○</span> Pooler (TLS, mode transaction + accès migrations)
+  <span class="m">○</span> Protection contre les essais de mots de passe
+  <span class="m">○</span> Sauvegardes chaque nuit
+  <span class="m">○</span> Console + compte administrateur
+
+  <span class="g">████████████████░░░░░░░░░░░░░░</span>  4/8   <span class="m">[l] voir le journal détaillé</span></div>
+
+<div class="sec">8 · Installation · quand ça bloque</div>
+<div class="term">  <span class="g">✓</span> Certificat TLS pour db.exemple.com                            <span class="m">11 s</span>
+  <span class="r">✗</span> <span class="bb">Postgres 18</span>
+      <span class="r">Le conteneur n'a pas démarré : le disque est plein (0,3 Go libres).</span>
+      <span class="y">→ Libère au moins 5 Go, par exemple : sudo journalctl --vacuum-size=200M</span>
+      <span class="m">Journal complet : /var/log/basalith/install.log</span>
+
+  <span class="m">Relance « basalith install » : les 3 étapes terminées ne seront pas refaites.</span></div>
+
+<div class="sec">9 · Installation · terminé</div>
+<div class="term">  <span class="g">✓ Basalith est installé.</span>                                           <span class="m">2 min 41 s</span>
+
+  <span class="bb">Ouvrir la console</span>  depuis ton ordinateur :
+     <span class="c">ssh -L 7400:127.0.0.1:7400 admin@203.0.113.10</span>
+     puis  <span class="c">http://localhost:7400</span>
+  <span class="m">Tailscale détecté : aussi sur http://100.64.0.10:7400</span>
+
+  <span class="bb">Compte administrateur</span>  toi@exemple.com · mot de passe choisi à l'étape 1
+  <span class="bb">Journaux</span>               /var/log/basalith/
+  <span class="bb">Mise à jour</span>            sudo basalith upgrade</div>

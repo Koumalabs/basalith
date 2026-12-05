@@ -1,0 +1,120 @@
+name: image-watch
+
+# Every day: compares the pinned images (Postgres, and Alpine with PgBouncer)
+# to their latest version, and opens a pull request when one has changed
+# (deploy/release/image-watch.sh). Nothing else: no version, no tag, no
+# release, no secret other than GITHUB_TOKEN. The maintainer reviews and
+# merges, then publishes (docs/release.md).
+#
+# A pull request opened with the GitHub Actions token triggers no other
+# workflow: the CI is therefore called here (ci.yml, workflow_call) on the
+# pushed branch, and its result is written as a comment on the pull request.
+# Repository setting required: Settings, Actions, General, "Allow GitHub Actions
+# to create and approve pull requests".
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+# No permissions by default; each job asks for what it needs.
+permissions: {}
+
+# One watch at a time; a late run waits, it cancels none.
+concurrency:
+  group: image-watch
+  cancel-in-progress: false
+
+jobs:
+  # Two independent jobs: the failure of one does not stop the other.
+  watch-postgres:
+    runs-on: ubuntu-latest
+    # Only from the default branch: the pull requests start from it.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      branch: ${{ steps.watch.outputs.postgres }}
+    steps:
+      # actions/checkout v7.0.1: the token stays, git push uses it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+
+      - id: watch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_WATCH_BASE: ${{ github.event.repository.default_branch }}
+        run: deploy/release/image-watch.sh postgres
+
+  ci-postgres:
+    needs: watch-postgres
+    if: needs.watch-postgres.outputs.branch != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.watch-postgres.outputs.branch }}
+
+  watch-pgbouncer:
+    runs-on: ubuntu-latest
+    # Only from the default branch: the pull requests start from it.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      branch: ${{ steps.watch.outputs.pgbouncer }}
+    steps:
+      # actions/checkout v7.0.1: the token stays, git push uses it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+
+      - id: watch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_WATCH_BASE: ${{ github.event.repository.default_branch }}
+        run: deploy/release/image-watch.sh pgbouncer
+
+  ci-pgbouncer:
+    needs: watch-pgbouncer
+    if: needs.watch-pgbouncer.outputs.branch != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.watch-pgbouncer.outputs.branch }}
+
+  # The CI result, as a comment on each opened pull request.
+  result:
+    needs: [watch-postgres, watch-pgbouncer, ci-postgres, ci-pgbouncer]
+    if: always() && (needs.watch-postgres.outputs.branch != '' || needs.watch-pgbouncer.outputs.branch != '')
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH_POSTGRES: ${{ needs.watch-postgres.outputs.branch }}
+          BRANCH_PGBOUNCER: ${{ needs.watch-pgbouncer.outputs.branch }}
+          RESULT_POSTGRES: ${{ needs.ci-postgres.result }}
+          RESULT_PGBOUNCER: ${{ needs.ci-pgbouncer.result }}
+        run: |
+          set -eu
+          comment() {
+            branch="$1"
+            result="$2"
+            [ -n "$branch" ] || return 0
+            case "$result" in
+            success) text="The CI passed on this branch." ;;
+            failure) text="The CI failed on this branch: do not merge before you have read it." ;;
+            *) text="The CI did not complete ($result) on this branch." ;;
+            esac
+            gh pr comment "$branch" --body "$text Details: $RUN_URL"
+          }
+          comment "$BRANCH_POSTGRES" "$RESULT_POSTGRES"
+          comment "$BRANCH_PGBOUNCER" "$RESULT_PGBOUNCER"

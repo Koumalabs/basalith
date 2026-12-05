@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Santé, maquette</title>
+<style>
+:root{--bg:#171717;--s1:#1c1c1c;--s2:#232323;--s3:#2a2a2a;--l1:#262626;--l2:#2e2e2e;--t1:#ededed;--t2:#a1a1a1;--t3:#707070;--ok:#3ecf8e;--warn:#f1a10d;--err:#f0605d;--warn-soft:rgba(241,161,13,.12);--ok-soft:rgba(62,207,142,.12)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t1);font:13px/1.45 Inter,system-ui,sans-serif}
+.mono{font-family:ui-monospace,Menlo,monospace}
+.page{max-width:1240px;margin:0 auto;padding:22px 32px 60px}
+.head{display:flex;align-items:center;gap:14px}
+h1{margin:0;font-size:20px;font-weight:500}
+.sub{color:var(--t3);font-size:12px;margin-top:2px}
+.seg{margin-left:auto;display:flex;border:1px solid var(--l2);border-radius:6px;overflow:hidden}
+.seg span{padding:4px 10px;color:var(--t2);font-size:12px}.seg .on{background:var(--s3);color:var(--t1)}
+.status{margin-top:16px;display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:6px;background:var(--warn-soft);font-size:13px}
+.status b{color:var(--warn);font-weight:500}.status .t2{color:var(--t2)}.status .lnk{margin-left:auto;color:var(--t2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.tiles{margin-top:14px;display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.tile{background:var(--s1);border:1px solid var(--l1);border-radius:7px;padding:11px 12px 8px;cursor:pointer}
+.tile:hover{background:var(--s2)}
+.tk{display:flex;align-items:center;gap:6px;color:var(--t2);font-size:12px}
+.tk .ar{margin-left:auto;color:var(--t3)}
+.tv{font-size:20px;margin-top:4px;font-variant-numeric:tabular-nums}.tv small{font-size:12px;color:var(--t3);margin-left:4px}
+.tn{font-size:11.5px;color:var(--t3);margin-top:1px}
+.tile svg{display:block;width:100%;height:28px;margin-top:6px}
+.now{margin-top:10px;display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12px;padding:0 2px}
+.grid2{margin-top:18px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.card{background:var(--s1);border:1px solid var(--l1);border-radius:7px}
+.ch{display:flex;align-items:baseline;gap:8px;padding:10px 14px 0}
+.ch .t{font-size:13px;font-weight:500}.ch .a{margin-left:auto;color:var(--t3);font-size:11.5px}
+.big{padding:2px 14px 0;font-size:18px;font-variant-numeric:tabular-nums}.big small{font-size:12px;color:var(--t3);margin-left:4px}
+.chart{padding:6px 14px 10px}.chart svg{width:100%;height:150px;display:block}
+.ax{fill:var(--t3);font-size:10px;font-family:ui-monospace,Menlo,monospace}
+.sec{margin-top:18px}
+.sech{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--l1)}
+.sech .t{font-weight:500}
+.tabs{display:flex;gap:2px;margin-left:12px}.tabs span{padding:3px 9px;border-radius:5px;color:var(--t2);font-size:12px}.tabs .on{background:var(--s3);color:var(--t1)}
+.search{margin-left:auto;width:220px;height:26px;border:1px solid var(--l2);border-radius:5px;background:var(--bg);color:var(--t3);font-size:12px;padding:4px 8px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:400;color:var(--t3);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:7px 14px;border-bottom:1px solid var(--l1);white-space:nowrap}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}
+th .s{color:var(--t1)}
+td{padding:7px 14px;border-bottom:1px solid var(--l1);white-space:nowrap}
+tbody tr:hover td{background:var(--s2);cursor:pointer}
+tbody tr:last-child td{border-bottom:0}
+td.q{max-width:520px;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--t2)}
+.bar{display:inline-block;width:46px;height:4px;border-radius:2px;background:var(--s3);vertical-align:middle;margin-left:8px;position:relative;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--t2)}
+.pill{font-size:11px;padding:1px 7px;border-radius:9px;background:var(--warn-soft);color:var(--warn)}
+.foot{padding:8px 14px;color:var(--t3);font-size:11.5px;border-top:1px solid var(--l1)}
+.note{margin:28px 0 0;padding:12px 14px;border:1px dashed var(--l2);border-radius:7px;color:var(--t2);font-size:12px}
+.note b{color:var(--t1);font-weight:500}
+</style></head><body><div class="page">
+
+<div class="head">
+  <div><h1>Santé</h1><div class="sub mono">duckar · Postgres 18.1</div></div>
+  <div class="seg"><span class="on">1 h</span><span>24 h</span><span>7 j</span></div>
+</div>
+
+<!-- Le verdict tient sur une ligne, au lieu du grand bandeau. -->
+<div class="status"><span class="dot" style="background:var(--warn)"></span><b>À surveiller</b><span class="t2">3 erreurs sur l'heure, surtout « syntax error at or near … »</span><span class="lnk">Voir les erreurs ↓</span></div>
+
+<!-- Tuiles compactes, cliquables vers leur section. -->
+<div class="tiles">
+  <div class="tile"><div class="tk">Temps de réponse<span class="ar">›</span></div><div class="tv">0,4<small>ms moyen</small></div><div class="tn">0,4 ms d'habitude</div>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none"><polyline fill="none" stroke="#a1a1a1" stroke-width="1.2" points="0,24 8,23 16,24 22,8 26,24 50,24 58,18 64,16 70,6 74,24 80,24 100,23"/></svg></div>
+  <div class="tile"><div class="tk">Requêtes / s<span class="ar">›</span></div><div class="tv">1,2<small>max 9,6</small></div><div class="tn">sur l'heure</div>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none"><polyline fill="none" stroke="#a1a1a1" stroke-width="1.2" points="0,20 6,25 14,24 20,25 40,25 52,22 58,24 62,10 66,6 70,9 74,14 78,24 100,25"/></svg></div>
+  <div class="tile"><div class="tk">Connexions<span class="ar">›</span></div><div class="tv">1<small>/ 100</small></div><div class="tn">aucun client en attente</div>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none"><polyline fill="none" stroke="#a1a1a1" stroke-width="1.2" points="0,24 30,24 34,20 40,24 100,24"/></svg></div>
+  <div class="tile"><div class="tk"><span class="dot" style="background:var(--warn)"></span>Erreurs<span class="ar">›</span></div><div class="tv">3<small>sur l'heure</small></div><div class="tn">1 type d'erreur</div>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none"><g fill="#f1a10d"><rect x="62" y="16" width="5" height="12"/><rect x="80" y="20" width="5" height="8"/></g></svg></div>
+  <div class="tile"><div class="tk">Serveur<span class="ar">›</span></div><div class="tv">1<small>% CPU</small></div><div class="tn">mémoire 12 % · disque 3 %</div>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none"><polyline fill="none" stroke="#a1a1a1" stroke-width="1.2" points="0,25 20,24 40,25 60,23 80,25 100,24"/></svg></div>
+</div>
+<div class="now"><span class="dot" style="background:var(--ok)"></span>En ce moment : rien en cours de plus d'une seconde, aucun verrou en attente<span style="margin-left:auto;color:var(--t3)">en direct, toutes les 5 s</span></div>
+
+<!-- Courbes avec axes, deux par rangée. -->
+<div class="grid2">
+  <div class="card"><div class="ch"><span class="t">Temps de réponse</span><span class="a">moyenne par minute</span></div><div class="big">0,4<small>ms</small></div>
+    <div class="chart"><svg viewBox="0 0 520 150"><g stroke="#262626"><line x1="34" y1="10" x2="520" y2="10"/><line x1="34" y1="55" x2="520" y2="55"/><line x1="34" y1="100" x2="520" y2="100"/><line x1="34" y1="130" x2="520" y2="130"/></g>
+      <text class="ax" x="0" y="13">3 ms</text><text class="ax" x="0" y="58">2 ms</text><text class="ax" x="0" y="103">1 ms</text><text class="ax" x="6" y="133">0</text>
+      <polyline fill="none" stroke="#ededed" stroke-width="1.3" points="34,126 80,125 100,124 108,40 116,126 300,125 330,110 350,104 362,30 372,126 420,124 520,125"/>
+      <text class="ax" x="34" y="146">23:05</text><text class="ax" x="190" y="146">23:25</text><text class="ax" x="350" y="146">23:45</text><text class="ax" x="490" y="146">00:03</text></svg></div></div>
+  <div class="card"><div class="ch"><span class="t">Requêtes par seconde</span><span class="a">max 9,6</span></div><div class="big">1,2<small>en moyenne</small></div>
+    <div class="chart"><svg viewBox="0 0 520 150"><g stroke="#262626"><line x1="34" y1="10" x2="520" y2="10"/><line x1="34" y1="70" x2="520" y2="70"/><line x1="34" y1="130" x2="520" y2="130"/></g>
+      <text class="ax" x="6" y="13">10</text><text class="ax" x="10" y="73">5</text><text class="ax" x="14" y="133">0</text>
+      <path fill="rgba(237,237,237,.06)" stroke="#ededed" stroke-width="1.3" d="M34,112 L50,126 L80,125 L90,121 L100,126 L300,125 L330,118 L345,124 L360,100 L372,44 L384,60 L396,50 L410,88 L420,126 L520,126 L520,130 L34,130 Z"/>
+      <text class="ax" x="34" y="146">23:05</text><text class="ax" x="190" y="146">23:25</text><text class="ax" x="350" y="146">23:45</text><text class="ax" x="490" y="146">00:03</text></svg></div></div>
+  <div class="card"><div class="ch"><span class="t">Connexions</span><span class="a">limite 100</span></div><div class="big">1<small>/ 100</small></div>
+    <div class="chart"><svg viewBox="0 0 520 150"><g stroke="#262626"><line x1="34" y1="10" x2="520" y2="10"/><line x1="34" y1="70" x2="520" y2="70"/><line x1="34" y1="130" x2="520" y2="130"/></g>
+      <text class="ax" x="10" y="13">4</text><text class="ax" x="10" y="73">2</text><text class="ax" x="14" y="133">0</text>
+      <polyline fill="none" stroke="#ededed" stroke-width="1.3" points="34,100 200,100 210,70 230,70 240,100 520,100"/>
+      <text class="ax" x="34" y="146">23:05</text><text class="ax" x="190" y="146">23:25</text><text class="ax" x="350" y="146">23:45</text><text class="ax" x="490" y="146">00:03</text></svg></div></div>
+  <div class="card"><div class="ch"><span class="t">Erreurs</span><span class="a">par 5 min</span></div><div class="big">3<small>sur l'heure</small></div>
+    <div class="chart"><svg viewBox="0 0 520 150"><g stroke="#262626"><line x1="34" y1="10" x2="520" y2="10"/><line x1="34" y1="70" x2="520" y2="70"/><line x1="34" y1="130" x2="520" y2="130"/></g>
+      <text class="ax" x="10" y="13">2</text><text class="ax" x="10" y="73">1</text><text class="ax" x="14" y="133">0</text>
+      <g fill="#f1a10d"><rect x="350" y="10" width="30" height="120"/><rect x="430" y="70" width="30" height="60"/></g>
+      <text class="ax" x="34" y="146">23:05</text><text class="ax" x="190" y="146">23:25</text><text class="ax" x="350" y="146">23:45</text><text class="ax" x="490" y="146">00:03</text></svg></div></div>
+</div>
+
+<!-- Requêtes, façon « Query Performance ». -->
+<div class="card sec">
+  <div class="sech"><span class="t">Requêtes</span><div class="tabs"><span class="on">Plus de temps</span><span>Plus fréquentes</span><span>Plus lentes</span></div><input class="search" placeholder="Filtrer le SQL…"></div>
+  <table><thead><tr><th>Requête</th><th class="n">Appels</th><th class="n"><span class="s">Temps total ↓</span></th><th class="n">Moyen</th><th class="n">Lignes</th><th class="n">Part du temps</th></tr></thead>
+  <tbody>
+   <tr><td class="q">SELECT o.id, o.total, c.email FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.created_at &gt; $1</td><td class="n">1 204</td><td class="n">612 ms</td><td class="n">0,51 ms</td><td class="n">18 060</td><td class="n">41 %<span class="bar"><i style="width:41%"></i></span></td></tr>
+   <tr><td class="q">UPDATE sessions SET last_seen = now() WHERE token = $1</td><td class="n">2 880</td><td class="n">288 ms</td><td class="n">0,10 ms</td><td class="n">2 880</td><td class="n">19 %<span class="bar"><i style="width:19%"></i></span></td></tr>
+   <tr><td class="q">SELECT * FROM products WHERE slug = $1 LIMIT $2</td><td class="n">940</td><td class="n">141 ms</td><td class="n">0,15 ms</td><td class="n">940</td><td class="n">9 %<span class="bar"><i style="width:9%"></i></span></td></tr>
+   <tr><td class="q">INSERT INTO events (kind, payload, at) VALUES ($1, $2, $3)</td><td class="n">310</td><td class="n">93 ms</td><td class="n">0,30 ms</td><td class="n">310</td><td class="n">6 %<span class="bar"><i style="width:6%"></i></span></td></tr>
+  </tbody></table>
+  <div class="foot">Clic sur une ligne : le SQL complet et son plan · 12 autres requêtes</div>
+</div>
+
+<!-- Erreurs regroupées. -->
+<div class="card sec" id="erreurs">
+  <div class="sech"><span class="t">Erreurs</span><span style="margin-left:auto;color:var(--t3);font-size:11.5px">regroupées par message</span></div>
+  <table><thead><tr><th>Message</th><th>Code</th><th class="n">Nombre</th><th class="n">Dernière</th><th>24 h</th></tr></thead>
+  <tbody><tr><td class="q" style="color:var(--t1)">syntax error at or near "selec"</td><td class="mono" style="color:var(--t2)">42601</td><td class="n">3</td><td class="n">il y a 4 min</td><td><svg width="96" height="16"><g fill="#f1a10d"><rect x="80" y="4" width="3" height="12"/><rect x="88" y="10" width="3" height="6"/></g></svg></td></tr></tbody></table>
+</div>
+
+<div class="note"><b>Ce qui change.</b> Le verdict tient sur une ligne. Les « causes possibles » deviennent cinq tuiles cliquables, avec leur courbe. « En ce moment » passe sous les tuiles. Les courbes ont des axes, deux par rangée. Les requêtes ont des onglets, un filtre et des colonnes triables.<br><br>
+<b>À savoir.</b> Supabase affiche aussi le temps max et min et le taux de cache par requête. Basalith ne les relève pas encore : il faudrait les ajouter côté serveur. Je peux le faire dans la foulée, ou les laisser pour plus tard.</div>
+</div></body></html>

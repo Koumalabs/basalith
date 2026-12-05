@@ -1,0 +1,13 @@
+basalith · install                                            step 2/3 · install
+
+  ✓ Docker installed                                              38 s
+  ✓ Firewall: 80 and 6432 open · console local only                2 s
+  ✓ TLS certificate for db.example.com (valid until Feb 8, 2027)  11 s
+  ⠼ Postgres 18: starting and tuning for 7.8 GB of RAM            0:14
+      │ shared_buffers = 2GB · effective_cache_size = 6GB
+  ○ Pooler (TLS, transaction mode + migrations access) and copy of its log
+  ○ Protection against password guessing
+  ○ Nightly backups and monitoring
+  ○ Console + administrator account
+
+  ███████████████░░░░░░░░░░░░░░░  4/8   [l] show the detailed log

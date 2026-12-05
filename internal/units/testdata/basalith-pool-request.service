@@ -1,0 +1,23 @@
+[Unit]
+Description=Basalith console requests for the pool
+After=docker.service
+Wants=docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/basalith pool request
+TimeoutStartSec=6min
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/etc/basalith /var/lib/basalith -/run/basalith/pool
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+LockPersonality=yes
+MemoryDenyWriteExecute=yes

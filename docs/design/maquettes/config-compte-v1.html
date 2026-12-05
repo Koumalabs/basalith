@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Configuration et Nouveau compte, maquette</title>
+<style>
+:root{--bg:#171717;--s1:#1c1c1c;--s2:#232323;--s3:#2a2a2a;--ov:#212121;--l1:#262626;--l2:#2e2e2e;--t1:#ededed;--t2:#a1a1a1;--t3:#707070;--ok:#3ecf8e;--warn:#f1a10d;--err:#f0605d;--warn-soft:rgba(241,161,13,.12);--ok-soft:rgba(62,207,142,.12);--brand:#3ecf8e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t1);font:13px/1.45 Inter,system-ui,sans-serif}
+.mono{font-family:ui-monospace,Menlo,monospace}
+.wrap{max-width:1240px;margin:0 auto;padding:22px 32px 60px}
+.tag{display:inline-block;margin:0 0 10px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--t3)}
+h1{margin:0;font-size:20px;font-weight:500}
+.sub{color:var(--t3);font-size:12px;margin-top:2px}
+.head{display:flex;align-items:flex-end;gap:14px}
+.head .r{margin-left:auto;color:var(--t3);font-size:12px}
+.note{margin:18px 0 0;padding:12px 14px;border:1px dashed var(--l2);border-radius:7px;color:var(--t2);font-size:12px}
+.note b{color:var(--t1);font-weight:500}.note ul{margin:6px 0 0;padding-left:18px}.note li{margin:2px 0}
+hr.sep{border:0;border-top:1px solid var(--l2);margin:44px 0 30px}
+
+/* Configuration */
+.facts{margin-top:14px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.fact{background:var(--s1);border:1px solid var(--l1);border-radius:7px;padding:9px 12px}
+.fact .k{color:var(--t3);font-size:11.5px}.fact .v{margin-top:2px;font-size:14px;display:flex;align-items:center;gap:7px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.cols{margin-top:14px;columns:3;column-gap:12px}
+.grp{break-inside:avoid;margin:0 0 12px;background:var(--s1);border:1px solid var(--l1);border-radius:7px}
+.gh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--l1)}
+.gh .t{font-weight:500}.gh .a{margin-left:auto;color:var(--t3);font-size:11.5px}
+.gh .e{margin-left:auto;color:var(--err);font-size:11.5px}
+dl{margin:0}
+.kv{display:grid;grid-template-columns:132px minmax(0,1fr) 18px;gap:8px;align-items:baseline;padding:5px 12px;border-bottom:1px solid var(--l1)}
+.kv:last-child{border-bottom:0}
+.kv:hover{background:var(--s2)}
+.kv dt{color:var(--t2);font-size:12px}
+.kv dd{margin:0;overflow-wrap:anywhere;font-size:12.5px}
+.kv dd.mono{font-size:12px}
+.kv .cp{visibility:hidden;color:var(--t3);font-size:11px;text-align:right}
+.kv:hover .cp{visibility:visible}
+.mut{color:var(--t3)}
+.chip{font-size:11px;padding:1px 7px;border-radius:9px;background:var(--ok-soft);color:var(--ok)}
+
+/* Comptes + panneau */
+.stage{position:relative;margin-top:14px;height:820px;border:1px solid var(--l1);border-radius:8px;overflow:hidden;background:var(--bg)}
+.under{padding:18px 22px;opacity:.45}
+.under table{width:100%;border-collapse:collapse;margin-top:12px}
+.under td,.under th{padding:8px 10px;border-bottom:1px solid var(--l1);text-align:left;font-weight:400}
+.under th{color:var(--t3);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.panel{position:absolute;top:0;right:0;bottom:0;width:480px;background:var(--ov);border-left:1px solid var(--l2);box-shadow:-12px 0 32px rgba(0,0,0,.35);display:flex;flex-direction:column}
+.ph{display:flex;align-items:baseline;gap:8px;padding:12px 18px;border-bottom:1px solid var(--l1)}
+.ph .t{font-size:14px;font-weight:500}.ph .s{color:var(--t3);font-size:12px}.ph .x{margin-left:auto;color:var(--t3)}
+.pb{flex:1;overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:14px}
+.f{display:grid;grid-template-columns:108px minmax(0,1fr);gap:4px 12px;align-items:center}
+.f .l{color:var(--t2);font-size:12px}
+.f .h{grid-column:2;color:var(--t3);font-size:11.5px}
+.in{height:28px;border:1px solid var(--l2);border-radius:5px;background:var(--bg);padding:4px 8px;font-size:12.5px;display:flex;align-items:center;gap:6px}
+.in .ph2{color:var(--t3)}.in .pre{color:var(--t3)}
+.in.n{width:64px}
+.seg{display:flex;border:1px solid var(--l2);border-radius:6px;overflow:hidden}
+.seg span{flex:1;text-align:center;white-space:nowrap;padding:5px 6px;color:var(--t2);font-size:12px;border-left:1px solid var(--l2)}
+.seg span:first-child{border-left:0}.seg .on{background:var(--s3);color:var(--t1)}
+.gt{border:1px solid var(--l1);border-radius:6px;overflow:hidden}
+.gt table{width:100%;border-collapse:collapse}
+.gt th{font-weight:400;color:var(--t3);font-size:11px;padding:5px 8px;text-align:center;border-bottom:1px solid var(--l1);background:var(--s1)}
+.gt th:first-child{text-align:left}
+.gt td{padding:4px 8px;border-bottom:1px solid var(--l1);text-align:center}
+.gt td:first-child{text-align:left;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.gt tr.sch td{background:var(--s1);color:var(--t2);font-size:11.5px}
+.gt tr.sch td:first-child{font-family:ui-monospace,Menlo,monospace}
+.gt tbody tr:hover td{background:var(--s2)}
+.gt tr:last-child td{border-bottom:0}
+.cb{display:inline-block;width:13px;height:13px;border:1px solid var(--l2);border-radius:3px;background:var(--bg);vertical-align:middle}
+.cb.on{background:var(--t1);border-color:var(--t1)}
+.cb.mid{background:linear-gradient(var(--bg),var(--bg)) padding-box;position:relative}.cb.mid::after{content:"";position:absolute;left:2px;right:2px;top:5px;height:1.5px;background:var(--t1)}
+.sum{color:var(--t3);font-size:11.5px}
+.pf{display:flex;gap:8px;padding:10px 18px;border-top:1px solid var(--l1);background:var(--s1)}
+.btn{height:28px;padding:0 12px;border:1px solid var(--l2);border-radius:5px;display:inline-flex;align-items:center;font-size:12.5px;background:var(--s2)}
+.btn.p{margin-left:auto;background:var(--brand);border-color:var(--brand);color:#0b2417;font-weight:500}
+</style></head><body><div class="wrap">
+
+<!-- ===================== CONFIGURATION ===================== -->
+<span class="tag">Serveur · Configuration</span>
+<div class="head">
+  <div><h1>Configuration</h1><div class="sub">Lecture seule · relevé il y a 40 s</div></div>
+</div>
+
+<!-- Les quatre faits qu'on vient chercher, en haut. -->
+<div class="facts">
+  <div class="fact"><div class="k">Adresse publique</div><div class="v mono">db.exemple.fr</div></div>
+  <div class="fact"><div class="k">Pooler</div><div class="v"><span class="mono">6432</span><span class="mut">· TLS Let's Encrypt</span></div></div>
+  <div class="fact"><div class="k">Certificat</div><div class="v"><span class="dot" style="background:var(--ok)"></span>jusqu'au 12/02/2027</div></div>
+  <div class="fact"><div class="k">Postgres</div><div class="v"><span class="mono">18.6</span><span class="mut">· 100 connexions max</span></div></div>
+</div>
+
+<!-- Sept groupes en trois colonnes, lignes de 26 px au lieu de 38. -->
+<div class="cols">
+  <section class="grp"><div class="gh"><span class="t">Serveur</span></div><dl>
+    <div class="kv"><dt>Version de Basalith</dt><dd class="mono">22d2974</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Adresse publique</dt><dd class="mono">db.exemple.fr</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Région Vercel</dt><dd class="mono">cdg1 (Paris)</dd><span class="cp">⧉</span></div>
+  </dl></section>
+
+  <section class="grp"><div class="gh"><span class="t">Postgres</span><span class="a">lu en direct</span></div><dl>
+    <div class="kv"><dt>Version</dt><dd class="mono">18.6</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Port</dt><dd class="mono">5432</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>max_connections</dt><dd class="mono">100</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>shared_buffers</dt><dd class="mono">512MB</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>effective_cache_size</dt><dd class="mono">1536MB</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Locale ICU</dt><dd class="mono">fr-FR</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>pg_stat_statements</dt><dd><span class="chip">actif</span></dd><span></span></div>
+  </dl></section>
+
+  <section class="grp"><div class="gh"><span class="t">Pooler</span></div><dl>
+    <div class="kv"><dt>Port</dt><dd class="mono">6432</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>TLS</dt><dd>Let's Encrypt</dd><span></span></div>
+    <div class="kv"><dt>Mode</dt><dd>transaction ; migrations en session par l'alias <span class="mono">&lt;projet&gt;_migrate</span></dd><span></span></div>
+    <div class="kv"><dt>Mot de passe d'auth.</dt><dd>défini</dd><span></span></div>
+  </dl></section>
+
+  <section class="grp"><div class="gh"><span class="t">Console</span></div><dl>
+    <div class="kv"><dt>Écoute</dt><dd class="mono">127.0.0.1</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Port</dt><dd class="mono">7400</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Accès Tailscale</dt><dd>oui</dd><span></span></div>
+    <div class="kv"><dt>Hôtes acceptés</dt><dd class="mono">console.exemple.fr</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>E-mail admin</dt><dd class="mono">admin@exemple.fr</dd><span class="cp">⧉</span></div>
+  </dl></section>
+
+  <section class="grp"><div class="gh"><span class="t">Sauvegardes</span></div><dl>
+    <div class="kv"><dt>Dossier</dt><dd class="mono">/var/lib/basalith/backups</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Rétention</dt><dd>7 jours</dd><span></span></div>
+    <div class="kv"><dt>Heure</dt><dd class="mono">03:00</dd><span></span></div>
+    <div class="kv"><dt>Copie S3</dt><dd class="mut">non</dd><span></span></div>
+    <div class="kv"><dt>Clés S3</dt><dd class="mut">absentes</dd><span></span></div>
+  </dl></section>
+
+  <section class="grp"><div class="gh"><span class="t">Pare-feu</span></div><dl>
+    <div class="kv"><dt>Ports ouverts</dt><dd class="mono">80, 6432</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Ports en plus</dt><dd class="mut">aucun</dd><span></span></div>
+    <div class="kv"><dt>Règles SSH</dt><dd>22/tcp sur tailscale0</dd><span></span></div>
+  </dl></section>
+
+  <section class="grp"><div class="gh"><span class="t">Certificat</span></div><dl>
+    <div class="kv"><dt>Mode</dt><dd>Let's Encrypt</dd><span></span></div>
+    <div class="kv"><dt>E-mail ACME</dt><dd class="mono">admin@exemple.fr</dd><span class="cp">⧉</span></div>
+    <div class="kv"><dt>Date de fin</dt><dd class="mono">2027-02-12</dd><span class="cp">⧉</span></div>
+  </dl></section>
+</div>
+
+<div class="note"><b>Ce qui change sur Configuration</b><ul>
+  <li>Une rangée de 4 faits en haut : ce qu'on vient chercher le plus souvent, sans lire les groupes.</li>
+  <li>Chaque groupe devient une petite carte, en 3 colonnes (2 sous 1100 px, 1 sous 720 px). La page tient sans défiler à 1440 px.</li>
+  <li>Lignes de 26 px au lieu de 38, libellés en casse normale au lieu des petites capitales grises.</li>
+  <li>Bouton copier au survol sur les valeurs qu'on recopie (adresses, ports, chemins). « Postgres ne répond pas » reste dans l'en-tête du groupe, en rouge.</li>
+</ul></div>
+
+<hr class="sep">
+
+<!-- ===================== NOUVEAU COMPTE ===================== -->
+<span class="tag">Base · Comptes · Nouveau compte</span>
+<div class="stage">
+  <div class="under">
+    <h1>Comptes</h1>
+    <table><thead><tr><th>Nom</th><th>Rôle</th><th>Portée</th><th>Plafond</th></tr></thead><tbody>
+      <tr><td>boutique</td><td>propriétaire</td><td>toutes les tables</td><td>–</td></tr>
+      <tr><td>lecteur</td><td>Lecture seule</td><td>toutes les tables</td><td>2</td></tr>
+      <tr><td>outil</td><td>Personnalisé</td><td>2 tables</td><td>5</td></tr>
+    </tbody></table>
+  </div>
+
+  <aside class="panel">
+    <div class="ph"><span class="t">Nouveau compte</span><span class="s">rôle restreint, par le pooler</span><span class="x">✕</span></div>
+    <div class="pb">
+      <div class="f">
+        <span class="l">Nom</span>
+        <div class="in"><span class="pre mono">boutique.</span><span class="ph2 mono">sauvegarde</span></div>
+        <span class="h">Minuscules, chiffres et _, 21 caractères au plus.</span>
+      </div>
+
+      <div class="f">
+        <span class="l">Droits</span>
+        <div class="seg"><span>Lecture</span><span>Lecture-écriture</span><span class="on">Personnalisé</span></div>
+        <span class="h">Table par table. Une table créée plus tard n'est pas incluse.</span>
+      </div>
+
+      <!-- Un seul tableau, les schémas en lignes de groupe ; la case du schéma coche toute la colonne. -->
+      <div class="gt"><table>
+        <thead><tr><th>Table</th><th>Lire</th><th>Ajouter</th><th>Modifier</th><th>Supprimer</th></tr></thead>
+        <tbody>
+          <tr class="sch"><td>public</td><td><span class="cb on"></span></td><td><span class="cb mid"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td></tr>
+          <tr><td>clients</td><td><span class="cb on"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td></tr>
+          <tr><td>commandes</td><td><span class="cb on"></span></td><td><span class="cb on"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td></tr>
+          <tr class="sch"><td>ventes</td><td><span class="cb"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td></tr>
+          <tr><td>factures</td><td><span class="cb"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td><td><span class="cb"></span></td></tr>
+        </tbody>
+      </table></div>
+      <div class="sum">2 tables sur 3 · 3 droits</div>
+
+      <div class="f">
+        <span class="l">Connexions</span>
+        <div style="display:flex;align-items:center;gap:8px"><div class="in n mono">2</div><span class="sum">au plus en même temps, de 1 à 20</span></div>
+      </div>
+    </div>
+    <div class="pf"><span class="btn">Annuler</span><span class="btn p">Créer le compte</span></div>
+  </aside>
+</div>
+
+<div class="note"><b>Ce qui change sur Nouveau compte</b><ul>
+  <li>Libellés à gauche, champs à droite : chaque réglage tient sur une ligne et son aide en dessous.</li>
+  <li>Le nom montre le préfixe <span class="mono">boutique.</span> dans le champ : plus besoin de la ligne « Rôle Postgres : … ».</li>
+  <li>Les trois grandes cartes de rôle deviennent un choix en trois segments, avec l'aide du choix actif seulement. Le choix se lit au fond, sans trait de couleur.</li>
+  <li>Personnalisé : un seul tableau, les schémas en lignes de groupe (leur case coche la colonne du schéma), lignes de 26 px, et un résumé « 2 tables sur 3 · 3 droits ».</li>
+  <li>Panneau de 480 px au lieu de 440, pour que les quatre colonnes de droits respirent. Sans Personnalisé, tout le formulaire tient en 250 px de haut.</li>
+</ul></div>
+
+</div></body></html>

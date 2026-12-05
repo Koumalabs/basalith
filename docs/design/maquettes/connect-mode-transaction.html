@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect, mode transaction, maquette v1</title>
+<style>
+:root{
+  --bg-alt:#111316;--bg:#15171a;--surface:#1b1e22;--surface-2:#22262b;--surface-3:#2b3036;
+  --line:#252a2f;--line-2:#30363c;--line-3:#414950;
+  --t1:#e8eaec;--t2:#a9b0b7;--t3:#8a929a;--t4:#555c63;
+  --brand:#a3c27a;--warn:#e0b64a;--warn-soft:rgba(224,182,74,.11);
+  --sans:"Instrument Sans Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono Variable",ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--t1);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.mono{font-family:var(--mono)}
+svg.ic{display:block;flex-shrink:0}
+
+.sheet{max-width:1180px;margin:0 auto;padding:40px 24px 80px}
+.sheet>header h1{margin:0;font-size:22px;font-weight:500;letter-spacing:-.01em}
+.sheet>header p{margin:6px 0 0;color:var(--t2);max-width:760px}
+.state{margin-top:40px;display:grid;grid-template-columns:260px minmax(0,1fr);gap:28px;align-items:start}
+.state .lg{position:sticky;top:20px}
+.state .lg .n{color:var(--t3);font-size:12px}
+.state .lg h2{margin:2px 0 6px;font-size:15px;font-weight:500}
+.state .lg p{margin:0 0 6px;color:var(--t2);font-size:12.5px}
+.stage{max-width:660px;display:grid;gap:12px;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--bg-alt)}
+@media (max-width:860px){
+  .sheet{padding:28px 16px 60px}
+  .state{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:32px}
+  .state .lg{position:static}
+}
+
+.lbl{font-size:12px;color:var(--t2);font-weight:500}
+.var{border:1px solid var(--line-2);border-radius:6px;background:var(--surface);padding:9px 12px}
+.var .h{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.var .h b{font-family:var(--mono);font-size:12.5px;font-weight:500}
+.tag{border-radius:4px;padding:1px 6px;font-size:11.5px;color:var(--t3);background:var(--surface-3)}
+.tag.new{color:var(--t1)}
+.var .u{font-family:var(--mono);font-size:12px;color:var(--t2);overflow-wrap:anywhere}
+.btn{display:inline-flex;align-items:center;border:1px solid var(--line-2);border-radius:6px;background:var(--surface-2);padding:5px 10px;font:inherit;color:var(--t1)}
+.note{margin:0;font-size:12.5px;color:var(--t2)}
+.note .mono{color:var(--t1)}
+
+/* Le bloc proposé */
+.lim{border:1px solid var(--line-2);border-radius:8px;background:var(--surface)}
+.lim summary{list-style:none;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;cursor:pointer}
+.lim summary::-webkit-details-marker{display:none}
+.lim summary .ic-i{color:var(--t3);margin-top:2px}
+.lim summary .tx{flex:1;min-width:0}
+.lim summary b{display:block;font-weight:500}
+.lim summary span{display:block;font-size:12px;color:var(--t3)}
+.lim summary .chev{color:var(--t3);margin-top:2px;transition:transform .15s}
+.lim[open] summary .chev{transform:rotate(180deg)}
+.lim .bd{padding:0 12px 12px 38px;color:var(--t2);font-size:12.5px}
+.lim .bd p{margin:0 0 8px}
+.lim .bd ul{margin:0 0 10px;padding:0;list-style:none;display:grid;gap:6px}
+.lim .bd li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+.lim .bd li:first-child{border-top:0}
+.lim .bd li .no{color:var(--t1)}
+.lim .bd li .ok{color:var(--t3)}
+.lim .bd .mono{font-size:12px}
+@media (max-width:560px){.lim .bd li{grid-template-columns:minmax(0,1fr)}.lim .bd{padding-left:12px}}
+
+.diff{margin:0;font-size:12px;color:var(--t3)}
+.diff b{color:var(--warn);font-weight:500}
+.doc{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:14px 16px;font-size:12.5px;color:var(--t2)}
+.doc h4{margin:0 0 6px;color:var(--t1);font-size:13px;font-weight:500}
+.doc p,.doc ul{margin:0 0 8px}
+.doc ul{padding-left:18px}
+</style>
+</head>
+<body>
+<div class="sheet">
+  <header>
+    <h1>Panneau Connect : ce que DATABASE_URL ne garde pas</h1>
+    <p>Un bloc repliable sous les deux adresses, dans l'onglet Variables et sous les paramètres de l'onglet Direct. Replié par défaut : la plupart des applications n'en ont pas besoin. Les textes de la console sont en anglais, comme le reste.</p>
+  </header>
+
+  <!-- 1. Replié -->
+  <section class="state">
+    <div class="lg">
+      <div class="n">1</div>
+      <h2>Onglet Variables, bloc replié</h2>
+      <p>Une ligne qui dit qu'il y a une limite, et que c'est rare d'en être touché.</p>
+      <p>Il se place après la note « Same server, same port ».</p>
+      <p>Nouvelle ligne marquée « new » : le lien avec les deux ports des autres hébergeurs (Supabase et d'autres), sans les nommer. L'étiquette « new » n'est là que dans la maquette.</p>
+    </div>
+    <div class="stage">
+      <div class="lbl">Paste into Vercel → Settings → Environment Variables, and into .env locally</div>
+      <div class="var"><div class="h"><b>DATABASE_URL</b><span class="tag">your app · transaction mode</span></div><div class="u">postgresql://boutique:••••••••@vps-prod.exemple.fr:6432/boutique?sslmode=verify-full</div></div>
+      <div class="var"><div class="h"><b>DIRECT_URL</b><span class="tag">migrations · session mode</span></div><div class="u">postgresql://boutique:••••••••@vps-prod.exemple.fr:6432/boutique_migrate?sslmode=verify-full</div></div>
+      <div><span class="btn">Copy both in .env format</span></div>
+      <p class="note">Same server, same port: the database name picks the mode. <span class="mono">boutique</span> for the app, <span class="mono">boutique_migrate</span> for migrations. No need for <span class="mono">pgbouncer=true</span>: the pooler handles prepared statements.</p>
+      <p class="note"><span class="tag new">new</span> Coming from another host? <span class="mono">DATABASE_URL</span> is what they call the transaction pooler, <span class="mono">DIRECT_URL</span> the session pooler or direct connection.</p>
+      <details class="lim">
+        <summary>
+          <svg class="ic ic-i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          <span class="tx"><b>What DATABASE_URL does not keep between transactions</b><span>Most apps need nothing more. Four uses need DIRECT_URL.</span></span>
+          <svg class="ic chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+      </details>
+    </div>
+  </section>
+
+  <!-- 2. Déplié -->
+  <section class="state">
+    <div class="lg">
+      <div class="n">2</div>
+      <h2>Bloc déplié</h2>
+      <p>À gauche, ce qui ne tient pas. À droite, ce qui marche à la place, quand ça existe.</p>
+      <p>Sur téléphone, les deux colonnes passent l'une sous l'autre.</p>
+    </div>
+    <div class="stage">
+      <details class="lim" open>
+        <summary>
+          <svg class="ic ic-i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          <span class="tx"><b>What DATABASE_URL does not keep between transactions</b><span>Most apps need nothing more. Four uses need DIRECT_URL.</span></span>
+          <svg class="ic chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="bd">
+          <p>Between two transactions, your app may get another Postgres connection. Queries, transactions and prepared statements work as usual; what belongs to the session does not follow:</p>
+          <ul>
+            <li><span class="no"><span class="mono">SET</span> outside a transaction</span><span class="ok"><span class="mono">SET LOCAL</span> inside one, or the option in the URL</span></li>
+            <li><span class="no"><span class="mono">LISTEN</span>, to receive notifications</span><span class="ok">sending with <span class="mono">NOTIFY</span> works</span></li>
+            <li><span class="no">session locks, <span class="mono">pg_advisory_lock</span></span><span class="ok"><span class="mono">pg_advisory_xact_lock</span>, released at the end of the transaction</span></li>
+            <li><span class="no">temporary tables after the transaction, <span class="mono">WITH HOLD</span> cursors, <span class="mono">PREPARE</span> written in SQL</span><span class="ok">nothing in transaction mode</span></li>
+          </ul>
+          <p>Migration tools often take a session lock: run them on DIRECT_URL. A connection that listens can use DIRECT_URL too; it keeps its own Postgres connection, taken from the pool for as long as it stays open.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- 3. Pool en mode session -->
+  <section class="state">
+    <div class="lg">
+      <div class="n">3</div>
+      <h2>Pool du serveur en mode session</h2>
+      <p>Trouvé en préparant la maquette : l'étiquette « transaction mode » est écrite en dur, elle est fausse quand le pool est en mode session.</p>
+      <p>Proposition : l'API donne le mode du pool. En mode session, l'étiquette le dit et le bloc n'apparaît pas, puisque tout marche.</p>
+    </div>
+    <div class="stage">
+      <div class="var"><div class="h"><b>DATABASE_URL</b><span class="tag new">your app · session mode</span></div><div class="u">postgresql://boutique:••••••••@vps-prod.exemple.fr:6432/boutique?sslmode=verify-full</div></div>
+      <div class="var"><div class="h"><b>DIRECT_URL</b><span class="tag">migrations · session mode</span></div><div class="u">postgresql://boutique:••••••••@vps-prod.exemple.fr:6432/boutique_migrate?sslmode=verify-full</div></div>
+      <p class="diff">Aujourd'hui : <b>your app · transaction mode</b>, quel que soit le mode du pool.</p>
+    </div>
+  </section>
+
+  <!-- 4. Doc -->
+  <section class="state">
+    <div class="lg">
+      <div class="n">4</div>
+      <h2>Doc d'installation</h2>
+      <p>Section 4, après les deux adresses : la même liste, plus le TLS obligatoire pour qui écrit sa connexion à la main, et le lien avec les hébergeurs à deux ports.</p>
+    </div>
+    <div class="stage">
+      <div class="doc">
+        <h4>What transaction mode does not keep</h4>
+        <p>Any Postgres driver connects to the pooler as it would to Postgres: same protocol, port 6432, TLS required from outside (<span class="mono">sslmode=verify-full</span> is in both URLs; node-postgres reads it from the URL). Between two transactions, an app on <span class="mono">DATABASE_URL</span> may get another Postgres connection, so session state does not follow:</p>
+        <ul>
+          <li><span class="mono">SET</span> outside a transaction (use <span class="mono">SET LOCAL</span>);</li>
+          <li><span class="mono">LISTEN</span> (<span class="mono">NOTIFY</span> works);</li>
+          <li><span class="mono">pg_advisory_lock</span> (use <span class="mono">pg_advisory_xact_lock</span>);</li>
+          <li>temporary tables after the transaction, <span class="mono">WITH HOLD</span> cursors, <span class="mono">PREPARE</span> in SQL.</li>
+        </ul>
+        <p>One port serves both modes: the database name picks it. Hosts that give two ports (one for the transaction pooler, one for the session pooler or a direct connection) match <span class="mono">DATABASE_URL</span> and <span class="mono">DIRECT_URL</span> here. Use <span class="mono">DIRECT_URL</span> for migration tools and for a connection that listens. With <span class="mono">--mode session</span>, everything works on both URLs, at the cost of one Postgres connection per connected client.</p>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

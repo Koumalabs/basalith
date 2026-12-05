@@ -1,0 +1,479 @@
+# Changelog
+
+This format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project follows [semantic versioning](https://semver.org/).
+
+## [Unreleased]
+
+No version has been published yet. This is what the repository contains.
+
+### Added
+
+- **Install without a domain**: `sudo basalith install` no longer needs
+  `--domain`. The server uses its public IP address (`--ip <address>`, detected
+  if missing; give it behind NAT; a private address works on a local network
+  or VPN) and a self-signed certificate that Basalith
+  makes (ECDSA P-256, 10 years, only the IP in its SAN). Connections are
+  encrypted, but applications cannot verify the server (protects against
+  eavesdropping, not against someone impersonating the server). The checks use
+  an "Address" check instead of DNS and skip port 80. `doctor` pins the served
+  certificate by fingerprint and shows a "Domain" note that never fails it,
+  never blocks an update and never sends an alert; `status` shows the
+  fingerprint.
+- **Connect page without a domain**: each tool gets the `sslmode` that works
+  with a self-signed certificate (Prisma 7 and Drizzle `no-verify`; Prisma 6
+  and the others `require`), a warning while there is no domain, and a
+  download of the server certificate (`basalith-server.pem`) for
+  `sslmode=verify-full&sslrootcert=...`. Prisma's Rust engines (Prisma 6 client,
+  migration engine of Prisma 6 and 7) do not verify the certificate even with
+  `verify-full`. The values come from measures with each tool
+  (`deploy/e2e/clients/RESULTS.md`).
+- **Add a domain later**: the Server > Domain page of the console (title
+  "Domain and certificate") shows the DNS record to create, checks it and gets
+  a Let's Encrypt certificate; `sudo basalith domain set <domain>` does the same
+  from the server. PgBouncer reloads the certificate without cutting
+  connections. Applications that use `sslmode=require` or `no-verify` keep
+  working; applications that verify the server with `basalith-server.pem` stop
+  connecting and need the new URL. It only adds a domain: changing one is not
+  supported.
+- **`upgrade` on a server without a domain** refuses, before any change, a
+  target older than the first version that knows this mode (`--file` or
+  `--version`). Only clean `vX.Y.Z` versions are compared: a build whose version
+  is a hash, and a development build, are not checked. The automatic return to
+  the previous binary after a failed update is not affected.
+
+### Changed
+
+- **Missing email**: without the interface, `install` now says
+  `The email is missing: sudo basalith install --email you@example.com`.
+
+- **Connect panel and transaction mode**: a folded block, under the two URLs
+  and under the Direct parameters, lists what `DATABASE_URL` does not keep
+  between transactions (`SET`, `LISTEN`, session advisory locks, temporary
+  tables, `WITH HOLD` cursors, SQL `PREPARE`) and sends those uses to
+  `DIRECT_URL`. A line maps the two URLs to the transaction and session ports
+  of other hosts. The `DATABASE_URL` tag now follows the pool mode: it said
+  "transaction mode" even when the pool was in session mode, where the block
+  is hidden. The installation guide has the same list.
+
+- **Updates without refused connections**: the PgBouncer image is now named
+  after the content of `deploy/pgbouncer`, not after the Basalith version. An
+  update that does not change PgBouncer keeps its container: it only
+  rereads its configuration. The first update with this change keeps the
+  container too when the rebuilt image has the same layers and configuration;
+  otherwise it recreates it once.
+- **Postgres restarts with PgBouncer paused**: before Postgres is restarted
+  or recreated (new image, setting that needs a restart), PgBouncer is
+  paused. The queries in progress finish, the new ones wait, and they run
+  once Postgres answers again: the applications see a few seconds of wait,
+  no error. If a transaction (or a session-mode connection, such as an open
+  migration) does not finish within 30 s, the pause is canceled, Postgres is
+  not touched, its previous `basalith.conf` is kept, and the update stops
+  and names the connections that held it. A new Postgres image is
+  downloaded before the pause, so the applications only wait for the stop
+  and the start. With `pool_mode = session`, there is no pause (the
+  application pools never let go of their connections): Postgres restarts
+  with a few seconds of refused connections, as before. A pause left by an
+  update killed in the middle is released at the next `install` or update.
+- Connections made straight to Postgres on 127.0.0.1 (console, engine,
+  backups) can still fail during the restart.
+- **Changing the Postgres maximum from the Pool page** (or with `sudo
+  basalith pool set --max-connections`) pauses PgBouncer the same way, in
+  transaction mode. The Pool page, its result and the update history say
+  that the requests waited, instead of a cut; in session mode they still
+  say the databases are cut off.
+- The measured wait now starts at the pause (the new requests already wait
+  while the transactions in progress finish). A connection that blocks the
+  pause is named with the time of its last request, not the time it
+  connected. The update summary no longer says that no connection was
+  refused when PgBouncer was recreated in the same update.
+- Going back to an older version recreates PgBouncer once: that version
+  only knows the image named after it.
+- The summary at the end of an update is printed by the binary that was
+  installed before: the new wording ("requests through PgBouncer waited 6s,
+  no connection was refused") appears from the update after this one.
+- **Postgres 18.7**: the embedded image moves from `postgres:18.6` to
+  `postgres:18.7`, pinned by the digest of its multi-architecture index. An
+  upgrade recreates the Postgres container once (a few seconds of refused
+  connections); the data files are kept (same major, same `postgres` uid 999).
+
+### Fixed
+
+- **Installer, Pooler port on a reinstall**: PgBouncer already holds the port,
+  so the installer cannot listen on it; the screen stayed on "○ Pooler port"
+  and "Enter" did nothing (only `p` went on). The line now says the port is
+  already in use, and "Enter" continues.
+- **README banner and link preview** are in English.
+- **Server page, Updates card**: a binary built from a commit (not a published
+  version) showed "Installed: unknown". It now shows the commit, for example
+  "Installed: 9d28bb9 (not a published version)". Nothing is compared to it.
+
+### Changed (Basalith in English, step 4)
+
+The conversion code from steps 1 to 3 is removed. Basalith reads English names
+only. The documentation and the scripts are in English too.
+
+- **Install step 3 first**: the conversion of French names is gone. A server
+  that still has French names (any old file, unit or setting key, or a kept
+  configuration copy `/var/lib/basalith/basalith.conf.kept` with French keys
+  when `basalith.conf` is missing and Postgres data exist) is refused by
+  `basalith install` and by the upgrade, before any change, with exit code 1
+  and: "This server still uses the French names of an older Basalith. Install
+  the step-3 release first (see CHANGELOG.md), then this one. Found:
+  <comma-separated names>." The step-3 release is commit `5e5908d` (its
+  version tag once published): install it first, it converts the old files,
+  units and keys, the kept copy included. You can also rename the keys of the
+  kept copy by hand (see "The server still has French names" in
+  [`docs/troubleshooting.md`](docs/troubleshooting.md#the-server-still-has-french-names)).
+  The old console request folders under `/run/basalith` do not block. During
+  `basalith upgrade --file`, the old binary takes its backups, the new one
+  refuses, and the old binary rolls back to itself: the server keeps running.
+- **Old answers and names no longer accepted**: the French module names
+  (`certificat`, `pare-feu`, `sauvegardes`, `alertes`, `mises-a-jour`) are
+  refused like any unknown module, so `basalith module enable certificat`
+  fails. The answers `o` and `oui` at the CLI and TUI prompts are refused too:
+  use `y` or `yes`. An unrecognized answer cancels "Continue?" questions. At
+  the CLI question about an exposed port ("Add it to the list? [Y/n]", in
+  `basalith install` and `basalith module enable firewall`), an unrecognized
+  answer such as `o` counts as no, with no new question: the port is not added
+  to the list, so the firewall closes it. The TUI ignores the key and waits.
+- **Certificate copy moved**: the copy of the last Let's Encrypt certificate
+  moves once from `/etc/basalith/acme/dernier/` to `/etc/basalith/acme/last/`,
+  at install and at upgrade. A rollback to step 3 loses only that copy (step 3
+  looks in `dernier/`): if you re-enable the certificate module after a
+  failure, Basalith makes a new Let's Encrypt request.
+- **Server texts**: they join several problems with "; " instead of " ; ".
+  An upgrade run with `--allow-unhealthy` reads a check that already failed
+  before it with either separator, so a check already failing with two or more
+  problems stays known.
+- **Console, old browser data**: the one-time move of browser preferences to
+  English names (added in step 3) is removed. A browser that has not opened the
+  step-3 console since the step-3 upgrade keeps its old French keys, which are
+  now ignored: home view (list or cards), sidebar state, ORM choice, hidden
+  banners, SQL editor sharing, SQL tabs and saved queries fall back to their
+  defaults. To keep them, open the console once on step 3 in each browser
+  before you upgrade. The old French anchors of the Configuration page
+  (`#srv-updates` and the like) no longer redirect, and the stored ORM value
+  `autre` is no longer read.
+- **Documentation and scripts in English**: the docs are renamed
+  `depannage.md` to `troubleshooting.md`, `publication.md` to `release.md`,
+  `verification-etat-serveur.md` to `verify-server-status.md`,
+  `verification-explorateur.md` to `verify-explorer.md`,
+  `verification-installeur.md` to `verify-installer.md`,
+  `verification-mises-a-jour.md` to `verify-updates.md`,
+  `verification-modules.md` to `verify-modules.md`, and
+  `verification-publication.md` to `verify-release.md`. The scripts are
+  renamed: `deploy/e2e/explorateur.sh` to `explorer.sh`, `etat-serveur.sh` to
+  `server-status.sh`, `passe-finale/` to `final-pass/`, `alertes-mock.py` to
+  `alerts-mock.py`, `deploy/release/suivi-images.sh` to `image-watch.sh`, the
+  workflow `suivi-images.yml` to `image-watch.yml` (bot branches
+  `image-watch/...`, environment variables `IMAGE_WATCH_*`),
+  `deploy/e2e/console.mjs` `MODE=etat` to `MODE=status`, and
+  `docs/design/assets/generer.py` to `generate.py`. The issue template
+  `idee.yml` is now `idea.yml` (GitHub label "idea").
+- **Guards**: a Go test and a web test fail when a source file outside tests
+  and archives contains French accented letters or common French words. A test
+  checks that every relative link in the Markdown files resolves.
+- **Upgrade**: Postgres is not touched. PgBouncer is recreated on its new
+  image, as at every upgrade (a few seconds of refused connections), and the
+  console restarts. Reload every open console tab after the upgrade.
+
+
+### Changed (Basalith in English, step 3)
+
+The web console is now in English: every text, title, button, message and
+code comment. The server texts it shows (API messages, inventory labels,
+reasons, warnings) were already English since step 2 and are unchanged. The
+page says `lang="en"`.
+
+- **Formats**: dates and numbers follow `en-US` (`Nov 11, 2026`, `1,000`,
+  `1.4`, `5%`), sizes use `B`, `KB`, `MB`, `GB`, `TB`, and times are on a 24 h
+  clock (`03:12`), never AM/PM. Counts follow the English plural (`1 database`,
+  `2 databases`).
+- **Addresses changed**: old French links now show "Page not found", and the
+  old redirects are gone. Update your bookmarks:
+  `/connexion` is `/login`, `/nouvelle-base` is `/new-database`,
+  `/serveur` is `/server` (`/serveur/mises-a-jour` is `/server/updates`,
+  `/serveur/alertes` is `/server/alerts`, `/serveur/configuration` is
+  `/server/configuration`, `modules` and `services` keep their names),
+  `/projets/<name>` is `/projects/<name>` with `sauvegardes` is `backups`,
+  `sante` is `health`, `comptes` is `accounts`, `reglages` is `settings`,
+  `structure/index` is `structure/indexes`, `structure/fonctions` is
+  `structure/functions`, `structure/declencheurs` is `structure/triggers`
+  (`tables`, `sql`, `pool` and the other structure pages keep their names).
+  The query parameters are `?next=` (it was `?suite=`) and `?period=` (it was
+  `?periode=`).
+- **Anchors changed**: `#mot-de-passe` is `#password` (settings), `#erreurs`
+  is `#errors` and `#requetes` is `#queries` (health). An old bookmark with an
+  anchor opens the page without scrolling to the section.
+- **Your browser data is kept**: preferences (home view, sidebar state, the
+  new-database ORM choice, hidden update notices, SQL split) and the SQL tabs
+  and saved queries are moved once from the old French browser keys to English
+  keys at the first load; the old keys are then removed. SQL drafts and history
+  were already stored under English keys and stay as they are. Nothing to do.
+  The compatibility code goes in step 4.
+- **Server page, doctor fixes**: the Server page shows the copyable commands of
+  a doctor fix again. Step 2 had dropped them, because the console looked for
+  the French « » quotes around the command; it now reads the English sentences.
+- **Before you upgrade**: fix any failing `doctor` check first, as for step 2.
+  The detail of the listening-sockets check changed (the " ; " separator
+  between problems became "; "). If that check already reports more than one
+  problem (the separator only appears with two or more), an upgrade run with
+  `--allow-unhealthy` counts it as new and rolls back. Postgres is not
+  touched. PgBouncer is recreated on its new image, as at every upgrade (a few
+  seconds of refused connections), and the console restarts. Reload every open console
+  tab after the upgrade: a tab still on the old version keeps writing the old
+  keys, and its later edits are lost.
+- **Updates fix**: the fix now reads "(run `sudo basalith upgrade` to install
+  it right now)".
+- **Narrow screens**: tables scroll inside their own box instead of widening
+  the page (home, accounts, extensions).
+
+### Changed (Basalith in English, step 2)
+
+Every text the server, the CLI and the API produce is now in English: command
+output, flag help, errors, `doctor` checks, alert messages, installer
+screens, log lines and the texts of the systemd units. The web console stays
+French until step 3, so a French console sentence can show an English server
+message for now.
+
+- **Typed confirmations**: the word to type to uninstall is now `uninstall`
+  (it was `désinstaller`), and `unsigned` replaces `non signé` for an
+  unsigned binary given to `upgrade --file`. Yes/no prompts now read
+  `[Y/n]` and `[y/N]`; `o` and `oui` are still accepted.
+- **Placeholder**: `MOT_DE_PASSE` in the generated files is now `PASSWORD`.
+- **Before you upgrade**: fix any failing `doctor` check first. The upgrade
+  compares the checks before and after, and their messages are now in
+  English. With `--allow-unhealthy`, a check that was already failing counts
+  as new after the upgrade (its message changed), so the upgrade rolls back.
+  Rolling back to the previous version (or any later `upgrade --file` back to
+  a step-1 binary) restarts Postgres for a few seconds, because this upgrade
+  already rewrote its `basalith.conf` header in English and the old binary
+  sees a changed file.
+- **Alerts**: an alert episode that is open during the upgrade keeps its
+  French title until it closes; new episodes use the English title. The
+  alert messages sent to Discord and Telegram are in English.
+- **Pool settings**: a request still pending during the upgrade may be
+  refused as stale. Send it again from the console.
+- **Automatic updates timer**: the upgrade restarts the update timer once
+  (its description changed), without running it.
+- **Console**: unchanged, still French (step 3).
+
+### Changed (Basalith in English, step 1)
+
+Every name stored on the server or exchanged between processes is now in
+English. Displayed texts are unchanged for now (steps 2 and 3), except those
+that quote a renamed command, flag, path or unit.
+
+- **Commands and flags**: `alerts` (`configure`, `remove`, `check`, `request`,
+  `test`), `updates` (`check`, `apply`), `inventory`, `pool request`; `--now`,
+  `--without`, `--cert`, `--key`, `--open-ports`, `--size`,
+  `--max-connections`. Module names `certificate`, `firewall`, `backups`,
+  `alerts`, `updates` (the French names are still accepted until step 4).
+- **Configuration keys**: `BASALITH_UPDATES_TIME`, `BASALITH_UPDATES_NETWORK`,
+  `BASALITH_POOL_SIZE`, `BASALITH_PG_MAX_CONNECTIONS`,
+  `BASALITH_MODULE_CERTIFICATE` / `FIREWALL` / `BACKUPS` / `ALERTS` /
+  `UPDATES`, `BASALITH_INVENTORY_PATH`; `/etc/basalith/alertes.conf` becomes
+  `/etc/basalith/alerts.conf`, with `BASALITH_ALERTS_API_URL`.
+- **systemd units**: `basalith-alerts`, `basalith-alerts-request`,
+  `basalith-inventory`, `basalith-updates-check`, `basalith-updates-auto`,
+  `basalith-pool-request`, and `/etc/tmpfiles.d/basalith-requests.conf`.
+- **Server files**: `alerts-state.json` (and `.lock`), `alerts-result.json`,
+  `pool-result.json`, `inventory.json`, `updates.json`,
+  `updates-attempts.json`, `updates-notice` in `/var/lib/basalith`;
+  `/run/basalith/alerts/requests` and `/run/basalith/pool/requests`. Modes and
+  owners are unchanged.
+- **Stored values**: account markers `basalith-account:v2:<db>:read|write|custom`,
+  `tls/source` (`provided`, `provided-reload`, `acme-reload`), statuses and
+  results in `updates.json` and `updates-attempts.json`, alert state keys
+  (`updates:*`, certificate stages `14d`, `3d`, `expired`, `unreadable`), the
+  `updates` check id, the `maj-auto` check id (now `updates-auto`), the
+  quarantined `updates-attempts.json.corrompu` (now `.corrupt`), and the
+  `majHour` field of `/etc/basalith/modules.json` (now `updatesTime`).
+- **API between the console and the server**: `/api/v1/server/alerts`,
+  `/api/v1/server/inventory`, `/api/v1/server/updates`, English error codes
+  and JSON fields. A console tab opened before the upgrade gets 404 on the old
+  routes: reload it.
+- **Upgrade of an existing server**: `sudo basalith upgrade` (and
+  `sudo basalith install`) converts an existing installation once. Each
+  French key, file and value is read, rewritten under its English name, and
+  the French one removed (the English name wins if both exist); French units
+  and the old tmpfiles rule are stopped, disabled and removed before the
+  English units are enabled, with the same schedule. Settings (pool, updates
+  time, modules) are kept as they were; Postgres is neither recreated nor
+  restarted. A second run changes nothing. The conversion code is removed in
+  step 4.
+- **If this upgrade rolls back**: the previous binary cannot run any more.
+  The new `upgrade apply` has already rewritten `basalith.conf` with the
+  English `BASALITH_MODULE_*` keys, which the previous version refuses
+  (« module inconnu »), so its `doctor`, backups and `upgrade` all fail.
+  Download the new binary first and upgrade from that file, keeping it:
+  `sudo basalith upgrade --file <new binary>` (type `non signé` when asked,
+  or add `--yes`). If it rolls back, put the new binary in place by hand and
+  run the install, which converts what is left (the English name wins) and
+  changes nothing else:
+  `sudo install -m 0755 <new binary> /usr/local/bin/basalith && sudo basalith install`.
+  The unit list printed by the previous version during its rollback is
+  wrong (French names that no longer exist); the real units are
+  `basalith-inventory.timer`, `basalith-updates-check.timer`,
+  `basalith-updates-auto.timer`, `basalith-alerts-request.path`,
+  `basalith-pool-request.path` and `basalith-alerts.timer`.
+
+
+### Added
+
+- **English module names**: `certificate`, `firewall`, `protection`, `backups`, `console`, `alerts`, `updates`, in `module enable|disable|list`, `--without` and the console. The old French names were accepted until step 4.
+- **Security updates**: every day the server checks Basalith, Postgres and Ubuntu, warns you (console, `status`, `doctor`, alerts) and installs Basalith's security updates by itself every night at 04:00, then restarts if Ubuntu asks for it. Module `updates`, on by default. Each release publishes a signed `release.json` (cumulative security flag, Postgres and PgBouncer versions); PgBouncer is pinned to an exact version; a daily workflow (`image-watch`) opens a pull request when Postgres or the Alpine image has a new version.
+- **Installer** (`basalith install`): checks before any change (system,
+  resources, Docker, ports, DNS, port 80 tested from the Internet with Let's
+  Encrypt), then eight resumable steps: Docker, firewall, TLS certificate,
+  Postgres 18 tuned to the RAM, PgBouncer with TLS, protection against
+  password guessing (fail2ban), nightly backups, console and administrator
+  account. Terminal interface, or text mode with `--yes`. Every failure gives
+  the cause, the action to take and the path of the log.
+- **Web console** (listens on 127.0.0.1, or on Tailscale if you choose):
+  login, project list, database creation, "Connect" screen (`DATABASE_URL`,
+  `DIRECT_URL` and ready-to-paste code for Prisma, Drizzle and node-postgres),
+  password regeneration, database deletion.
+- **Data explorer**: grid with filters, sorting and cell editing, row
+  insertion, table structure, SQL editor.
+- **Server status**: CPU, RAM, disk, connections, queries per second, slow
+  queries, recent errors and error rate (`basalith status`).
+- **Reworked console**: a collapsible sidebar changes with where you are.
+  Outside a database, it leads to the projects, to "New database" and to the
+  server status; inside a database, it groups that database's pages (Home,
+  Tables, SQL; Connect, Backups; Activity, Errors, Slow queries; Settings) and
+  a selector lets you switch from one database to another without going back
+  to the list. A database's home summarizes its health on three levels
+  (healthy, needs attention, alert, with the reason), its key figures and its
+  charts over 1 h, 24 h or 7 d. Each page of a database has its own screen:
+  Connect (URL and code to paste), Backups, Activity, Errors, Slow queries and
+  Settings. The project list shows the same three-level status, with the
+  reason shown on hover, and the command palette (`⌘K` or `Ctrl K`) offers the
+  pages of the current database ("Backups of monapp", "Errors of monapp"...).
+- **Table editor**: typed headers, columns sized to their content, a jump to
+  the row linked by a foreign key, a side panel to read a row or enter a new
+  one, insertion of several rows in a row, row duplication, copying a row as
+  JSON and CSV export. The CSV export is protected against formula injection:
+  a text cell that starts with `=`, `+`, `-` or `@` is prefixed with an
+  apostrophe so that a spreadsheet does not run it (numbers stay numbers).
+- **Certificate**: built-in ACME client, automatic renewal
+  (`basalith cert renew`) and pooler reload.
+- **Backups and restore**: one dump per database every night, kept for 14
+  days, optional upload to S3-compatible storage (`basalith backup run`,
+  `backup list`, `restore`).
+- **Other commands**: `basalith project`, `basalith admin`,
+  `basalith doctor`, `basalith version`.
+- **Update** (`basalith upgrade`): download of a signed release, signature
+  check before anything runs, backup of every database, rollback of the binary
+  and of the configuration if the new version does not start.
+- **Uninstall** (`basalith uninstall --keep-data` or `--delete-data`): removes
+  everything Basalith put in place; Docker stays installed.
+- **Postgres logs capped** by a timer (`basalith logs trim`).
+- **Signed releases** (GoReleaser and cosign, SBOM) and an install script that
+  checks the signature before it runs anything.
+- **Modules you can turn off**: the certificate, the firewall, the protection,
+  the backups and the console can be turned off one by one (`basalith install
+  --without <module>`, `basalith module list|enable|disable`). Basalith lives
+  next to your other services: only the ports it uses must be free, existing
+  Docker containers no longer block the install, and the Postgres, pooler and
+  console ports are configurable (`--postgres-port`, `--pooler-port`,
+  `--console-port`). Postgres stays on 127.0.0.1 whatever the modules.
+- **Provided certificate** (module `certificate` turned off, for example behind
+  Nginx and certbot): `--cert` and `--key`, four checks before any change,
+  then `basalith cert reload` to reload PgBouncer without dropping connections
+  after each renewal.
+- **Firewall next to others**: extra ports to open (`--open-ports`,
+  `BASALITH_FIREWALL_EXTRA_PORTS`), and UFW rules commented `basalith`, the
+  only ones Basalith removes. With UFW, Basalith adds only its own openings
+  and asks no question about the other ports; `module disable firewall`
+  refuses as long as no user rule opens the pooler port. A user `DENY` rule
+  placed before Basalith's is reported.
+- **One change at a time**: `install`, `upgrade`, `uninstall`, `module`,
+  `cert renew|reload` and `alerts configure|remove` take the same lock; the
+  timers skip their run while it is held.
+- **Telegram and Discord alerts** (`basalith alerts configure|remove|test`,
+  `basalith module enable alerts`): a check every 5 minutes, one message per
+  problem, one reminder per day, a "resolved" message. The token and the
+  webhook URL are readable by root only and appear in no log.
+- **Open source repository**: AGPL-3.0 license, contributor license agreement
+  (CLA), contributing guide, security policy, code of conduct, issue
+  templates, installation, troubleshooting and release documentation.
+- **Alerts from the console** (Server, Alerts): save or remove Discord and
+  Telegram, send a test message on a channel, turn the monitoring on or off,
+  with the result in plain words and the last test of each channel. Secrets
+  are never shown again: the console files a request, applied by root
+  (`basalith-alerts-request.service`), and the values stay in
+  `/etc/basalith/alerts.conf`, readable by root only.
+- **Server page**: the server configuration, the six modules and what they do,
+  each service with its state in plain words and its recent log, and the
+  items to fix with the command to copy. Read-only: a root timer takes a
+  reading every minute, secrets masked; the console gains no right.
+- **Accounts of a database**: an Accounts page to create restricted roles
+  (read-only, read-write on the data, or tables and privileges you choose),
+  reachable through the pooler; a Read-only account allows a full `pg_dump`
+  through the session alias.
+- **Editable pool settings**: on the Connection pool page, "Edit" changes the
+  pool size, the reserve, the mode and the maximum number of clients
+  (PgBouncer rereads its configuration, nobody is cut off), with the
+  connection budget recomputed as you type; "Change the maximum" changes the
+  Postgres maximum in a separate window, which names the databases that will
+  be cut off and asks for the server's hostname before it restarts Postgres.
+  The console files a request, a root service applies it, and the page shows
+  "Applied", the refusal or the failure with its cause. The values are kept
+  in `basalith.conf`: `install`, `upgrade` and the reconciliation take them
+  back. Same work on the command line: `sudo basalith pool set` and
+  `sudo basalith pool show`.
+
+### Changed
+
+- **Server pages in the sidebar**: a Server group (Health, Modules, Services,
+  Updates, Alerts, Configuration) replaces the two tabs of the Server page; the
+  old anchors of the Configuration page lead to their page.
+- **Projects and creation redesigned**: the list sorts the databases (the ones to look at first, then all of them, with search and a direct link to the connection); the sidebar groups a database's pages (Monitor: Health, Backups; Configure: Connect, Settings) and carries the database selector; "Server status" and "Server" become one page with two tabs (Health, Configuration), and the old status address redirects to the Server page; a new database is created in three steps (Name, Your project, Connect) down to the `.env` ready for Prisma 7, Prisma 6, Drizzle or other, the password being shown on that page only. The `/api/v1/projects` API gains `statusCause`, the cause of a database's status.
+- **Database health**: one page per database replaces Activity, Errors and Slow queries: a one-line verdict ("Everything is in order", "It has been slow since 14:20"), running queries and locks live, causes ranked from the most likely to the least likely, queries and errors over the chosen period. The server status follows the same logic and ranks the databases from the worst off to the best off.
+- Console: new design system, with distinct surfaces and role-based buttons (primary, secondary, quiet, danger) that react to hover, press and keyboard; the database deletion window lists what will be lost, says the name to type exactly as shown (no forced capitals) and offers "Copy the name".
+- Console: in the Connect panel, "Regenerate it in Settings" is a button that closes the panel and puts the focus on "Regenerate the password".
+- **Connect** opens a side panel: variables to copy, Prisma 7, Prisma 6 and
+  Drizzle guides, direct settings.
+- **Metrics collection**: it runs in the `basalith-collector.service`
+  service, which no longer depends on the console.
+- **Uninstall**: a Basalith folder that is a symbolic link is walked only if
+  its target is dedicated to it; otherwise only the link is handled and the
+  command says so. The provided certificate is never deleted.
+
+### Fixed
+
+- `basalith doctor` (and the check after an install or an update) counts a UFW rule that accepts SSH on one interface only (`ufw allow in on tailscale0 to any port 22`, in IPv4 or IPv6, by port or OpenSSH profile): it no longer advises `sudo ufw allow 22/tcp`, which would open SSH to the whole Internet.
+- Installer: when UFW is active and closes port 80, the port 80 test says so (instead of blaming the hosting provider's firewall) and gives the command to run, reminding you that Basalith opens it itself at the Firewall step, after this test.
+- Installer: the wait on the pooler port says what it expects and since when, stops after 2 min (non-blocking check), then `[Enter]` listens again and `[p]` skips.
+- Installer: the SSH tunnel command to the console no longer uses the public IP when UFW does not open SSH there: it takes the Tailscale IP if SSH is open only on `tailscale0`, the destination address of the rule, otherwise `<your-ssh-access>` to replace.
+- Database health: a database that has never been measured shows "No reading yet" instead of a "Last reading ... ago" borrowed from the server.
+
+### Good to know
+
+- **Going back to an earlier version of Basalith** puts the pool's default
+  values (10, 5, transaction, 1,000, 100) back at the next reconciliation;
+  `basalith doctor` reports it once you are back on that version.
+
+- **Going back to a binary without modules with configured ports**: `upgrade`
+  refuses to go back to a version that does not know the modules only if a
+  module is turned off. With a Postgres, pooler or console port other than the
+  default, or ports in `BASALITH_FIREWALL_EXTRA_PORTS`, the old version would
+  put the default ports back (broken migration aliases) and a firewall without
+  the added ports. This only concerns development versions; put the default
+  ports back and empty the list before such a rollback.
+
+- **Going back by hand to a binary from before the modules** leaves
+  `basalith-collector.service` failed (the old binary does not know the
+  `collect` command). It stops by itself, thanks to systemd's start limit;
+  `basalith-alertes.service`, however, fails every 5 minutes if alerts were
+  active. Remove them with `sudo systemctl disable --now basalith-collector`
+  then `sudo systemctl reset-failed basalith-collector`; if alerts were
+  active, and only then (otherwise these units do not exist), add
+  `sudo systemctl disable --now basalith-alertes.timer` then
+  `sudo systemctl reset-failed basalith-alertes.service`. Or go back with
+  `sudo basalith upgrade --version vX.Y.Z --allow-downgrade`, which removes
+  these units itself. To put a version that knows the modules back from the
+  old binary: `sudo basalith upgrade --allow-unhealthy`. Details in
+  [`docs/troubleshooting.md`](docs/troubleshooting.md).

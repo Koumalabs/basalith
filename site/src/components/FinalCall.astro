@@ -1,0 +1,32 @@
+---
+import InstallCommand from "./InstallCommand.astro";
+---
+
+<div class="wrap end">
+  <h2>Try it on a $5 VPS.</h2>
+  <InstallCommand />
+</div>
+
+<style>
+  .end {
+    padding-top: 96px;
+    padding-bottom: 96px;
+  }
+  h2 {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+    margin: 0;
+    max-width: 22ch;
+  }
+  @media (max-width: 640px) {
+    .end {
+      padding-top: 64px;
+      padding-bottom: 64px;
+    }
+    h2 {
+      font-size: 30px;
+    }
+  }
+</style>

@@ -1,0 +1,604 @@
+[
+ {
+  "fix": "Run sudo docker start basalith-postgres, then look at sudo docker logs --tail 50 basalith-postgres. The Postgres errors are also in sudo ls /var/lib/basalith/postgres/18/docker/log.",
+  "commands": [
+   "sudo docker start basalith-postgres",
+   "sudo docker logs --tail 50 basalith-postgres",
+   "sudo ls /var/lib/basalith/postgres/18/docker/log"
+  ],
+  "vars": [
+   "basalith-postgres",
+   "/var/lib/basalith/postgres/18/docker/log"
+  ]
+ },
+ {
+  "fix": "Run sudo docker start basalith-pgbouncer, then look at sudo docker logs --tail 50 basalith-pgbouncer.",
+  "commands": [
+   "sudo docker start basalith-pgbouncer",
+   "sudo docker logs --tail 50 basalith-pgbouncer"
+  ],
+  "vars": [
+   "basalith-pgbouncer"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith install again: it recreates what is missing, without duplicating anything.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Check Docker (sudo systemctl status docker), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo systemctl status docker",
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Look at sudo systemctl status basalith-inventory.service.",
+  "commands": [
+   "sudo systemctl status basalith-inventory.service"
+  ],
+  "vars": [
+   "basalith-inventory.service"
+  ]
+ },
+ {
+  "fix": "Look at sudo systemctl status basalith-collector.service.",
+  "commands": [
+   "sudo systemctl status basalith-collector.service"
+  ],
+  "vars": [
+   "basalith-collector.service"
+  ]
+ },
+ {
+  "fix": "Look at sudo journalctl -u basalith-alerts-request for the cause, then run sudo systemctl reset-failed basalith-alerts-request.service basalith-alerts-request.path and sudo systemctl enable --now basalith-alerts-request.path.",
+  "commands": [
+   "sudo journalctl -u basalith-alerts-request",
+   "sudo systemctl reset-failed basalith-alerts-request.service basalith-alerts-request.path",
+   "sudo systemctl enable --now basalith-alerts-request.path"
+  ],
+  "vars": [
+   "basalith-alerts-request.service",
+   "basalith-alerts-request.path",
+   "basalith-alerts-request"
+  ]
+ },
+ {
+  "fix": "Look at sudo journalctl -u basalith-pool-request for the cause, then run sudo systemctl reset-failed basalith-pool-request.service basalith-pool-request.path and sudo systemctl enable --now basalith-pool-request.path.",
+  "commands": [
+   "sudo journalctl -u basalith-pool-request",
+   "sudo systemctl reset-failed basalith-pool-request.service basalith-pool-request.path",
+   "sudo systemctl enable --now basalith-pool-request.path"
+  ],
+  "vars": [
+   "basalith-pool-request.service",
+   "basalith-pool-request.path",
+   "basalith-pool-request"
+  ]
+ },
+ {
+  "fix": "Look at sudo journalctl -u basalith-domain-request for the cause, then run sudo systemctl reset-failed basalith-domain-request.service basalith-domain-request.path and sudo systemctl enable --now basalith-domain-request.path.",
+  "commands": [
+   "sudo journalctl -u basalith-domain-request",
+   "sudo systemctl reset-failed basalith-domain-request.service basalith-domain-request.path",
+   "sudo systemctl enable --now basalith-domain-request.path"
+  ],
+  "vars": [
+   "basalith-domain-request.service",
+   "basalith-domain-request.path",
+   "basalith-domain-request"
+  ]
+ },
+ {
+  "fix": "Run sudo systemctl enable --now basalith-backup.timer.",
+  "commands": [
+   "sudo systemctl enable --now basalith-backup.timer"
+  ],
+  "vars": [
+   "basalith-backup.timer"
+  ]
+ },
+ {
+  "fix": "Run sudo systemctl restart basalith-collector.service, then look at sudo journalctl -u basalith-collector.service -n 50.",
+  "commands": [
+   "sudo systemctl restart basalith-collector.service",
+   "sudo journalctl -u basalith-collector.service -n 50"
+  ],
+  "vars": [
+   "basalith-collector.service"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Look at ls -ld /run/basalith, delete what is not a folder of root (sudo rm), then run sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf.",
+  "commands": [
+   "sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf"
+  ],
+  "vars": [
+   "/run/basalith",
+   "/etc/tmpfiles.d/basalith-requests.conf"
+  ]
+ },
+ {
+  "fix": "Check that PgBouncer and Postgres respond (sudo docker ps), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo docker ps",
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith install to apply basalith.conf, or sudo basalith pool set to change the value.",
+  "commands": [
+   "sudo basalith install",
+   "sudo basalith pool set"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith cert renew.",
+  "commands": [
+   "sudo basalith cert renew"
+  ]
+ },
+ {
+  "fix": "Add a domain: console, Server > Domain, or sudo basalith domain set <domain>.",
+  "commands": []
+ },
+ {
+  "fix": "Run sudo basalith domain set vps-prod.exemple.fr again to finish.",
+  "commands": [
+   "sudo basalith domain set vps-prod.exemple.fr"
+  ],
+  "vars": [
+   "vps-prod.exemple.fr"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith domain set <domain> again, with the same domain as before, to finish.",
+  "commands": []
+ },
+ {
+  "fix": "Run sudo basalith cert renew --force.",
+  "commands": [
+   "sudo basalith cert renew --force"
+  ]
+ },
+ {
+  "fix": "Renew it (for example sudo certbot renew), then run sudo basalith cert reload.",
+  "commands": [
+   "sudo certbot renew",
+   "sudo basalith cert reload"
+  ]
+ },
+ {
+  "fix": "Check /etc/letsencrypt/live/vps-prod.exemple.fr/fullchain.pem and /etc/letsencrypt/live/vps-prod.exemple.fr/privkey.pem, then run sudo basalith cert reload.",
+  "commands": [
+   "sudo basalith cert reload"
+  ],
+  "vars": [
+   "/etc/letsencrypt/live/vps-prod.exemple.fr/fullchain.pem",
+   "/etc/letsencrypt/live/vps-prod.exemple.fr/privkey.pem"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith cert reload, and add it to the renewal: certbot renew --deploy-hook \"basalith cert reload\".",
+  "commands": [
+   "sudo basalith cert reload"
+  ],
+  "vars": [
+   "certbot renew --deploy-hook \"basalith cert reload\""
+  ]
+ },
+ {
+  "fix": "Check that port 6432 is open at your host and that PgBouncer is running (sudo docker ps).",
+  "commands": [
+   "sudo docker ps"
+  ],
+  "vars": [
+   "6432"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith install again to put the pooler TLS configuration back.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "If the certificate is the cause, run sudo basalith cert renew --force; otherwise check PgBouncer (sudo docker logs --tail 50 basalith-pgbouncer).",
+  "commands": [
+   "sudo basalith cert renew --force",
+   "sudo docker logs --tail 50 basalith-pgbouncer"
+  ],
+  "vars": [
+   "basalith-pgbouncer"
+  ]
+ },
+ {
+  "fix": "Free port 80, or disable the certificate module and provide your certificate (sudo basalith module disable certificate --cert … --key …).",
+  "commands": []
+ },
+ {
+  "fix": "Check that the ss command exists (sudo ss -ltn), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo ss -ltn",
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Postgres must only listen on 127.0.0.1: check that the container is started with --network host and listen_addresses = '127.0.0.1' (sudo docker inspect basalith-postgres), then run sudo basalith install again.",
+  "commands": [
+   "sudo docker inspect basalith-postgres",
+   "sudo basalith install"
+  ],
+  "vars": [
+   "basalith-postgres"
+  ]
+ },
+ {
+  "fix": "Stop that program, or give the console another port (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
+  "commands": [
+   "sudo basalith install"
+  ],
+  "vars": [
+   "BASALITH_CONSOLE_PORT",
+   "/etc/basalith/basalith.conf"
+  ]
+ },
+ {
+  "fix": "The console must only listen on 127.0.0.1 (and Tailscale): check BASALITH_CONSOLE_LISTEN in /etc/basalith/basalith.conf, then restart it (sudo systemctl restart basalith-console.service).",
+  "commands": [
+   "sudo systemctl restart basalith-console.service"
+  ],
+  "vars": [
+   "/etc/basalith/basalith.conf",
+   "basalith-console.service"
+  ]
+ },
+ {
+  "fix": "Start PgBouncer: sudo docker start basalith-pgbouncer.",
+  "commands": [
+   "sudo docker start basalith-pgbouncer"
+  ],
+  "vars": [
+   "basalith-pgbouncer"
+  ]
+ },
+ {
+  "fix": "PgBouncer must listen on all addresses: run sudo basalith install again.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active.",
+  "commands": [
+   "sudo ss -ltnp"
+  ]
+ },
+ {
+  "fix": "Find the program (sudo ss -ltnp) and stop it if it is useless, or filter them in your firewall.",
+  "commands": [
+   "sudo ss -ltnp"
+  ]
+ },
+ {
+  "fix": "Check that sshd is listening (sudo ss -tlnp | grep sshd), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo ss -tlnp | grep sshd",
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Check the firewall (sudo ufw status), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo ufw status",
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Run sudo ufw allow 5432/tcp.",
+  "commands": [
+   "sudo ufw allow 5432/tcp"
+  ],
+  "vars": [
+   "5432"
+  ]
+ },
+ {
+  "fix": "Check UFW (sudo ufw status), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo ufw status",
+   "sudo basalith doctor"
+  ]
+ },
+ {
+  "fix": "Run sudo systemctl restart basalith-firewall.service, or run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl restart basalith-firewall.service",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run sudo systemctl restart fail2ban, then sudo fail2ban-client status basalith-pgbouncer; if the jail is missing, run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl restart fail2ban",
+   "sudo fail2ban-client status basalith-pgbouncer",
+   "sudo basalith install"
+  ],
+  "vars": [
+   "basalith-pgbouncer"
+  ]
+ },
+ {
+  "fix": "To enable them again: sudo basalith module enable backups.",
+  "commands": [
+   "sudo basalith module enable backups"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith backup run, then look at sudo journalctl -u basalith-backup -n 50.",
+  "commands": [
+   "sudo basalith backup run",
+   "sudo journalctl -u basalith-backup -n 50"
+  ]
+ },
+ {
+  "fix": "Run df -h /var/lib to see it.",
+  "commands": []
+ },
+ {
+  "fix": "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider.",
+  "commands": [
+   "sudo journalctl --vacuum-size=200M",
+   "sudo docker image prune"
+  ]
+ },
+ {
+  "fix": "Renew it (for example sudo certbot renew), then try again.",
+  "commands": [
+   "sudo certbot renew"
+  ]
+ },
+ {
+  "fix": "Request a certificate for vps-prod.exemple.fr (for example sudo certbot certonly --nginx -d vps-prod.exemple.fr), then try again.",
+  "commands": [
+   "sudo certbot certonly --nginx -d vps-prod.exemple.fr"
+  ],
+  "vars": [
+   "vps-prod.exemple.fr"
+  ]
+ },
+ {
+  "fix": "Check the path and the permissions (sudo ls -l /etc/letsencrypt/live/vps-prod.exemple.fr/fullchain.pem), then try again.",
+  "commands": [
+   "sudo ls -l /etc/letsencrypt/live/vps-prod.exemple.fr/fullchain.pem"
+  ],
+  "vars": [
+   "/etc/letsencrypt/live/vps-prod.exemple.fr/fullchain.pem"
+  ]
+ },
+ {
+  "fix": "Check the UFW state with \"sudo ufw status\", then run sudo basalith install again.",
+  "commands": [
+   "sudo ufw status",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Check the SSH port (sudo ss -tlnp | grep sshd), then run sudo basalith install again.",
+  "commands": [
+   "sudo ss -tlnp | grep sshd",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Wait a few minutes, then run sudo basalith install again.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run \"sudo apt-get update && sudo apt-get install nftables\", then run sudo basalith install again.",
+  "commands": [
+   "sudo apt-get update && sudo apt-get install nftables",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Check that systemd works (systemctl status), then run sudo basalith install again.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Look at the log for the nft message (/var/log/basalith/install.log), then run sudo basalith install again.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith install again once the removal has gone through (sudo nft list tables).",
+  "commands": [
+   "sudo basalith install",
+   "sudo nft list tables"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith install again.",
+  "commands": [
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl enable basalith-firewall.service",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Remove the rules commented \"# basalith\" yourself: \"sudo ufw status numbered\", then \"sudo ufw delete <number>\", from the highest number to the lowest.",
+  "commands": [
+   "sudo ufw status numbered"
+  ]
+ },
+ {
+  "fix": "Check the server's connection and the DNS zone, then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Check the DNS zone and the server's connection, then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Switch the record to \"DNS only\" (grey cloud), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Point the A record to this server's public address, then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Delete the AAAA record (or point it to this server), then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Change the A record so that it points to 203.0.113.10, then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "vars": [
+   "203.0.113.10"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Change the AAAA record so that it points to 2001:db8::10, then run sudo basalith doctor again.",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "vars": [
+   "2001:db8::10"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Create this record at your registrar, then run sudo basalith doctor again: A  vps-prod.exemple.fr → 203.0.113.10",
+  "commands": [
+   "sudo basalith doctor"
+  ],
+  "vars": [
+   "vps-prod.exemple.fr",
+   "203.0.113.10"
+  ],
+  "doctorFix": true
+ },
+ {
+  "fix": "Run sudo basalith updates check.",
+  "commands": [
+   "sudo basalith updates check"
+  ]
+ },
+ {
+  "fix": "Nothing to do: it installs itself (run sudo basalith upgrade to install it right now).",
+  "commands": [
+   "sudo basalith upgrade"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith upgrade.",
+  "commands": [
+   "sudo basalith upgrade"
+  ]
+ },
+ {
+  "fix": "Check that the server can reach the Basalith versions address, then run sudo basalith updates check again.",
+  "commands": [
+   "sudo basalith updates check"
+  ]
+ },
+ {
+  "fix": "Nothing to do for now: wait for the next Basalith version.",
+  "commands": []
+ },
+ {
+  "fix": "Check that the server can reach www.postgresql.org, then run sudo basalith updates check again.",
+  "commands": [
+   "sudo basalith updates check"
+  ]
+ },
+ {
+  "fix": "Reboot the server when you can (sudo reboot).",
+  "commands": []
+ },
+ {
+  "fix": "Reboot the server when you can (sudo reboot): requested by libc6, linux-image-6.8.0-50-generic….",
+  "commands": [],
+  "vars": [
+   "libc6, linux-image-6.8.0-50-generic",
+   "…"
+  ]
+ },
+ {
+  "fix": "Run sudo apt-get -s upgrade to see the error, and look at sudo journalctl -u basalith-updates-check.service -n 50.",
+  "commands": [
+   "sudo apt-get -s upgrade",
+   "sudo journalctl -u basalith-updates-check.service -n 50"
+  ],
+  "vars": [
+   "basalith-updates-check.service"
+  ]
+ },
+ {
+  "fix": "Look at sudo systemctl status basalith-updates-check.timer basalith-updates-check.service, then run sudo basalith updates check again.",
+  "commands": [
+   "sudo systemctl status basalith-updates-check.timer basalith-updates-check.service",
+   "sudo basalith updates check"
+  ],
+  "vars": [
+   "basalith-updates-check.timer",
+   "basalith-updates-check.service"
+  ]
+ },
+ {
+  "fix": "Turn them back on: sudo systemctl enable --now unattended-upgrades apt-daily-upgrade.timer, then sudo dpkg-reconfigure -plow unattended-upgrades.",
+  "commands": [
+   "sudo systemctl enable --now unattended-upgrades apt-daily-upgrade.timer",
+   "sudo dpkg-reconfigure -plow unattended-upgrades"
+  ]
+ },
+ {
+  "fix": "unattended-upgrades does not install them: look at sudo tail -n 50 /var/log/unattended-upgrades/unattended-upgrades.log.",
+  "commands": [
+   "sudo tail -n 50 /var/log/unattended-upgrades/unattended-upgrades.log"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith updates check: it rewrites it.",
+  "commands": [
+   "sudo basalith updates check"
+  ]
+ }
+]

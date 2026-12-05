@@ -1,0 +1,90 @@
+---
+const steps = [
+  {
+    title: "Run one command",
+    body: "On Ubuntu 24.04 or 26.04, or Debian 12 or 13. A domain is optional.",
+  },
+  {
+    title: "Pass the checks",
+    body: "DNS, ports, memory, your hosting provider's firewall, tested for real. Nothing changes on the server until the blocking ones pass.",
+  },
+  {
+    title: "Copy the URL",
+    body: "Open the console, create a database, paste its URL in Vercel. That's it.",
+  },
+];
+---
+
+<section>
+  <div class="wrap">
+    <h2>From a blank VPS to a DATABASE_URL</h2>
+    <ol class="steps">
+      {
+        steps.map((s, i) => (
+          <li>
+            <span class="num" aria-hidden="true">{i + 1}</span>
+            <h3>{s.title}</h3>
+            <p>{s.body}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</section>
+
+<style>
+  section {
+    padding: 96px 0 0;
+  }
+  h2 {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+    margin: 0;
+    max-width: 24ch;
+  }
+  .steps {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 40px;
+    margin: 44px 0 0;
+  }
+  .num {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--line-2);
+    color: var(--t2);
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+  h3 {
+    font-size: 17px;
+    font-weight: 600;
+    margin: 0 0 6px;
+  }
+  p {
+    margin: 0;
+    color: var(--t2);
+    font-size: 15px;
+  }
+  @media (max-width: 760px) {
+    .steps {
+      grid-template-columns: 1fr;
+      gap: 28px;
+    }
+  }
+  @media (max-width: 640px) {
+    section {
+      padding-top: 64px;
+    }
+    h2 {
+      font-size: 30px;
+    }
+  }
+</style>

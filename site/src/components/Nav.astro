@@ -1,0 +1,59 @@
+---
+import { DOCS_URL, REPO_URL } from "../config";
+import Pebble from "./icons/Pebble.astro";
+---
+
+<div class="wrap">
+  <nav class="nav" aria-label="Main">
+    <a class="brand" href="/">
+      <Pebble />
+      basalith
+    </a>
+    <a class="section-link" href="#compare">Compare</a>
+    <a class="section-link" href="#open-source">Open source</a>
+    <a class="section-link" href="#faq">FAQ</a>
+    <a href={DOCS_URL}>Docs</a>
+    <a class="gh" href={REPO_URL}>GitHub</a>
+  </nav>
+</div>
+
+<style>
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    height: 68px;
+    font-size: 14px;
+    color: var(--t2);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--t1);
+    font-weight: 600;
+    font-size: 17px;
+    letter-spacing: -0.02em;
+    margin-right: auto;
+  }
+  .nav a {
+    text-decoration: none;
+  }
+  .nav a:hover {
+    color: var(--t1);
+  }
+  .gh {
+    color: var(--t1);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    padding: 6px 12px;
+  }
+  @media (max-width: 640px) {
+    .nav {
+      gap: 16px;
+    }
+    .section-link {
+      display: none;
+    }
+  }
+</style>

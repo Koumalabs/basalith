@@ -1,0 +1,100 @@
+---
+const items = [
+  {
+    title: "A pooler in front",
+    body: "PgBouncer in transaction mode, so a burst of function calls shares a few connections. A <code>_migrate</code> alias in session mode for migrations.",
+  },
+  {
+    title: "TLS everywhere",
+    body: "A Let's Encrypt certificate renewed by itself. No domain yet? A self-signed one on the IP, and you add the domain later.",
+  },
+  {
+    title: "A console in the browser",
+    body: "Create databases and accounts, copy the URLs, browse tables, run SQL, find slow queries. Behind an SSH tunnel, not exposed to the Internet.",
+  },
+  {
+    title: "Backups and alerts",
+    body: "A dump of every database each night, kept 14 days. Turn on alerts and Telegram or Discord tells you when the disk is nearly full or a backup is missing.",
+  },
+  {
+    title: "Updates that roll back",
+    body: "Signed releases, a backup before each update, and the previous version back if the new one does not start.",
+  },
+  {
+    title: "Protected by default",
+    body: "A firewall with only the ports it needs, and fail2ban on the pooler against password guessing.",
+  },
+];
+---
+
+<section>
+  <div class="wrap">
+    <h2>Everything a serverless app needs from Postgres</h2>
+    <div class="get">
+      {
+        items.map((i) => (
+          <div>
+            <h3>{i.title}</h3>
+            <p set:html={i.body} />
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  section {
+    padding: 96px 0 0;
+  }
+  h2 {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+    margin: 0;
+    max-width: 24ch;
+  }
+  .get {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 64px;
+    margin-top: 40px;
+  }
+  .get > div {
+    padding: 22px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 4px;
+  }
+  p {
+    margin: 0;
+    color: var(--t2);
+    font-size: 15px;
+  }
+  p :global(code) {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    color: var(--t1);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 5px;
+  }
+  @media (max-width: 760px) {
+    .get {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 640px) {
+    section {
+      padding-top: 64px;
+    }
+    h2 {
+      font-size: 30px;
+    }
+  }
+</style>

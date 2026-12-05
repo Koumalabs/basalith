@@ -1,0 +1,7 @@
+2026-11-12 10:00:00.001 UTC [1] LOG kernel file descriptor limit: 1048576 (hard: 1048576); max_client_conn: 100, max expected fd use: 232
+2026-11-12 10:00:05.120 UTC [1] LOG C-0x55a1b2c3d4e5: project_app/project_app@203.0.113.9:51234 login attempt: db=project_app user=project_app tls=no replication=no
+2026-11-12 10:00:05.121 UTC [1] WARNING C-0x55a1b2c3d4e5: project_app/project_app@203.0.113.9:51234 pooler error: password authentication failed
+2026-11-12 10:00:06.200 UTC [1] ERROR S-0x55a1b2c3d4f0: project_app/project_app@10.0.0.5:5432 pooler error: server login has been failing, cached error: connect failed
+2026-11-12 10:00:07.300 UTC [1] WARNING C-0x55a1b2c3d4e6: (nodb)/(nouser)@198.51.100.7:40000 pooler error: unsupported startup parameter: SECRET_PARAM
+	2026-11-12 10:00:08.000 UTC [1] WARNING C-0x55a1b2c3d4e7: faux/faux@6.6.6.6:1 pooler error: no such user
+2026-11-12 10:01:00.000 UTC [1] LOG stats: 0 xacts/s, 0 queries/s, 0 client bytes/s recv, 0 client bytes/s sent

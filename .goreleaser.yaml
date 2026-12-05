@@ -1,0 +1,73 @@
+# Release publishing: GoReleaser, run by .github/workflows/release.yml
+# on a vX.Y.Z tag. Locally: make release-snapshot (no signature, no
+# publishing).
+version: 2
+
+before:
+  hooks:
+    # The interface is built beforehand (make web, or the "web" job of release.yml,
+    # with no secret): npm never runs here, where the signing key is visible.
+    - test -f internal/console/dist/index.html
+    # Generates build/release/version.txt, build/release/install.sh (the
+    # @MIN_VERSION@ marker replaced by the version) and build/release/release.json. Fails if the tag is not vX.Y.Z,
+    # except in snapshot mode.
+    - deploy/release/prepare.sh "{{ .Tag }}" "{{ .IsSnapshot }}"
+
+builds:
+  - id: basalith
+    main: ./cmd/basalith
+    binary: basalith
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -X github.com/basalith/basalith/internal/buildinfo.Version={{ if .IsSnapshot }}v0.0.0{{ else }}{{ .Tag }}{{ end }}
+
+archives:
+  - formats: [binary]
+    name_template: "basalith_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  # In checksums.txt, so covered by its signature.
+  extra_files:
+    - glob: build/release/version.txt
+    - glob: build/release/install.sh
+    # What the version brings (cumulative security, Postgres, PgBouncer): read
+    # by the servers' daily check, so signed.
+    - glob: build/release/release.json
+
+# A single SBOM for the version (both binaries have the same dependencies):
+# it describes the repository's Go modules.
+sboms:
+  - artifacts: any
+    documents: ["basalith.spdx.json"]
+    args: ["dir:.", "--output", "spdx-json=$document"]
+
+signs:
+  - cmd: cosign
+    # cosign 2 (pinned in release.yml): --output-signature writes the signature
+    # alone, in base64, which install.sh and `basalith upgrade` read. cosign 3
+    # requires a "bundle" instead.
+    artifacts: checksum
+    signature: "checksums.txt.sig"
+    args:
+      - sign-blob
+      - --yes
+      - --key
+      - env://COSIGN_PRIVATE_KEY
+      - --output-signature
+      - "${signature}"
+      - "${artifact}"
+
+release:
+  # Draft: release.yml checks it, then publishes it. The repository comes from
+  # the git remote (a trial release goes to the repository it runs in).
+  draft: true
+  replace_existing_draft: true
+  extra_files:
+    - glob: build/release/version.txt
+    - glob: build/release/install.sh
+    - glob: build/release/release.json

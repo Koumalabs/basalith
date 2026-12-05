@@ -1,0 +1,291 @@
+---
+import { CHECKED_ON, CRITERIA, PRODUCTS } from "../compare/data";
+import { EMPTY_ITEM, verdictItem } from "../compare/icons";
+import { formatScore, rank } from "../compare/rank";
+import Pebble from "./icons/Pebble.astro";
+import neonLogo from "../assets/neon.svg?raw";
+import supabaseLogo from "../assets/supabase.svg?raw";
+
+const on = CRITERIA.filter(c => c.defaultOn).map(c => c.id);
+const ranked = rank(on);
+const logos: Record<string, string> = { neon: neonLogo, supabase: supabaseLogo };
+const cards = ranked.map(r => ({ ...r, product: PRODUCTS.find(p => p.id === r.id)! }));
+---
+
+<section id="compare" class="compare" data-compare>
+  <div class="wrap">
+    <h2>Why not Neon or Supabase?</h2>
+    <p class="lead">
+      They are good products, and for some projects the better pick. Tick what matters to you: the three reorder,
+      and you see what each one gives you.
+    </p>
+    <div class="sorter">
+      <fieldset class="crit">
+        <legend>What matters to you</legend>
+        {
+          CRITERIA.map(c => (
+            <label>
+              <input type="checkbox" value={c.id} checked={c.defaultOn} />
+              <span>
+                <b>{c.title}</b>
+                <i>{c.hint}</i>
+              </span>
+            </label>
+          ))
+        }
+      </fieldset>
+      <ol class="ranking" aria-live="polite">
+        {
+          cards.map(({ id, score, best, product }) => (
+            <li class:list={[{ top: best }]} data-product={id} data-product-name={product.name}>
+              <div class="ph">
+                {id === "basalith" ? (
+                  <Pebble width={26} height={20} tone="light" />
+                ) : (
+                  <Fragment set:html={logos[id]} />
+                )}
+                <b>{product.name}</b>
+                <span class="badge">{best ? "Best match" : ""}</span>
+                <span class="score">{formatScore(score, on.length)}</span>
+              </div>
+              <div class="bar">
+                <i style={`width:${(score / on.length) * 100}%`} />
+              </div>
+              <ul class="verdicts">
+                {on.length === 0 ? (
+                  <Fragment set:html={EMPTY_ITEM} />
+                ) : (
+                  on.map(c => (
+                    <Fragment set:html={verdictItem(product.verdicts[c].verdict, product.verdicts[c].text)} />
+                  ))
+                )}
+              </ul>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+    <p class="fine">Based on the public pages of Neon and Supabase in {CHECKED_ON}. Plans change: check theirs before you decide.</p>
+  </div>
+</section>
+
+<script>
+  import { mountCompare } from "../scripts/compare";
+  const root = document.querySelector<HTMLElement>("[data-compare]");
+  if (root) mountCompare(root);
+</script>
+
+<style is:global>
+  .compare {
+    padding: 24px 0 96px;
+  }
+  .compare h2 {
+    font-size: 34px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    margin: 0;
+  }
+  .compare .lead {
+    color: var(--t2);
+    font-size: 17px;
+    max-width: 60ch;
+    margin: 14px 0 0;
+  }
+  .compare .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .compare .sorter {
+    display: grid;
+    grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+    gap: 48px;
+    margin-top: 44px;
+    align-items: start;
+  }
+  .compare .crit {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .compare .crit legend {
+    font-size: 14px;
+    color: var(--t3);
+    margin-bottom: 10px;
+    padding: 0;
+  }
+  .compare .crit label {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 11px 12px;
+    margin: 0 -12px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .compare .crit label:hover {
+    background: var(--surface);
+  }
+  .compare .crit input {
+    appearance: none;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 2px 0 0;
+    border: 1.5px solid var(--t3);
+    border-radius: 5px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .compare .crit input:checked {
+    background: var(--olivine);
+    border-color: var(--olivine);
+  }
+  .compare .crit input:checked::after {
+    content: "";
+    width: 9px;
+    height: 5px;
+    border: 2px solid #15171a;
+    border-top: 0;
+    border-right: 0;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  .compare .crit input:focus-visible {
+    outline: 2px solid var(--olivine);
+    outline-offset: 2px;
+  }
+  .compare .crit b {
+    display: block;
+    font-weight: 500;
+    font-size: 15px;
+    color: var(--t1);
+  }
+  .compare .crit i {
+    display: block;
+    font-style: normal;
+    font-size: 13.5px;
+    color: var(--t3);
+  }
+  .compare .ranking {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    position: relative;
+    min-width: 0;
+  }
+  .compare .ranking > li {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 12px;
+    transition:
+      transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-color 0.3s;
+  }
+  .compare .ranking > li.top {
+    border-color: var(--line-3);
+  }
+  .compare .ph {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+  .compare .ph b {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .compare .badge {
+    font-size: 12px;
+    color: var(--olivine);
+    background: var(--olivine-soft);
+    border-radius: 999px;
+    padding: 3px 9px;
+  }
+  .compare .badge:empty {
+    display: none;
+  }
+  .compare .score {
+    margin-left: auto;
+    font-size: 14px;
+    color: var(--t2);
+    font-variant-numeric: tabular-nums;
+  }
+  .compare .bar {
+    height: 4px;
+    background: var(--surface-3);
+    border-radius: 2px;
+    margin: 14px 0 12px;
+    overflow: hidden;
+  }
+  .compare .bar i {
+    display: block;
+    height: 100%;
+    background: var(--t3);
+    border-radius: 2px;
+    transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .compare .top .bar i {
+    background: var(--olivine);
+  }
+  .compare .verdicts {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 24px;
+  }
+  .compare .verdicts li {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    font-size: 14px;
+    color: var(--t2);
+  }
+  .compare .verdicts svg {
+    flex: none;
+    margin-top: 3px;
+  }
+  .compare .verdicts .yes {
+    color: var(--t1);
+  }
+  .compare .verdicts .no {
+    color: var(--t3);
+  }
+  .compare .fine {
+    font-size: 13px;
+    color: var(--t3);
+    margin-top: 18px;
+  }
+  @media (max-width: 860px) {
+    .compare .sorter {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 32px;
+    }
+  }
+  @media (max-width: 560px) {
+    .compare h2 {
+      font-size: 28px;
+    }
+    .compare .verdicts {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .compare .ranking > li {
+      padding: 18px 16px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .compare .ranking > li,
+    .compare .bar i {
+      transition: none;
+    }
+  }
+</style>

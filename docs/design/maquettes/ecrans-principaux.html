@@ -1,0 +1,123 @@
+<style>
+  .app{font-family:Inter,system-ui,sans-serif;background:#0f1115;color:#e6e8ec;border-radius:10px;overflow:hidden;border:1px solid #23262d;font-size:13px}
+  .bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #23262d;background:#13161b}
+  .dot{width:8px;height:8px;border-radius:50%;background:#3ecf8e;display:inline-block}
+  .crumb{color:#8b909a}.crumb b{color:#e6e8ec;font-weight:600}
+  .wrap{display:flex;min-height:330px}
+  .side{width:190px;border-right:1px solid #23262d;padding:12px 10px;background:#111318}
+  .side .h{font-size:10px;letter-spacing:.08em;color:#6b7079;text-transform:uppercase;margin:10px 6px 6px}
+  .side .it{padding:6px 8px;border-radius:6px;color:#b9bdc6;display:flex;justify-content:space-between}
+  .side .it.on{background:#1c2027;color:#fff}
+  .side .n{color:#6b7079;font-size:11px}
+  .main{flex:1;padding:14px;overflow:hidden}
+  .tabs{display:flex;gap:4px;margin-bottom:12px}
+  .tab{padding:5px 10px;border-radius:6px;color:#8b909a}.tab.on{background:#1c2027;color:#fff}
+  table.g{border-collapse:collapse;width:100%;font-size:12px}
+  .g th{text-align:left;color:#8b909a;font-weight:500;padding:7px 8px;border-bottom:1px solid #23262d;background:#13161b}
+  .g td{padding:7px 8px;border-bottom:1px solid #1b1e24;color:#d4d7dd;white-space:nowrap}
+  .g .t{color:#6b7079;font-size:10px;margin-left:4px}
+  .pill{font-size:11px;padding:2px 7px;border-radius:999px;background:#163b2b;color:#3ecf8e}
+  .pill.r{background:#3b1a1a;color:#f87171}
+  .btn{background:#3ecf8e;color:#08120d;border:0;border-radius:6px;padding:6px 12px;font-weight:600;font-size:12px}
+  .ghost{background:#1c2027;color:#e6e8ec;border:1px solid #2a2e36;border-radius:6px;padding:6px 10px;font-size:12px}
+  .field{background:#0b0d10;border:1px solid #2a2e36;border-radius:6px;padding:8px 10px;font-family:ui-monospace,monospace;font-size:12px;color:#d4d7dd;margin:4px 0 10px;display:flex;justify-content:space-between}
+  pre.code{background:#0b0d10;border:1px solid #23262d;border-radius:8px;padding:10px;font-size:11.5px;color:#c9d1d9;margin:0;line-height:1.5}
+  .k{color:#ff7b72}.s{color:#a5d6ff}.c{color:#6b7079}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+  .kpi{background:#13161b;border:1px solid #23262d;border-radius:8px;padding:10px}
+  .kpi .l{color:#8b909a;font-size:11px}.kpi .v{font-size:20px;font-weight:600;margin-top:4px}
+  .spark{height:24px;margin-top:6px;background:linear-gradient(90deg,transparent,transparent);}
+  .lbl{color:#8b909a;font-size:11px;margin-top:6px}
+</style>
+
+<h2>Les trois écrans au cœur de l'outil</h2>
+<p class="subtitle">Une première ébauche, pour que tu réagisses. Clique sur celui qui te parle le plus, puis dis-moi dans le terminal ce qui cloche ou ce qui manque.</p>
+
+<div class="cards">
+
+<div class="card" data-choice="explorer" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="app">
+  <div class="bar"><span class="dot"></span><span class="crumb">VPS / <b>pilote</b> / public / <b>users</b></span><span style="flex:1"></span><span class="ghost">Filtrer</span><span class="ghost">+ Ligne</span></div>
+  <div class="wrap">
+    <div class="side">
+      <div class="h">Bases</div>
+      <div class="it on">pilote <span class="n">4</span></div>
+      <div class="it">boutique <span class="n">9</span></div>
+      <div class="it">blog <span class="n">3</span></div>
+      <div class="h">Tables · pilote</div>
+      <div class="it on">users <span class="n">1 204</span></div>
+      <div class="it">sessions <span class="n">8 911</span></div>
+      <div class="it">orders <span class="n">342</span></div>
+      <div class="it">_prisma_migrations <span class="n">12</span></div>
+    </div>
+    <div class="main">
+      <div class="tabs"><span class="tab on">Données</span><span class="tab">Structure</span><span class="tab">Index</span><span class="tab">SQL</span></div>
+      <table class="g">
+        <tr><th>id<span class="t">uuid</span></th><th>email<span class="t">text</span></th><th>name<span class="t">text</span></th><th>plan<span class="t">enum</span></th><th>created_at</th></tr>
+        <tr><td>3f9a…c21</td><td>lea@exemple.fr</td><td>Léa Martin</td><td><span class="pill">pro</span></td><td>10 nov. 09:12</td></tr>
+        <tr><td>a71e…04b</td><td>sam@exemple.fr</td><td>Sam Diallo</td><td>free</td><td>09 nov. 18:40</td></tr>
+        <tr><td>c02d…9fe</td><td>ines@exemple.fr</td><td>Inès Roy</td><td><span class="pill">pro</span></td><td>09 nov. 11:03</td></tr>
+        <tr><td>58b0…e17</td><td>tom@exemple.fr</td><td>Tom Petit</td><td>free</td><td>08 nov. 22:51</td></tr>
+        <tr><td>9e4c…a88</td><td>nora@exemple.fr</td><td>Nora Benali</td><td>free</td><td>08 nov. 07:30</td></tr>
+      </table>
+      <div class="lbl">1 204 lignes · page 1 / 25 · double-clic sur une cellule pour la modifier</div>
+    </div>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>1. Explorer les données</h3><p>Bases et tables à gauche, contenu en grille, modification au double-clic. Onglets Structure, Index et SQL sur la même table.</p></div>
+</div>
+
+<div class="card" data-choice="nouvelle-base" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="app">
+  <div class="bar"><span class="crumb"><b>Nouvelle base</b> · étape 2 / 2</span><span style="flex:1"></span><span class="pill">Créée ✓</span></div>
+  <div style="padding:16px">
+    <div style="font-size:15px;font-weight:600;margin-bottom:2px">pilote est prête</div>
+    <div style="color:#8b909a;margin-bottom:12px">Copie ces deux variables dans les réglages Vercel du projet (région cdg1).</div>
+    <div class="lbl">DATABASE_URL · l'app (mode transaction)</div>
+    <div class="field"><span>postgresql://pilote:••••••@db.exemple.com:6432/pilote?sslmode=verify-full</span><span>⧉</span></div>
+    <div class="lbl">DIRECT_URL · les migrations au build</div>
+    <div class="field"><span>postgresql://pilote:••••••@db.exemple.com:6432/pilote_migrate?sslmode=verify-full</span><span>⧉</span></div>
+    <div class="tabs" style="margin-top:6px"><span class="tab on">Prisma</span><span class="tab">Drizzle</span><span class="tab">node-postgres</span><span class="tab">.env</span></div>
+<pre class="code"><span class="c">// prisma.config.ts</span>
+<span class="k">export default</span> defineConfig({
+  schema: <span class="s">"prisma/schema.prisma"</span>,
+  datasource: { url: env(<span class="s">"DIRECT_URL"</span>) },
+})</pre>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>2. Créer une base</h3><p>Un nom, un bouton. Ensuite les deux URL à copier, et le code prêt à coller pour chaque ORM.</p></div>
+</div>
+
+<div class="card" data-choice="etat" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="app">
+  <div class="bar"><span class="dot"></span><span class="crumb"><b>État du serveur</b> · dernières 24 h</span></div>
+  <div style="padding:14px">
+    <div class="kpis">
+      <div class="kpi"><div class="l">Connexions</div><div class="v">23 <span style="font-size:12px;color:#8b909a">/ 100</span></div></div>
+      <div class="kpi"><div class="l">Requêtes / s</div><div class="v">148</div></div>
+      <div class="kpi"><div class="l">Taux d'erreur</div><div class="v" style="color:#3ecf8e">0,2 %</div></div>
+      <div class="kpi"><div class="l">Disque</div><div class="v">4,1 <span style="font-size:12px;color:#8b909a">Go / 80</span></div></div>
+    </div>
+    <div style="font-weight:600;margin:4px 0 6px">Requêtes les plus lentes</div>
+    <table class="g">
+      <tr><th>Requête</th><th>Base</th><th>Moyenne</th><th>Appels</th></tr>
+      <tr><td>SELECT … FROM orders WHERE user_id = $1</td><td>pilote</td><td>182 ms</td><td>4 310</td></tr>
+      <tr><td>UPDATE sessions SET last_seen = …</td><td>pilote</td><td>41 ms</td><td>12 004</td></tr>
+      <tr><td>SELECT … FROM posts ORDER BY …</td><td>blog</td><td>27 ms</td><td>980</td></tr>
+    </table>
+    <div style="font-weight:600;margin:12px 0 6px">Erreurs récentes</div>
+    <table class="g">
+      <tr><td><span class="pill r">erreur</span></td><td>duplicate key value violates unique constraint "users_email_key"</td><td>pilote</td><td>il y a 12 min</td></tr>
+    </table>
+  </div>
+</div>
+</div>
+<div class="card-body"><h3>3. État du serveur</h3><p>Santé en un coup d'œil : connexions, débit, taux d'erreur, disque. Puis les requêtes lentes et les dernières erreurs.</p></div>
+</div>
+
+</div>

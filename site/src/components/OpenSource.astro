@@ -1,0 +1,114 @@
+---
+import GitHub from "./icons/GitHub.astro";
+import { REPO_URL } from "../config";
+---
+
+<section id="open-source">
+  <div class="wrap oss">
+    <div>
+      <h2>Open source, all of it.</h2>
+      <p class="lead">
+        The installer, the console and every module live in one public repository under AGPL-3.0. There is no
+        Basalith account to create and no telemetry: nothing is sent about you or your server. It downloads
+        Docker and Postgres when it installs, asks Let's Encrypt for a certificate, checks GitHub and
+        postgresql.org for updates, and calls Telegram or Discord only if you turn on alerts.
+      </p>
+      <a class="repo" href={REPO_URL}><GitHub />Read the code on GitHub</a>
+    </div>
+    <div class="facts">
+      <div>
+        <h3>Read it before it runs as root</h3>
+        <p>
+          The install script and the source of the binary it fetches are both in the repository. Releases are
+          signed, and the script checks the signature before running anything.
+        </p>
+      </div>
+      <div>
+        <h3>Your server does not need us</h3>
+        <p>
+          It is plain Postgres on your own server: if the project stopped tomorrow, your databases would keep
+          running. You can also build the binary yourself from the repository.
+        </p>
+      </div>
+      <div>
+        <h3>Change it, send it back</h3>
+        <p>Fork it, adapt a module, open a pull request. A troubleshooting guide explains the installer's messages and what to do.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  section {
+    padding: 96px 0 0;
+  }
+  .oss {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 64px;
+    align-items: start;
+  }
+  h2 {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+    margin: 0;
+  }
+  .lead {
+    color: var(--t2);
+    font-size: 17px;
+    margin: 18px 0 24px;
+    max-width: 52ch;
+  }
+  .repo {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--t1);
+    font-size: 15px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .repo:hover {
+    background: var(--surface-2);
+    border-color: var(--line-3);
+  }
+  .facts > div {
+    padding: 18px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .facts > div:first-child {
+    padding-top: 0;
+  }
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 4px;
+  }
+  .facts p {
+    margin: 0;
+    color: var(--t2);
+    font-size: 15px;
+  }
+  @media (max-width: 860px) {
+    .oss {
+      grid-template-columns: 1fr;
+      gap: 40px;
+    }
+  }
+  @media (max-width: 640px) {
+    section {
+      padding-top: 64px;
+    }
+    h2 {
+      font-size: 30px;
+    }
+  }
+</style>

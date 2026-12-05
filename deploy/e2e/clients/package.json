@@ -1,0 +1,12 @@
+{
+  "name": "basalith-e2e-clients",
+  "private": true,
+  "type": "module",
+  "description": "Measures what each Postgres client needs against a self-signed PgBouncer. See RESULTS.md.",
+  "dependencies": {
+    "drizzle-kit": "latest",
+    "drizzle-orm": "latest",
+    "pg": "8",
+    "postgres": "latest"
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+stack/tls/
+stack/pgbouncer.ini
+prisma6/generated/
+prisma7/generated/

@@ -1,0 +1,11 @@
+[Unit]
+Description=Basalith console requests for the domain
+After=systemd-tmpfiles-setup.service
+
+[Path]
+DirectoryNotEmpty=/run/basalith/domain/requests
+Unit=basalith-domain-request.service
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Basalith TLS certificate renewal
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/basalith cert renew
+NoNewPrivileges=yes
+PrivateTmp=yes

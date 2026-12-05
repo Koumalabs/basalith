@@ -1,0 +1,8 @@
+bin/
+.superpowers/
+internal/console/dist/*
+!internal/console/dist/.gitkeep
+.worktrees/
+build/
+dist/
+/basalith

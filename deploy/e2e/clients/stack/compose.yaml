@@ -1,0 +1,29 @@
+# Self-signed pooler for measuring Postgres clients (see ../RESULTS.md).
+# PgBouncer is built from deploy/pgbouncer; only the ini (TLS on) and the
+# aliases differ. Start with ../stack.sh up.
+name: basalith-clients
+services:
+  postgres:
+    image: postgres:18.7
+    command: ["-c", "password_encryption=scram-sha-256"]
+    environment:
+      POSTGRES_PASSWORD: postgres-dev-password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  pgbouncer:
+    build: ../../../pgbouncer
+    environment:
+      PGBOUNCER_AUTH_PASSWORD: pooler-auth-dev-password
+      PGBOUNCER_ADMIN_PASSWORD: pooler-admin-dev-password
+    ports:
+      - "127.0.0.1:26432:6432"
+    volumes:
+      - ./pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./aliases:/etc/pgbouncer/aliases:ro
+      - ./tls:/etc/pgbouncer/tls:ro
+    depends_on:
+      postgres:
+        condition: service_healthy

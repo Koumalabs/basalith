@@ -1,0 +1,60 @@
+<style>
+  .term{font-family:ui-monospace,"SF Mono",Menlo,monospace;background:#111;color:#ddd;border:1px solid #2e2e2e;border-radius:10px;padding:18px 20px;font-size:12.5px;line-height:1.65;margin-bottom:22px;white-space:pre}
+  .g{color:#3ecf8e}.y{color:#f5a524}.r{color:#e5484d}.m{color:#7a7a7a}.b{color:#fff;font-weight:600}.c{color:#7cc4ff}
+  .lab{font:500 10.5px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:#888;margin:6px 0 8px}
+</style>
+
+<h2>L'installation, étape par étape</h2>
+<p class="subtitle">Trois moments : avant de commencer, pendant, et quand quelque chose bloque. Le nom « nexa » est provisoire.</p>
+
+<div class="lab">1 · Avant de commencer : ce que tu dois faire, puis les vérifications automatiques</div>
+<div class="term"><span class="b">nexa · installation</span>                                         <span class="m">étape 1/3 · préparation</span>
+
+  Avant de lancer quoi que ce soit, fais ces 3 choses :
+
+  <span class="c">1.</span> Crée un enregistrement DNS  <span class="b">A  db.exemple.com → 203.0.113.10</span>
+     <span class="m">Chez Cloudflare : nuage gris (DNS only), sinon le pooler ne marchera pas.</span>
+  <span class="c">2.</span> Dans le pare-feu de ton hébergeur, ouvre :
+       <span class="b">80/tcp</span>    <span class="m">certificat Let's Encrypt (création et renouvellement)</span>
+       <span class="b">6432/tcp</span>  <span class="m">connexions Postgres depuis Vercel</span>
+       <span class="b">6380/tcp</span>  <span class="m">cache compatible Upstash</span>
+  <span class="c">3.</span> Garde un accès de secours (console de l'hébergeur) au cas où.
+
+  <span class="b">Vérifications</span>
+  <span class="g">✓</span> Système        Ubuntu 26.04 · 4 cœurs · 7,8 Go RAM · 76 Go libres
+  <span class="g">✓</span> Docker         absent → sera installé
+  <span class="g">✓</span> DNS            db.exemple.com pointe bien vers ce serveur
+  <span class="r">✗</span> Port 80        <span class="r">injoignable depuis Internet</span>
+                   <span class="y">→ Ouvre 80/tcp dans le pare-feu de ton hébergeur, puis appuie sur Entrée.</span>
+                   <span class="m">  Test réel : Let's Encrypt (environnement de test) a essayé de joindre le serveur.</span>
+  <span class="m">○</span> Port 6432      en attente
+
+  <span class="m">[Entrée] revérifier   [q] quitter</span></div>
+
+<div class="lab">2 · Pendant : chaque étape, son état, sa durée</div>
+<div class="term"><span class="b">nexa · installation</span>                                         <span class="m">étape 2/3 · installation</span>
+
+  <span class="g">✓</span> Docker installé                                              <span class="m">38 s</span>
+  <span class="g">✓</span> Pare-feu : 80, 6432, 6380 ouverts · console en local seulement   <span class="m">2 s</span>
+  <span class="g">✓</span> Certificat TLS pour db.exemple.com (valable jusqu'au 8 fév.)  <span class="m">11 s</span>
+  <span class="g">⠼</span> <span class="b">Postgres 18 : démarrage et réglage pour 7,8 Go de RAM</span>         <span class="m">0:14</span>
+      <span class="m">│ shared_buffers = 2GB · effective_cache_size = 6GB</span>
+      <span class="m">│ en attente du premier démarrage…</span>
+  <span class="m">○</span> Pooler (TLS, mode transaction + alias de migration)
+  <span class="m">○</span> Cache Valkey + passerelle compatible Upstash
+  <span class="m">○</span> Protection contre les essais de mots de passe
+  <span class="m">○</span> Sauvegardes chaque nuit
+  <span class="m">○</span> Console + compte administrateur
+
+  <span class="g">████████████████░░░░░░░░░░░░░░</span>  4/9   <span class="m">[l] voir le journal détaillé</span></div>
+
+<div class="lab">3 · Quand ça bloque : pourquoi, et quoi faire. On reprend là où on s'était arrêté.</div>
+<div class="term">  <span class="g">✓</span> Certificat TLS pour db.exemple.com                            <span class="m">11 s</span>
+  <span class="r">✗</span> <span class="b">Postgres 18</span>
+      <span class="r">Le port 5432 est déjà utilisé par un autre programme (postgres, pid 812).</span>
+      <span class="y">→ Un Postgres est déjà installé sur ce serveur. Deux possibilités :</span>
+        <span class="c">a)</span> l'arrêter : sudo systemctl disable --now postgresql
+        <span class="c">b)</span> annuler et garder l'existant
+      <span class="m">Journal complet : /var/log/nexa/install.log</span>
+
+  <span class="m">Relance « nexa install » : les 3 étapes terminées ne seront pas refaites.</span></div>

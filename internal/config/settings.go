@@ -1,0 +1,459 @@
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/poolsettings"
+)
+
+// Setting keys of basalith.conf: those that are authoritative for the installer.
+const (
+	KeyPublicHost   = "BASALITH_PUBLIC_HOST"
+	KeyACMEEmail    = "BASALITH_ACME_EMAIL"
+	KeyAdminEmail   = "BASALITH_ADMIN_EMAIL"
+	KeyTailscale    = "BASALITH_CONSOLE_TAILSCALE"
+	KeyPostgresPort = "BASALITH_POSTGRES_PORT"
+	KeyPoolerPort   = "BASALITH_POOLER_PORT"
+	KeyConsolePort  = "BASALITH_CONSOLE_PORT"
+	KeyTLSCertFile  = "BASALITH_TLS_CERT_FILE"
+	KeyTLSKeyFile   = "BASALITH_TLS_KEY_FILE"
+	KeyExtraPorts   = "BASALITH_FIREWALL_EXTRA_PORTS"
+	// KeyUpdatesTime: slot of the updates module, HH:MM on a 24 h clock, server
+	// local time. KeyUpdatesNetwork: off cuts every online check
+	// for updates. Written only when not the default (Put).
+	KeyUpdatesTime    = "BASALITH_UPDATES_TIME"
+	KeyUpdatesNetwork = "BASALITH_UPDATES_NETWORK"
+
+	// Pool settings. Written only when not the default (Put).
+	KeyPoolSize         = "BASALITH_POOL_SIZE"
+	KeyPoolReserve      = "BASALITH_POOL_RESERVE"
+	KeyPoolMode         = "BASALITH_POOL_MODE"
+	KeyPoolClients      = "BASALITH_POOL_CLIENTS"
+	KeyPGMaxConnections = "BASALITH_PG_MAX_CONNECTIONS"
+
+	moduleKeyPrefix = "BASALITH_MODULE_"
+)
+
+// PoolKeys: the five pool setting keys, in this order: size,
+// reserve, mode, clients, Postgres maximum.
+func PoolKeys() []string {
+	return []string{KeyPoolSize, KeyPoolReserve, KeyPoolMode, KeyPoolClients, KeyPGMaxConnections}
+}
+
+// Settings are the settings chosen at install and reread as is
+// afterwards: basalith.conf is authoritative, never the server state.
+type Settings struct {
+	PublicHost, ACMEEmail, AdminEmail string
+	Tailscale                         bool
+	PostgresPort, PoolerPort          int
+	ConsolePort                       int
+	Modules                           modules.Set
+	TLSCertFile, TLSKeyFile           string
+	ExtraPorts                        []int
+	// UpdatesHour: slot of the updates module (HH:MM). UpdatesNetwork: the
+	// update checks may go on the network.
+	UpdatesHour    string
+	UpdatesNetwork bool
+	// Pool: the PgBouncer settings and the max_connections of Postgres.
+	Pool poolsettings.Values
+}
+
+// DefaultSettings: the usual ports, all the modules except alerts,
+// security updates at 4 am, checked online.
+func DefaultSettings() Settings {
+	return Settings{PostgresPort: 5432, PoolerPort: 6432, ConsolePort: 7400, Modules: modules.Defaults(),
+		UpdatesHour: modules.DefaultUpdatesHour, UpdatesNetwork: true, Pool: poolsettings.Defaults()}
+}
+
+// WithDefaultPorts returns the settings where each zero port or port outside 1 to 65535
+// (not read, or spec of a previous version) takes its default value.
+func (s Settings) WithDefaultPorts() Settings {
+	d := DefaultSettings()
+	for _, p := range []struct {
+		port *int
+		def  int
+	}{
+		{&s.PostgresPort, d.PostgresPort}, {&s.PoolerPort, d.PoolerPort}, {&s.ConsolePort, d.ConsolePort},
+	} {
+		if *p.port < 1 || *p.port > 65535 {
+			*p.port = p.def
+		}
+	}
+	return s
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// ParseSettings reads the settings in the values of basalith.conf. A missing
+// key takes its default value. All errors are gathered, and
+// none copies a value that does not read as a port.
+func ParseSettings(vals map[string]string) (Settings, error) {
+	s := DefaultSettings()
+	var problems []string
+	add := func(m string) { problems = append(problems, m) }
+
+	s.PublicHost = vals[KeyPublicHost]
+	s.ACMEEmail = vals[KeyACMEEmail]
+	s.AdminEmail = vals[KeyAdminEmail]
+	s.TLSCertFile = vals[KeyTLSCertFile]
+	s.TLSKeyFile = vals[KeyTLSKeyFile]
+
+	// An unreadable port is 0: Validate reports it, only once.
+	port := func(key string, dst *int) {
+		v, ok := vals[key]
+		if !ok || v == "" {
+			return
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			n = 0
+		}
+		*dst = n
+	}
+	port(KeyPostgresPort, &s.PostgresPort)
+	port(KeyPoolerPort, &s.PoolerPort)
+	port(KeyConsolePort, &s.ConsolePort)
+
+	if v := vals[KeyTailscale]; v != "" {
+		switch v {
+		case "on", "off":
+			s.Tailscale = v == "on"
+		default:
+			add(KeyTailscale + " must be on or off")
+		}
+	}
+	if v, ok := vals[KeyUpdatesTime]; ok && v != "" {
+		s.UpdatesHour = v
+	}
+	if v := vals[KeyUpdatesNetwork]; v != "" {
+		switch v {
+		case "on", "off":
+			s.UpdatesNetwork = v == "on"
+		default:
+			add(KeyUpdatesNetwork + " must be on or off")
+		}
+	}
+
+	// A pool value that is unreadable or out of bounds is reported here,
+	// with the value read (truncated); the default value stays in place so
+	// that Validate does not report it a second time.
+	pnum := func(key string, dst *int, b poolsettings.Bound) {
+		v := vals[key]
+		if v == "" {
+			return
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < b.Min || n > b.Max {
+			add(fmt.Sprintf("%s is \"%s\": it must be an integer between %d and %d", key, quote(v), b.Min, b.Max))
+			return
+		}
+		*dst = n
+	}
+	pnum(KeyPoolSize, &s.Pool.PoolSize, poolsettings.Bounds.PoolSize)
+	pnum(KeyPoolReserve, &s.Pool.Reserve, poolsettings.Bounds.Reserve)
+	pnum(KeyPoolClients, &s.Pool.MaxClients, poolsettings.Bounds.MaxClients)
+	pnum(KeyPGMaxConnections, &s.Pool.MaxConnections, poolsettings.Bounds.MaxConnections)
+	if v := vals[KeyPoolMode]; v != "" {
+		if slices.Contains(poolsettings.Modes, v) {
+			s.Pool.Mode = v
+		} else {
+			add(fmt.Sprintf("%s is \"%s\": it must be %s", KeyPoolMode, quote(v), strings.Join(poolsettings.Modes, " or ")))
+		}
+	}
+
+	keys := make([]string, 0, len(vals))
+	for k := range vals {
+		if strings.HasPrefix(k, moduleKeyPrefix) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	known := map[string]modules.Name{}
+	for _, n := range modules.All() {
+		known[n.Key()] = n
+	}
+	for _, k := range keys {
+		n, ok := known[k]
+		if !ok {
+			_, err := modules.Parse(k)
+			add(err.Error())
+			continue
+		}
+		switch vals[k] {
+		case "on":
+			s.Modules[n] = true
+		case "off":
+			s.Modules[n] = false
+		case "":
+		default:
+			add(k + " must be on or off")
+		}
+	}
+
+	if v := strings.TrimSpace(vals[KeyExtraPorts]); v != "" {
+		for _, p := range splitList(v) {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 1 || n > 65535 {
+				add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
+				s.ExtraPorts = nil
+				break
+			}
+			s.ExtraPorts = append(s.ExtraPorts, n)
+		}
+		s.ExtraPorts = normalizePorts(s.ExtraPorts)
+	}
+
+	if err := s.Validate(); err != nil {
+		add(err.Error())
+	}
+	return s, joinProblems(problems)
+}
+
+// quote truncates a value read to 20 characters before quoting it.
+func quote(v string) string {
+	if r := []rune(v); len(r) > 20 {
+		return string(r[:20])
+	}
+	return v
+}
+
+func joinProblems(problems []string) error {
+	var uniq []string
+	for _, p := range problems {
+		for _, m := range strings.Split(p, "; ") {
+			if !slices.Contains(uniq, m) {
+				uniq = append(uniq, m)
+			}
+		}
+	}
+	if len(uniq) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(uniq, "; "))
+}
+
+func normalizePorts(in []int) []int {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Validate checks the consistency of the settings. The messages give the key at
+// fault and only quote ports that are already validated.
+func (s Settings) Validate() error {
+	var problems []string
+	add := func(m string) { problems = append(problems, m) }
+
+	type bound struct {
+		key, label string
+		port       int
+	}
+	// Alphabetical order of the keys: it fixes that of the messages.
+	ports := []bound{
+		{KeyConsolePort, "console", s.ConsolePort},
+		{KeyPoolerPort, "pooler", s.PoolerPort},
+		{KeyPostgresPort, "Postgres", s.PostgresPort},
+	}
+	valid := func(p int) bool { return p >= 1 && p <= 65535 }
+	for _, b := range ports {
+		if !valid(b.port) {
+			add(b.key + " must be an integer between 1 and 65535")
+		}
+	}
+	for i, a := range ports {
+		for _, b := range ports[i+1:] {
+			if valid(a.port) && a.port == b.port {
+				add(fmt.Sprintf("%s and %s are both %d: each component needs its own port", a.key, b.key, a.port))
+			}
+		}
+	}
+	if s.Modules.On(modules.Certificate) {
+		for _, b := range ports {
+			if b.port == 80 {
+				add(b.key + " is 80, which the certificate module uses for Let's Encrypt: choose another port or disable the certificate module")
+			}
+		}
+	}
+	if s.PoolerPort == 443 {
+		add(KeyPoolerPort + " is 443, reserved: choose another port")
+	}
+
+	if !s.Modules.On(modules.Certificate) {
+		if s.TLSCertFile == "" || s.TLSKeyFile == "" {
+			add("the certificate module is disabled: " + KeyTLSCertFile + " and " + KeyTLSKeyFile + " must give the full certificate (chain included) and its key")
+		}
+		if s.TLSCertFile != "" && !filepath.IsAbs(s.TLSCertFile) {
+			add(KeyTLSCertFile + " must be an absolute path")
+		}
+		if s.TLSKeyFile != "" && !filepath.IsAbs(s.TLSKeyFile) {
+			add(KeyTLSKeyFile + " must be an absolute path")
+		}
+	}
+
+	if !validHour(s.UpdatesHour) {
+		add(KeyUpdatesTime + " must be a time HH:MM on a 24 h clock, for example " + modules.DefaultUpdatesHour)
+	} else if strings.HasPrefix(s.UpdatesHour, "03:") {
+		add(KeyUpdatesTime + " falls during the nightly backup (03:00 to 03:59): choose another time, for example " + modules.DefaultUpdatesHour)
+	}
+
+	for _, n := range []struct {
+		key string
+		v   int
+		b   poolsettings.Bound
+	}{
+		{KeyPoolSize, s.Pool.PoolSize, poolsettings.Bounds.PoolSize},
+		{KeyPoolReserve, s.Pool.Reserve, poolsettings.Bounds.Reserve},
+		{KeyPoolClients, s.Pool.MaxClients, poolsettings.Bounds.MaxClients},
+		{KeyPGMaxConnections, s.Pool.MaxConnections, poolsettings.Bounds.MaxConnections},
+	} {
+		if n.v < n.b.Min || n.v > n.b.Max {
+			add(fmt.Sprintf("%s must be an integer between %d and %d", n.key, n.b.Min, n.b.Max))
+		}
+	}
+	if !slices.Contains(poolsettings.Modes, s.Pool.Mode) {
+		add(KeyPoolMode + " must be " + strings.Join(poolsettings.Modes, " or "))
+	}
+
+	for _, p := range s.ExtraPorts {
+		switch {
+		case !valid(p):
+			add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
+		case p == s.PostgresPort:
+			add(fmt.Sprintf("%s contains %d, the Postgres port: Postgres is never opened to the Internet", KeyExtraPorts, p))
+		case p == s.ConsolePort:
+			add(fmt.Sprintf("%s contains %d, the console port: the console is never opened to the Internet", KeyExtraPorts, p))
+		}
+	}
+	return joinProblems(problems)
+}
+
+// validHour says whether h is a time HH:MM on a 24 h clock, from 00:00 to 23:59.
+func validHour(h string) bool {
+	if len(h) != 5 || h[2] != ':' {
+		return false
+	}
+	for _, i := range []int{0, 1, 3, 4} {
+		if h[i] < '0' || h[i] > '9' {
+			return false
+		}
+	}
+	hh, mm := (h[0]-'0')*10+h[1]-'0', (h[3]-'0')*10+h[4]-'0'
+	return hh < 24 && mm < 60
+}
+
+// Put writes the setting keys into vals (the derived keys and the secrets
+// are not part of it). The updates module, BASALITH_UPDATES_TIME,
+// BASALITH_UPDATES_NETWORK and the five pool keys are only written if they
+// differ from their default value, and are removed otherwise: a version that does not know them
+// refuses an unknown key, and a rollback must be able to reread the
+// file.
+func (s Settings) Put(vals map[string]string) {
+	vals[KeyPublicHost] = s.PublicHost
+	vals[KeyACMEEmail] = s.ACMEEmail
+	vals[KeyAdminEmail] = s.AdminEmail
+	vals[KeyTailscale] = onOff(s.Tailscale)
+	vals[KeyPostgresPort] = strconv.Itoa(s.PostgresPort)
+	vals[KeyPoolerPort] = strconv.Itoa(s.PoolerPort)
+	vals[KeyConsolePort] = strconv.Itoa(s.ConsolePort)
+	vals[KeyTLSCertFile] = s.TLSCertFile
+	vals[KeyTLSKeyFile] = s.TLSKeyFile
+	var extra []string
+	for _, p := range normalizePorts(s.ExtraPorts) {
+		extra = append(extra, strconv.Itoa(p))
+	}
+	vals[KeyExtraPorts] = strings.Join(extra, ",")
+	for _, n := range modules.All() {
+		vals[n.Key()] = onOff(s.Modules.On(n))
+	}
+	d := DefaultSettings()
+	for _, k := range []struct {
+		key, val, def string
+	}{
+		{modules.Updates.Key(), vals[modules.Updates.Key()], onOff(d.Modules.On(modules.Updates))},
+		{KeyUpdatesTime, s.UpdatesHour, d.UpdatesHour},
+		{KeyUpdatesNetwork, onOff(s.UpdatesNetwork), onOff(d.UpdatesNetwork)},
+		{KeyPoolSize, strconv.Itoa(s.Pool.PoolSize), strconv.Itoa(d.Pool.PoolSize)},
+		{KeyPoolReserve, strconv.Itoa(s.Pool.Reserve), strconv.Itoa(d.Pool.Reserve)},
+		{KeyPoolMode, s.Pool.Mode, d.Pool.Mode},
+		{KeyPoolClients, strconv.Itoa(s.Pool.MaxClients), strconv.Itoa(d.Pool.MaxClients)},
+		{KeyPGMaxConnections, strconv.Itoa(s.Pool.MaxConnections), strconv.Itoa(d.Pool.MaxConnections)},
+	} {
+		if k.val == k.def {
+			delete(vals, k.key)
+		} else {
+			vals[k.key] = k.val
+		}
+	}
+}
+
+// Digest is the fingerprint of the settings: it changes when a setting changes,
+// never when a secret changes.
+func (s Settings) Digest() string {
+	vals := map[string]string{}
+	s.Put(vals)
+	keys := make([]string, 0, len(vals))
+	for k := range vals {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k + "=" + vals[k] + "\n")
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+// Expect gives what the user takes care of when the module is
+// disabled. For the firewall, it quotes the real ports; empty sshPorts
+// gives "SSH" without a number.
+func (s Settings) Expect(n modules.Name, sshPorts []int) string {
+	if n != modules.Firewall {
+		return modules.Describe(n).UserMustDo
+	}
+	ssh := "SSH"
+	if len(sshPorts) > 0 {
+		var p []string
+		for _, n := range sshPorts {
+			p = append(p, strconv.Itoa(n))
+		}
+		ssh += " (" + strings.Join(p, ", ") + ")"
+	}
+	return fmt.Sprintf("open the pooler port (%d) and %s yourself in your firewall or your hosting provider's", s.PoolerPort, ssh)
+}
+
+// View gives the view of the modules that the console reads: the state of each, and the
+// instruction left to the user for each disabled module.
+func (s Settings) View(alertChannels []string) modules.View {
+	v := modules.View{
+		Modules:       map[modules.Name]bool{},
+		Expect:        map[modules.Name]string{},
+		AlertChannels: alertChannels,
+		UpdatesTime:   s.UpdatesHour,
+	}
+	for _, n := range modules.All() {
+		v.Modules[n] = s.Modules.On(n)
+		if !s.Modules.On(n) {
+			v.Expect[n] = s.Expect(n, nil)
+		}
+	}
+	return v
+}

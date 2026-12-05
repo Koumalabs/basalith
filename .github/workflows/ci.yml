@@ -1,0 +1,99 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  # Called by image-watch.yml on the branch it just pushed: a pull request
+  # opened with the GitHub Actions token triggers no other workflow. "ref": the
+  # branch to test (empty: the one of the event).
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch or commit to test
+        type: string
+        default: ""
+
+# Read-only: no job writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      # Explicit timeout: internal/engine starts a fresh Postgres and PgBouncer
+      # for each of its 102 integration tests (~2 s each, in series). Measured
+      # alone: 294 s without -race, 322 to 370 s with it; in the full suite,
+      # Docker is shared with the other packages and the package has already
+      # reached the default 10 min. Running them in parallel (t.Parallel) gained
+      # nothing on 4 processors (305 s) and made the Docker API time out (one
+      # test failing on "context deadline exceeded").
+      - run: go test -race -timeout 25m ./...
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - run: shellcheck deploy/install/install.sh deploy/release/*.sh
+      # Verification scripts for VMs: warnings only (the SC2015/SC2086 style
+      # notes are intended there).
+      - run: shellcheck -S warning deploy/e2e/*.sh
+
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.20.2
+          args: check

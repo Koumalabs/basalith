@@ -1,0 +1,29 @@
+---
+import Base from "../layouts/Base.astro";
+import Nav from "../components/Nav.astro";
+import Hero from "../components/Hero.astro";
+import Compare from "../components/Compare.astro";
+import OpenSource from "../components/OpenSource.astro";
+import Features from "../components/Features.astro";
+import Steps from "../components/Steps.astro";
+import Faq from "../components/Faq.astro";
+import FinalCall from "../components/FinalCall.astro";
+import Footer from "../components/Footer.astro";
+---
+
+<Base
+  title="Basalith: Postgres for your serverless apps, on a server you own"
+  description="One command turns a blank VPS into Postgres with a pooler, TLS, backups and a web console."
+>
+  <Nav />
+  <main>
+    <Hero />
+    <Compare />
+    <OpenSource />
+    <Features />
+    <Steps />
+    <Faq />
+    <FinalCall />
+  </main>
+  <Footer />
+</Base>

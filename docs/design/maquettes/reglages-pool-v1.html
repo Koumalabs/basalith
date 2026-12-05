@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réglages du pool, maquette v1</title>
+<style>
+:root{
+  --bg-alt:#111316;--bg:#15171a;--surface:#1b1e22;--surface-2:#22262b;--surface-3:#2b3036;--overlay:#1e2125;
+  --line:#252a2f;--line-2:#30363c;--line-3:#414950;
+  --t1:#e8eaec;--t2:#a9b0b7;--t3:#8a929a;--t4:#555c63;
+  --brand:#a3c27a;--brand-solid:#3a5424;--brand-edge:#5f7f3c;--brand-soft:rgba(163,194,122,.11);--brand-line:rgba(163,194,122,.34);
+  --warn:#e0b64a;--warn-soft:rgba(224,182,74,.11);--warn-line:rgba(224,182,74,.34);
+  --err:#e5604f;--err-text:#f29385;--err-solid:#b23a2c;--err-soft:rgba(229,96,79,.11);--err-line:rgba(229,96,79,.34);
+  --sans:"Instrument Sans Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono Variable",ui-monospace,"SF Mono",Menlo,monospace;
+  --shadow-dlg:0 24px 64px rgba(0,0,0,.6),0 4px 16px rgba(0,0,0,.4);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--t1);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.mono{font-family:var(--mono)}
+.num{font-variant-numeric:tabular-nums}
+svg.ic{display:block;flex-shrink:0}
+
+/* Planche */
+.sheet{max-width:1180px;margin:0 auto;padding:40px 24px 80px}
+.sheet>header h1{margin:0;font-size:22px;font-weight:500;letter-spacing:-.01em}
+.sheet>header p{margin:6px 0 0;color:var(--t2);max-width:760px}
+.state{margin-top:40px;display:grid;grid-template-columns:260px minmax(0,1fr);gap:28px;align-items:start}
+.state .lg{position:sticky;top:20px}
+.state .lg .n{color:var(--t3);font-size:12px}
+.state .lg h2{margin:2px 0 6px;font-size:15px;font-weight:500}
+.state .lg p{margin:0;color:var(--t2);font-size:12.5px}
+.stage{max-width:660px;display:grid;gap:14px}
+.sub-t{margin:0 0 -6px;color:var(--t3);font-size:12px}
+@media (max-width:860px){
+  .sheet{padding:28px 16px 60px}
+  .state{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:32px}
+  .state .lg{position:static}
+}
+
+/* Carte */
+.card{border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.card-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.card-h h3{margin:0;font-size:14px;font-weight:500}
+.card-h .r{margin-left:auto;display:flex;gap:6px}
+.rows{margin:0;padding:0;list-style:none}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.row .t{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:500}
+.chip{border-radius:4px;padding:1px 6px;font-size:11.5px;font-weight:400;color:var(--t3);background:var(--surface-3)}
+.chip.out{background:transparent;border:1px solid var(--line-2)}
+.chip.warn{background:var(--warn-soft);color:var(--warn)}
+.row .d{margin-top:2px;font-size:12px;color:var(--t3)}
+.row .v{text-align:right;font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+.row .vr{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.row .in{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.row .in small{font-size:11.5px;color:var(--t3);white-space:nowrap}
+.row .in small b{font-weight:500;color:var(--t2)}
+.row.dim .t,.row.dim .v{color:var(--t2)}
+.row.top{align-items:start}
+.foot{margin:0;border-radius:0 0 8px 8px;background:var(--bg-alt);padding:10px 16px;font-size:12.5px;color:var(--t2)}
+.foot p{margin:0}
+.foot p+p{margin-top:4px}
+
+/* Champs et boutons (Input, Button, Segmented) */
+.input{display:flex;align-items:center;height:32px;width:92px;padding:0 10px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg-alt);color:var(--t1);font:inherit;font-size:13px;font-variant-numeric:tabular-nums;justify-content:flex-end}
+.input.wide{width:100%;justify-content:flex-start}
+.input.bad{border-color:var(--err-line)}
+.input .ph{color:var(--t3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 11px;border:1px solid var(--line-2);border-radius:6px;background:var(--surface);color:var(--t1);font:500 13px var(--sans);white-space:nowrap;line-height:1}
+.btn.sm{height:26px;padding:0 9px;font-size:12px}
+.btn.primary{background:var(--brand-solid);border-color:var(--brand-edge);color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.danger-solid{background:var(--err-solid);border-color:var(--err);color:#fff}
+.btn.danger-solid.off{background:var(--err-soft);border-color:var(--err-line);color:var(--err-text)}
+.btn.off{opacity:.45}
+.btn.danger-solid.off{opacity:1}
+.seg{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg-alt)}
+.seg span{height:24px;display:inline-flex;align-items:center;padding:0 10px;border-radius:4px;font-size:12px;color:var(--t2)}
+.seg span.on{background:var(--surface-3);color:var(--t1)}
+
+/* Budget recalculé */
+.edit-bar{border-top:1px solid var(--line);padding:12px 16px}
+.bud{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+.bud b{font-weight:500}
+.bud .w{color:var(--warn)}
+.bud .s{color:var(--t3);font-size:12px}
+.bar{margin-top:8px;height:8px;border-radius:4px;background:var(--surface-3);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .now{background:var(--brand-line)}
+.bar .over{background:var(--warn)}
+.bar .res{background:var(--line-3);margin-left:auto}
+.act{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:12px}
+.act .why{font-size:12px;color:var(--t3);margin-right:auto}
+.act .why.w{color:var(--warn)}
+.act .r{display:flex;gap:6px;margin-left:auto}
+
+/* Callout */
+.co{display:flex;align-items:flex-start;gap:10px;border-radius:8px;padding:10px 12px}
+.co .ic{margin-top:1px}
+.co b{display:block;font-weight:500}
+.co .tx{color:var(--t2);min-width:0}
+.co .tx p{margin:0}
+.co .tx p+p{margin-top:4px}
+.co.info{border:1px solid var(--line-2);background:var(--surface)}
+.co.info .ic{color:var(--t2)}
+.co.warn{background:var(--warn-soft)}.co.warn .ic{color:var(--warn)}
+.co.err{background:var(--err-soft)}.co.err .ic{color:var(--err-text)}
+.co.ok{background:var(--brand-soft)}.co.ok .ic{color:var(--brand)}
+.in-card{margin:12px 16px 0}
+.in-row{margin-top:8px}
+.spin{display:inline-block;width:14px;height:14px;margin-top:2px;flex-shrink:0;border-radius:50%;border:1.5px solid var(--t2);border-right-color:transparent;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.cmd{display:inline-block;margin-top:6px;padding:3px 8px;border-radius:4px;background:var(--bg-alt);border:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--t1)}
+.log{margin:8px 0 0;padding:8px 10px;border-radius:6px;background:var(--bg-alt);border:1px solid var(--line);font:11.5px/1.55 var(--mono);color:var(--t2);white-space:pre-wrap;overflow-wrap:anywhere}
+.kv{margin:6px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:12.5px}
+.kv dt{color:var(--t3)}
+.kv dd{margin:0;color:var(--t1)}
+
+/* Fenêtre (Dialog) */
+.veil{border-radius:8px;background:rgba(0,0,0,.6);padding:28px 20px;display:flex;justify-content:center}
+.dlg{width:100%;max-width:480px;border:1px solid var(--line-2);border-radius:12px;background:var(--overlay);box-shadow:var(--shadow-dlg)}
+.dlg-h{padding:16px 18px 0}
+.dlg-h h3{margin:0;font-size:15px;font-weight:500}
+.dlg-h p{margin:4px 0 0;color:var(--t2)}
+.dlg-b{padding:14px 18px 16px;display:grid;gap:14px}
+.fld label{display:block;font-weight:500;margin-bottom:6px}
+.fld .hint{margin-top:5px;font-size:12px;color:var(--t3)}
+.fld-row{display:flex;align-items:center;gap:10px}
+.fld-row small{color:var(--t3);font-size:12px}
+.bases{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.bases span{font-family:var(--mono);font-size:12px;padding:1px 7px;border-radius:4px;background:var(--surface-3);color:var(--t1)}
+.dlg-f{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:var(--bg-alt);border-radius:0 0 12px 12px}
+
+@media (max-width:520px){
+  .card-h .r{margin-left:0;width:100%}
+  .row{gap:12px;padding:12px 14px}
+  .row.ed{grid-template-columns:minmax(0,1fr)}
+  .row.ed .in{flex-direction:row;align-items:center;justify-content:flex-start;gap:10px}
+  .row .vr{flex-direction:column;align-items:flex-end;gap:6px}
+  .edit-bar{padding:12px 14px}
+  .act .r{width:100%;justify-content:flex-end}
+  .veil{padding:16px 8px}
+  .dlg-f .btn{flex:1}
+}
+</style>
+</head>
+<body>
+<main class="sheet">
+<header>
+  <h1>Réglages du pool, modifiables depuis la console</h1>
+  <p>Bloc Réglages de la page Pool de connexions, base <span class="mono">boutique</span>, sur un serveur à deux bases (<span class="mono">boutique</span>, <span class="mono">blog</span>). Maximum de Postgres à 100, dont 97 places laissées aux comptes. Chaque état est montré seul ; dans la page, le bloc garde sa place à gauche du tableau des comptes.</p>
+</header>
+
+<!-- 1. Lecture -->
+<section class="state">
+  <div class="lg"><div class="n">1 sur 7</div><h2>Le bloc en lecture</h2><p>La liste d'aujourd'hui, avec « Modifier » pour les quatre réglages de PgBouncer, et « Changer le maximum » à part, sur la ligne de Postgres.</p></div>
+  <div class="stage">
+    <div class="card">
+      <div class="card-h"><h3>Réglages du pool</h3><div class="r"><span class="btn sm">
+        <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></svg>Modifier</span></div></div>
+      <ul class="rows">
+        <li class="row"><div><div class="t">Taille du pool<span class="chip">pour chaque base</span><span class="chip out">relu sans coupure</span></div><div class="d">Connexions qu'un pool ouvre au plus vers Postgres ; celles au repos depuis 600 s sont fermées. Un pool par base et par compte.</div></div><span class="v">10</span></li>
+        <li class="row"><div><div class="t">Réserve<span class="chip">pour chaque base</span><span class="chip out">relu sans coupure</span></div><div class="d">Connexions en plus, ouvertes quand un client attend plus de 5 s.</div></div><span class="v">5</span></li>
+        <li class="row"><div><div class="t">Mode<span class="chip">tout le serveur</span><span class="chip out">relu sans coupure</span></div><div class="d">Transaction partage mieux ; session garde la connexion à un client. Les accès migrations restent en session.</div></div><span class="v">transaction</span></li>
+        <li class="row"><div><div class="t">Clients au plus<span class="chip">tout le serveur</span><span class="chip out">relu sans coupure</span></div><div class="d">Connexions que le pooler accepte, toutes bases confondues.</div></div><span class="v">1 000</span></li>
+        <li class="row"><div><div class="t">Maximum de Postgres<span class="chip">tout le serveur</span><span class="chip warn">redémarre Postgres</span></div><div class="d"><span class="mono">max_connections</span>. Le changer redémarre Postgres : coupure de quelques secondes.</div></div><div class="vr"><span class="v">100</span><span class="btn sm">Changer le maximum</span></div></li>
+      </ul>
+      <div class="foot"><p>Taille du pool, réserve, mode et clients au plus : PgBouncer relit sa configuration, personne n'est coupé. Le maximum de Postgres demande un redémarrage : toutes les bases sont coupées quelques secondes.</p><p>Les valeurs sont gardées dans basalith.conf : « sudo basalith install » les reprend telles quelles.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Édition -->
+<section class="state">
+  <div class="lg"><div class="n">2 sur 7</div><h2>Modifier les réglages de PgBouncer</h2><p>Les quatre lignes passent en champs ; le maximum reste en lecture. Une valeur changée montre l'ancienne sous le champ. Le budget est recalculé sous les champs à chaque frappe.</p></div>
+  <div class="stage">
+    <div class="card">
+      <div class="card-h"><h3>Réglages du pool</h3></div>
+      <ul class="rows">
+        <li class="row ed"><div><div class="t">Taille du pool<span class="chip">pour chaque base</span></div><div class="d">Connexions qu'un pool ouvre au plus vers Postgres. De 1 à 500.</div></div><div class="in"><span class="input">15</span><small>avant : <b>10</b></small></div></li>
+        <li class="row ed"><div><div class="t">Réserve<span class="chip">pour chaque base</span></div><div class="d">Connexions en plus, ouvertes quand un client attend. De 0 à 100.</div></div><div class="in"><span class="input">5</span></div></li>
+        <li class="row ed"><div><div class="t">Mode<span class="chip">tout le serveur</span></div><div class="d">Transaction partage mieux ; session garde la connexion à un client.</div></div><div class="in"><span class="seg"><span class="on">transaction</span><span>session</span></span></div></li>
+        <li class="row ed"><div><div class="t">Clients au plus<span class="chip">tout le serveur</span></div><div class="d">Connexions que le pooler accepte, toutes bases confondues. De 10 à 3 000.</div></div><div class="in"><span class="input">1000</span></div></li>
+        <li class="row dim"><div><div class="t">Maximum de Postgres<span class="chip">tout le serveur</span></div><div class="d">Se change à part, avec « Changer le maximum ».</div></div><span class="v">100</span></li>
+      </ul>
+      <div class="edit-bar">
+        <div class="bud num"><b>Les pools pourraient ouvrir 83 connexions sur 97</b><span class="s">14 de marge</span></div>
+        <div class="bar" aria-hidden="true"><i class="now" style="width:83%"></i><i class="res" style="width:3%"></i></div>
+        <div class="act"><span class="why">Relu sans coupure : personne n'est déconnecté.</span><div class="r"><span class="btn ghost sm">Annuler</span><span class="btn primary sm">Appliquer</span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. Dépassement -->
+<section class="state">
+  <div class="lg"><div class="n">3 sur 7</div><h2>La même édition, en dépassement</h2><p>Le chiffre dit de combien ; « Appliquer » est désactivé tant que le budget dépasse. Aucun champ n'est mis en rouge : chaque valeur est dans ses bornes, c'est leur somme qui dépasse.</p></div>
+  <div class="stage">
+    <div class="card">
+      <div class="card-h"><h3>Réglages du pool</h3></div>
+      <ul class="rows">
+        <li class="row ed"><div><div class="t">Taille du pool<span class="chip">pour chaque base</span></div><div class="d">Connexions qu'un pool ouvre au plus vers Postgres. De 1 à 500.</div></div><div class="in"><span class="input">30</span><small>avant : <b>10</b></small></div></li>
+        <li class="row ed"><div><div class="t">Réserve<span class="chip">pour chaque base</span></div><div class="d">Connexions en plus, ouvertes quand un client attend. De 0 à 100.</div></div><div class="in"><span class="input">10</span><small>avant : <b>5</b></small></div></li>
+        <li class="row ed"><div><div class="t">Mode<span class="chip">tout le serveur</span></div><div class="d">Transaction partage mieux ; session garde la connexion à un client.</div></div><div class="in"><span class="seg"><span class="on">transaction</span><span>session</span></span></div></li>
+        <li class="row ed"><div><div class="t">Clients au plus<span class="chip">tout le serveur</span></div><div class="d">Connexions que le pooler accepte, toutes bases confondues. De 10 à 3 000.</div></div><div class="in"><span class="input">1000</span></div></li>
+        <li class="row dim"><div><div class="t">Maximum de Postgres<span class="chip">tout le serveur</span></div><div class="d">Se change à part, avec « Changer le maximum ».</div></div><span class="v">100</span></li>
+      </ul>
+      <div class="edit-bar">
+        <div class="bud num"><b class="w">Les pools pourraient ouvrir 132 connexions, Postgres en accepte 97</b><span class="s">dépassé de 35</span></div>
+        <div class="bar" aria-hidden="true"><i class="over" style="width:100%"></i></div>
+        <div class="act"><span class="why w">Baisse la taille du pool ou la réserve, ou monte d'abord le maximum de Postgres.</span><div class="r"><span class="btn ghost sm">Annuler</span><span class="btn primary sm off" aria-disabled="true">Appliquer</span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Mode session -->
+<section class="state">
+  <div class="lg"><div class="n">4 sur 7</div><h2>Le mode session choisi</h2><p>Ce qu'il coûte s'affiche sous la ligne, dès que session est choisi. Le budget ne bouge pas : il compte déjà chaque pool plein.</p></div>
+  <div class="stage">
+    <div class="card">
+      <div class="card-h"><h3>Réglages du pool</h3></div>
+      <ul class="rows">
+        <li class="row ed"><div><div class="t">Taille du pool<span class="chip">pour chaque base</span></div><div class="d">Connexions qu'un pool ouvre au plus vers Postgres. De 1 à 500.</div></div><div class="in"><span class="input">10</span></div></li>
+        <li class="row ed"><div><div class="t">Réserve<span class="chip">pour chaque base</span></div><div class="d">Connexions en plus, ouvertes quand un client attend. De 0 à 100.</div></div><div class="in"><span class="input">5</span></div></li>
+        <li class="row ed top"><div><div class="t">Mode<span class="chip">tout le serveur</span></div><div class="d">Transaction partage mieux ; session garde la connexion à un client.</div>
+          <div class="co warn in-row"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><div class="tx"><b>Ce que coûte le mode session</b><p>Chaque client garde sa connexion à Postgres tant qu'il reste connecté, même sans rien faire. Le pool se remplit plus vite : avec une taille de 10, le onzième client attend qu'un autre se déconnecte.</p></div></div>
+        </div><div class="in"><span class="seg"><span>transaction</span><span class="on">session</span></span><small>avant : <b>transaction</b></small></div></li>
+        <li class="row ed"><div><div class="t">Clients au plus<span class="chip">tout le serveur</span></div><div class="d">Connexions que le pooler accepte, toutes bases confondues. De 10 à 3 000.</div></div><div class="in"><span class="input">1000</span></div></li>
+        <li class="row dim"><div><div class="t">Maximum de Postgres<span class="chip">tout le serveur</span></div><div class="d">Se change à part, avec « Changer le maximum ».</div></div><span class="v">100</span></li>
+      </ul>
+      <div class="edit-bar">
+        <div class="bud num"><b>Les pools pourraient ouvrir 73 connexions sur 97</b><span class="s">24 de marge</span></div>
+        <div class="bar" aria-hidden="true"><i class="now" style="width:73%"></i><i class="res" style="width:3%"></i></div>
+        <div class="act"><span class="why">Relu sans coupure : les connexions ouvertes finissent en transaction, les nouvelles passent en session.</span><div class="r"><span class="btn ghost sm">Annuler</span><span class="btn primary sm">Appliquer</span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Changer le maximum -->
+<section class="state">
+  <div class="lg"><div class="n">5 sur 7</div><h2>Changer le maximum</h2><p>Une fenêtre à part, ouverte par « Changer le maximum ». Elle nomme les bases coupées et demande le nom d'hôte public du serveur. « Redémarrer Postgres » reste inactif tant que le nom n'est pas exact.</p></div>
+  <div class="stage">
+    <p class="sub-t">Champ de confirmation vide</p>
+    <div class="veil"><div class="dlg" role="dialog" aria-labelledby="d1">
+      <div class="dlg-h"><h3 id="d1">Changer le maximum de Postgres</h3><p>Aujourd'hui 100 connexions, dont 97 laissées aux comptes.</p></div>
+      <div class="dlg-b">
+        <div class="fld"><label>Nouveau maximum</label><div class="fld-row"><span class="input">150</span><small>avant : 100, de 20 à 1 000</small></div>
+          <div class="hint num">Les pools pourraient ouvrir 73 connexions sur 147.</div></div>
+        <div class="co warn"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><div class="tx"><b>Postgres redémarre : toutes les bases sont coupées quelques secondes</b><p>Les requêtes en cours échouent et les applications se reconnectent. Bases coupées :</p><div class="bases"><span>boutique</span><span>blog</span></div></div></div>
+        <div class="fld"><label>Pour confirmer, tape le nom d'hôte du serveur : <span class="mono">vps-prod.exemple.fr</span></label><span class="input wide"><span class="ph">vps-prod.exemple.fr</span></span></div>
+      </div>
+      <div class="dlg-f"><span class="btn ghost">Annuler</span><span class="btn danger-solid off" aria-disabled="true">Redémarrer Postgres</span></div>
+    </div></div>
+    <p class="sub-t">Nom exact saisi</p>
+    <div class="veil"><div class="dlg" role="dialog" aria-labelledby="d2">
+      <div class="dlg-h"><h3 id="d2">Changer le maximum de Postgres</h3><p>Aujourd'hui 100 connexions, dont 97 laissées aux comptes.</p></div>
+      <div class="dlg-b">
+        <div class="fld"><label>Nouveau maximum</label><div class="fld-row"><span class="input">150</span><small>avant : 100, de 20 à 1 000</small></div>
+          <div class="hint num">Les pools pourraient ouvrir 73 connexions sur 147.</div></div>
+        <div class="co warn"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><div class="tx"><b>Postgres redémarre : toutes les bases sont coupées quelques secondes</b><p>Les requêtes en cours échouent et les applications se reconnectent. Bases coupées :</p><div class="bases"><span>boutique</span><span>blog</span></div></div></div>
+        <div class="fld"><label>Pour confirmer, tape le nom d'hôte du serveur : <span class="mono">vps-prod.exemple.fr</span></label><span class="input wide">vps-prod.exemple.fr</span></div>
+      </div>
+      <div class="dlg-f"><span class="btn ghost">Annuler</span><span class="btn danger-solid">Redémarrer Postgres</span></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- 6. Après envoi -->
+<section class="state">
+  <div class="lg"><div class="n">6 sur 7</div><h2>Après envoi</h2><p>Le résultat s'affiche en haut du bloc, à la place des boutons, jusqu'à un état final. La console le relit toutes les 2 s, 7 minutes au plus.</p></div>
+  <div class="stage">
+    <p class="sub-t">En cours, maximum en train de changer</p>
+    <div class="co info"><span class="spin" aria-hidden="true"></span><div class="tx"><b>Postgres redémarre</b><p>Le maximum passe de 100 à 150. Les bases reviennent dans quelques secondes ; les erreurs de lecture de la page pendant ce temps sont normales.</p></div></div>
+    <div class="card">
+      <div class="card-h"><h3>Réglages du pool</h3><div class="r"><span class="btn sm off" aria-disabled="true">Modifier</span></div></div>
+      <ul class="rows">
+        <li class="row"><div><div class="t">Maximum de Postgres<span class="chip">tout le serveur</span><span class="chip warn">redémarre Postgres</span></div><div class="d">Application en cours.</div></div><div class="vr"><span class="v">100</span><span class="btn sm off" aria-disabled="true">Changer le maximum</span></div></li>
+      </ul>
+    </div>
+
+    <p class="sub-t">Appliqué</p>
+    <div class="co ok"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div class="tx"><b>Appliqué</b><p>Taille du pool passée de 10 à 15, relue par PgBouncer sans coupure.</p></div></div>
+
+    <p class="sub-t">Refusé, avec la raison</p>
+    <div class="co err"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg><div class="tx"><b>Refusé, rien n'a changé</b><p>Les réglages ont changé depuis l'ouverture de la page, recharge-la.</p></div></div>
+
+    <p class="sub-t">Échoué, avec la fin du journal et l'état final</p>
+    <div class="co err"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg><div class="tx"><b>Échoué : Postgres n'a pas accepté les connexions dans les 60 s</b><p>L'ancien fichier a été remis et Postgres redémarré une seconde fois.</p>
+      <pre class="log">2026-11-17 14:02:11 UTC [1] LOG:  starting PostgreSQL 18.1
+2026-11-17 14:02:11 UTC [1] FATAL:  could not map anonymous shared memory: Cannot allocate memory
+2026-11-17 14:02:11 UTC [1] HINT:  This error usually means that PostgreSQL's request for a shared memory segment exceeded available memory.
+2026-11-17 14:02:11 UTC [1] LOG:  database system is shut down</pre>
+      <dl class="kv"><dt>état final</dt><dd>Postgres tourne avec l'ancienne valeur (100).</dd><dt>coupure</dt><dd>1 min 18 s</dd></dl>
+    </div></div>
+
+    <p class="sub-t">Interrompu</p>
+    <div class="co warn"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><div class="tx"><b>Interrompu : la demande ne s'est pas terminée</b><p>Le service qui l'appliquait s'est arrêté sans rendre de résultat. Les valeurs de basalith.conf n'ont pas changé ; vérifie sur le serveur ce que PgBouncer et Postgres appliquent vraiment :</p>
+      <div><span class="cmd">sudo basalith pool show</span></div><div><span class="cmd">sudo basalith doctor</span></div><p>Tu peux envoyer une nouvelle demande.</p></div></div>
+  </div>
+</section>
+
+<!-- 7. Bas de bloc -->
+<section class="state">
+  <div class="lg"><div class="n">7 sur 7</div><h2>Le nouveau texte de bas de bloc</h2><p>Remplace « Lecture seule… » : ce que fait chaque changement.</p></div>
+  <div class="stage">
+    <div class="card">
+      <div class="foot"><p>Taille du pool, réserve, mode et clients au plus : PgBouncer relit sa configuration, personne n'est coupé. Le maximum de Postgres demande un redémarrage : toutes les bases sont coupées quelques secondes.</p><p>Les valeurs sont gardées dans basalith.conf : « sudo basalith install » les reprend telles quelles.</p></div>
+    </div>
+  </div>
+</section>
+</main>
+</body>
+</html>
