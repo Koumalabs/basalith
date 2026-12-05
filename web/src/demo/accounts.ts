@@ -15,6 +15,7 @@ import type {
   UpdatedAccount,
 } from "../api-types";
 import { decodeStrict, type Decoded, type Fields } from "./decode";
+import { revokePublic } from "./pg";
 import { generatePassword, invalidRequest, isResponse, pathProject, poolerURL } from "./projects";
 import { fail, noContent, ok, route, type DemoRequest, type DemoResponse } from "./router";
 import { MIGRATE_SUFFIX, type DemoAccount, type DemoProject } from "./state";
@@ -221,7 +222,7 @@ route("DELETE", `${PATH}/{account}`, (req) => {
   return noContent();
 });
 
-route("POST", `${PATH}/restrict`, (req) => {
+route("POST", `${PATH}/restrict`, async (req) => {
   const p = pathProject(req);
   if (isResponse(p) && p.status === 400) return p;
   const d = decodeStrict(req.body, { kind: "string", object: "string" });
@@ -240,7 +241,11 @@ route("POST", `${PATH}/restrict`, (req) => {
   if (i < 0) {
     return fail(404, "warning_not_found", `${op}: detour path not found: already restricted or never reported: ${kind} ${q(object)}`);
   }
+  const w = p.warnings[i];
   p.warnings = p.warnings.filter((_, j) => j !== i);
+  // The database, if it is open, loses the right too (otherwise its seed
+  // no longer grants it, see pg.ts publicGrants).
+  if (w.kind === "public_grant") await revokePublic(p.name, w.object, w.privileges);
   const body: RestrictResponse = { warnings: p.warnings };
   return ok(body);
 });

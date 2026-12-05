@@ -12,6 +12,7 @@ import "./backups";
 import "./server";
 import "./status";
 import "./health";
+import "./explorer";
 import { SessionProvider } from "../session";
 import { AppRoutes } from "../routes";
 import { Banner } from "./Banner";

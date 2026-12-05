@@ -22,7 +22,7 @@ test("GET accounts: owner, accounts sorted, tables, warnings", async () => {
     ["shop.reporting", "read", true, 2],
     ["shop.worker", "write", true, 5],
   ]);
-  expect(body.tables.map((t) => t.table)).toEqual(["customers", "order_items", "orders", "products"]);
+  expect(body.tables.map((t) => t.table)).toEqual(["customers", "order_items", "order_summaries", "orders", "products"]);
   expect(body.warnings).toEqual([]);
   const blog = await call<AccountsResponse>("GET", "/api/v1/projects/blog/accounts");
   expect(blog.body.warnings.map((w) => [w.kind, w.object, w.restrictable])).toEqual([["public_grant", "public.posts", true]]);

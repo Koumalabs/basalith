@@ -90,7 +90,9 @@ export type DemoProject = {
   health: DemoHealth;
   accounts: DemoAccount[];
   // Tables and views an account can be given (engine.AccountTables), sorted
-  // by schema then name. Must match the PGlite seed (Task 4 can replace it).
+  // by schema then name. Equal to what the PGlite seed (seed/*.ts) holds, so
+  // the Accounts page is right before the database is loaded; pg.ts reads it
+  // again from the database once it is open (syncProject).
   relations: AccountTableRef[];
   // Paths by which an account has more than its rights (AccountWarnings).
   warnings: AccountWarning[];
@@ -110,7 +112,7 @@ function seedProjects(): DemoProject[] {
         { name: "reporting", preset: "read", tables: [], connLimit: 2, openConnections: 1, createdAt: loadedAt - 61 * DAY },
         { name: "worker", preset: "write", tables: [], connLimit: 5, openConnections: 2, createdAt: loadedAt - 97 * DAY },
       ],
-      relations: tableRefs("customers", "order_items", "orders", "products"),
+      relations: tableRefs("customers", "order_items", "order_summaries", "orders", "products"),
       warnings: [],
     },
     {
