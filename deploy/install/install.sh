@@ -138,8 +138,8 @@ main() {
 	# Public signing key (copy of internal/release/cosign.pub).
 	cat >"$tmp/cosign.pub" <<'KEY'
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtn+E8n5ObsQ4im6HnfcDclbyoggL
-G6t2bc+HPTbo21PULDkr4TsDaQUx5W7rhzCsm2t0848oovppi5r69jKi1A==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEr0yi9fC5DwO71U2myBfv7CEDBT+m
+gDM8IyByvs2APA7A8R5hlt5uNPSbMrvRbykRXerRnMcTUsfMHDwM1krKFA==
 -----END PUBLIC KEY-----
 KEY
 

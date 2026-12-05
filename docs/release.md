@@ -57,16 +57,17 @@ them: they are not part of the distribution.
 
 ## 3. The signing keys
 
-The key in the repository is a **development key**: do not publish anything
-with it.
+The real key pair was generated on 2026-12-05; the repository holds its public
+key.
 
-- [ ] Generate the real pair: `cosign generate-key-pair` (private key
+- [x] Generate the real pair: `cosign generate-key-pair` (private key
   encrypted with a password).
-- [ ] Replace `internal/release/cosign.pub` with the public key, and the copy
+- [x] Replace `internal/release/cosign.pub` with the public key, and the copy
   in `deploy/install/install.sh`. The two must be identical.
-- [ ] Create the **GitHub environment `release`** (Settings, Environments),
-  limit it to `v*` tags (*Deployment branches and tags*), and, recommended,
-  require a reviewer. Put the secrets `COSIGN_PRIVATE_KEY` and
+- [x] Create the **GitHub environment `release`** (Settings, Environments),
+  limit it to `v*` tags (*Deployment branches and tags*). Recommended, not
+  done: require a reviewer.
+- [ ] Put the secrets `COSIGN_PRIVATE_KEY` and
   `COSIGN_PASSWORD` in it as **environment secrets**, not repository secrets:
   a pushed branch then cannot read them. The private key never goes in the
   repository. The `release` job of `release.yml` uses this environment; only

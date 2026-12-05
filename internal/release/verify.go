@@ -17,8 +17,8 @@ import (
 // PublicKey is the public signing key of the versions (PEM "PUBLIC KEY",
 // ECDSA P-256), the same as the one copied into install.sh.
 //
-// WARNING: this is a development key. It is replaced by the real
-// key before the first version (task 10 list, docs/release.md).
+// The private key lives only in the `release` GitHub environment
+// (docs/release.md, section 3).
 var PublicKey = publicKeyPEM
 
 // VerifySignature verifies that sigB64 is the ECDSA P-256 (ASN.1) signature of
