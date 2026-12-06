@@ -6,5 +6,5 @@ export const DOCS_URL = "/docs/";
 export const DEMO_URL = "/demo/";
 export const SECURITY_URL = `${REPO_URL}/blob/main/SECURITY.md`;
 export const INSTALL_SCRIPT_URL = `${REPO_URL}/releases/latest/download/install.sh`;
-// Flip to true at launch: removes noindex and adds the canonical link.
-export const LAUNCHED = false;
+// True since launch: no noindex, and every page carries its canonical link.
+export const LAUNCHED = true;
