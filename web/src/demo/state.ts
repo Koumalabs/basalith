@@ -32,6 +32,9 @@ export const SERVER = {
   pgbouncerVersion: "1.25.1",
   postgresPort: 5432,
   poolerPort: 6432,
+  cachePort: 6380,
+  // Valkey maxmemory: 10 % of the RAM (4 GiB here).
+  cacheMaxBytes: 429_496_730,
   consolePort: 7400,
   adminEmail: "admin@example.com",
   acmeEmail: "ops@example.com",
@@ -101,6 +104,8 @@ export type DemoProject = {
   relations: AccountTableRef[];
   // Paths by which an account has more than its rights (AccountWarnings).
   warnings: AccountWarning[];
+  // The database has a Valkey cache (a cache user on the shared server).
+  cache: boolean;
 };
 
 // pg_database_size of an empty PGlite database, and of each seed once
@@ -124,6 +129,7 @@ function seedProjects(): DemoProject[] {
       ],
       relations: tableRefs("customers", "order_items", "order_summaries", "orders", "products"),
       warnings: [],
+      cache: true,
     },
     {
       name: "blog", createdAt: loadedAt - 118 * DAY, sizeBytes: SEED_BYTES.blog, growthPerDay: growth(SEED_BYTES.blog, 118), measured: [],
@@ -131,6 +137,7 @@ function seedProjects(): DemoProject[] {
       health: { level: "ok", cause: "" },
       accounts: [],
       relations: tableRefs("authors", "comments", "posts"),
+      cache: false,
       // Someone ran GRANT SELECT ON posts TO PUBLIC by hand: the Accounts
       // page reports it and offers to restrict it.
       warnings: [
@@ -149,6 +156,7 @@ function seedProjects(): DemoProject[] {
       ],
       relations: tableRefs("events"),
       warnings: [],
+      cache: true,
     },
   ];
 }
@@ -448,6 +456,7 @@ export function projectBody(p: DemoProject, now = Date.now()): Project {
     statusCause: level === "ok" ? "" : p.health.cause,
     // time.RFC3339, seconds only.
     lastBackupAt: last ? last.at : null,
+    cache: p.cache,
   };
 }
 

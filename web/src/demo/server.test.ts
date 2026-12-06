@@ -45,6 +45,14 @@ test("GET server: the fictional server", async () => {
   expect(body.connections).toBeGreaterThan(4);
 });
 
+test("GET server: the cache is enabled with plausible numbers", async () => {
+  const { body } = await get<ServerInfo>("/api/v1/server");
+  expect(body.cache).toMatchObject({ enabled: true, port: 6380 });
+  expect(body.cache!.usedBytes!).toBeGreaterThan(0);
+  expect(body.cache!.usedBytes!).toBeLessThan(body.cache!.maxBytes!);
+  expect(body.cache!.clients!).toBeGreaterThan(0);
+});
+
 test("GET inventory: modules, services, checks and config; a log per present service", async () => {
   const { body } = await get<InventoryResponse>("/api/v1/server/inventory");
   expect(body.version).toBe("v0.4.2");
