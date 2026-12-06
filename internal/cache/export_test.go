@@ -26,3 +26,10 @@ func FailAfterDelUser(t interface{ Cleanup(func()) }, err error) {
 	afterDelUser = func() error { return err }
 	t.Cleanup(func() { afterDelUser = old })
 }
+
+// RepairBootstrapAddr is RepairBootstrap over TLS on TCP.
+func RepairBootstrapAddr(ctx context.Context, addr string, cfg *tls.Config, adminPassword string) error {
+	return repairBootstrap(ctx, addr, func(ctx context.Context, d *net.Dialer) (net.Conn, error) {
+		return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", addr)
+	}, adminPassword)
+}

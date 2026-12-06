@@ -42,6 +42,13 @@ type valkeyIT struct {
 
 func startValkey(t *testing.T) *valkeyIT {
 	t.Helper()
+	return startValkeyACL(t, "user default off\nuser basalith-admin on #"+cache.HashPassword(adminPwIT)+" ~* &* +@all\n")
+}
+
+// startValkeyACL starts Valkey with this ACL file and these last lines of
+// configuration (the last one wins).
+func startValkeyACL(t *testing.T, acl string, extraConf ...string) *valkeyIT {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test: skipped with -short")
 	}
@@ -64,9 +71,7 @@ func startValkey(t *testing.T) *valkeyIT {
 		"maxmemory 64mb",
 		"maxmemory-policy allkeys-lru",
 		"protected-mode yes",
-		"",
-	}, "\n")
-	acl := "user default off\nuser basalith-admin on #" + cache.HashPassword(adminPwIT) + " ~* &* +@all\n"
+	}, "\n") + "\n" + strings.Join(extraConf, "\n") + "\n"
 	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        cachesetup.Image,
@@ -478,12 +483,14 @@ func TestCheckSafe(t *testing.T) {
 	err := a.CheckSafe(ctx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "maxmemory")
+	assert.False(t, cache.IsACLProblem(err), "Repair does not fix maxmemory")
 	require.NoError(t, do(ctx, a.Client(), "CONFIG", "SET", "maxmemory", "64mb").Error())
 
 	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "default", "on", "nopass").Error())
 	err = a.CheckSafe(ctx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "default")
+	assert.True(t, cache.IsACLProblem(err))
 	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "default", "off").Error())
 
 	require.NoError(t, do(ctx, a.Client(), "CONFIG", "SET", "port", "6380").Error())
@@ -510,4 +517,36 @@ func TestInfo(t *testing.T) {
 	assert.GreaterOrEqual(t, info.Clients, 3)
 	assert.GreaterOrEqual(t, info.AuthFailures, int64(1))
 	assert.Equal(t, int64(0), info.EvictedKeys)
+}
+
+func TestRepair_DefaultOn(t *testing.T) {
+	// An ACL file with the admin but the default user left on.
+	// Protected mode off: see TestRepairBootstrap_NoAdmin.
+	v := startValkeyACL(t, "user basalith-admin on #"+cache.HashPassword(adminPwIT)+" ~* &* +@all\n", "protected-mode no")
+	ctx := context.Background()
+	a := v.admin(t)
+	require.Error(t, a.CheckSafe(ctx))
+	require.NoError(t, a.SetUser(ctx, "myapp", "myapp-pw"))
+
+	require.NoError(t, a.Repair(ctx, adminPwIT))
+	require.NoError(t, a.CheckSafe(ctx))
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.True(t, users["myapp"], "a project user survives the repair")
+}
+
+func TestRepairBootstrap_NoAdmin(t *testing.T) {
+	// No ACL file content: default on without password, no admin.
+	// Protected mode would refuse a passwordless default user over TCP; it
+	// never applies to the Unix socket the installer uses.
+	v := startValkeyACL(t, "", "protected-mode no")
+	ctx := context.Background()
+	_, err := cache.DialAddr(ctx, v.addr, v.tls, adminPwIT)
+	require.Error(t, err)
+
+	require.NoError(t, cache.RepairBootstrapAddr(ctx, v.addr, v.tls, adminPwIT))
+	a := v.admin(t)
+	require.NoError(t, a.CheckSafe(ctx))
+	// Default is off now: a second bootstrap is refused.
+	require.Error(t, cache.RepairBootstrapAddr(ctx, v.addr, v.tls, adminPwIT))
 }

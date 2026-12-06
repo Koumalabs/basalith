@@ -36,6 +36,8 @@ save ""
 appendonly no
 maxmemory 64mb
 maxmemory-policy allkeys-lru
+maxclients 1000
+busy-reply-threshold 1000
 protected-mode yes
 CONF
 printf 'user default off\nuser basalith-admin on #%s ~* &* +@all\n' "$admin_sha" > tls/users.acl

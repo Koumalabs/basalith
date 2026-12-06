@@ -13,8 +13,9 @@ import (
 )
 
 // EnsureUsers creates the system accounts "basalith" (the console),
-// "basalith-pgbouncer" (the pooler container) and "basalith-logs" (the
-// pooler log copy) if they are missing, each with
+// "basalith-pgbouncer" (the pooler container), "basalith-logs" (the
+// pooler log copy) and "basalith-valkey" (the cache container, created even
+// when the cache module is off: the layout needs it) if they are missing, each with
 // its group of the same name, no home folder and no shell. No additional
 // group: the console reads /etc/basalith/basalith.conf (root:basalith)
 // and writes to backups/ (root:basalith) through its primary group, and to
@@ -28,7 +29,7 @@ func EnsureUsers(ctx context.Context, r system.Runner) (basalithUID, pgbouncerUI
 	if err = reservePostgresUID(ctx, r); err != nil {
 		return 0, 0, 0, err
 	}
-	for _, name := range []string{userConsole, userPgbouncer, userLogs} {
+	for _, name := range []string{userConsole, userPgbouncer, userLogs, userValkey} {
 		if err = ensureUser(ctx, r, name); err != nil {
 			return 0, 0, 0, err
 		}
@@ -170,7 +171,7 @@ func reservePostgresUID(ctx context.Context, r system.Runner) error {
 
 // Accounts lists the system accounts created by EnsureUsers.
 func Accounts() []string {
-	return []string{userConsole, userPgbouncer, userLogs, userPostgres}
+	return []string{userConsole, userPgbouncer, userLogs, userValkey, userPostgres}
 }
 
 // KeptAccounts are the accounts that own files kept by

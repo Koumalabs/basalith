@@ -386,12 +386,17 @@ func TestEnsureUsers_Creates(t *testing.T) {
 				return system.Result{}, missing
 			}
 			return ok("992\n"), nil
+		case "id -u basalith-valkey":
+			if !created["basalith-valkey"] {
+				return system.Result{}, missing
+			}
+			return ok("993\n"), nil
 		case "getent group basalith":
 			return ok("basalith:x:990:\n"), nil
 		case "getent group basalith-pgbouncer":
 			return ok("basalith-pgbouncer:x:991:\n"), nil
 		}
-		for _, n := range []string{"basalith", "basalith-pgbouncer", "basalith-logs"} {
+		for _, n := range []string{"basalith", "basalith-pgbouncer", "basalith-logs", "basalith-valkey"} {
 			if line == "useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "+n {
 				created[n] = true
 				return system.Result{}, nil
@@ -560,7 +565,7 @@ func TestUnitsRemoveUsers_KeepAndLock(t *testing.T) {
 	assert.Equal(t, []string{"basalith-postgres", "basalith"}, units.KeptAccounts())
 
 	require.NoError(t, units.RemoveUsers(ctx, fr, units.KeptAccounts()...))
-	assert.Equal(t, []string{"userdel basalith-pgbouncer", "userdel basalith-logs"}, filter(seen, "userdel"))
+	assert.Equal(t, []string{"userdel basalith-pgbouncer", "userdel basalith-logs", "userdel basalith-valkey"}, filter(seen, "userdel"))
 
 	seen = nil
 	locked, err := units.LockUsers(ctx, fr, units.KeptAccounts()...)

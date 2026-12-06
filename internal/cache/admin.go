@@ -174,14 +174,14 @@ func (a *Admin) CheckSafe(ctx context.Context) error {
 		return err
 	}
 	if def != nil && !def["off"] {
-		return errors.New("the Valkey default user is on: every client could log in without a user name")
+		return ACLProblem("the Valkey default user is on: every client could log in without a user name")
 	}
 	adm, err := a.userFlags(ctx, AdminUser)
 	if err != nil {
 		return err
 	}
 	if adm == nil {
-		return fmt.Errorf("the Valkey user %s is missing from the ACL file", AdminUser)
+		return ACLProblem(fmt.Sprintf("the Valkey user %s is missing from the ACL file", AdminUser))
 	}
 	mm, err := a.config(ctx, "maxmemory")
 	if err != nil {
@@ -198,6 +198,18 @@ func (a *Admin) CheckSafe(ctx context.Context) error {
 		return fmt.Errorf("Valkey listens without TLS on port %s: port must be 0", port)
 	}
 	return nil
+}
+
+// ACLProblem is a CheckSafe failure that Repair fixes: the default user is on
+// or basalith-admin is missing.
+type ACLProblem string
+
+func (e ACLProblem) Error() string { return string(e) }
+
+// IsACLProblem says whether err is an ACLProblem.
+func IsACLProblem(err error) bool {
+	var p ACLProblem
+	return errors.As(err, &p)
 }
 
 // userFlags returns the flags of a user (on, off, nopass...), nil when the

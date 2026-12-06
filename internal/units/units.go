@@ -85,6 +85,9 @@ const (
 	// domain requests. Created by the same tmpfiles rule.
 	DomainDropDir  = "/run/basalith/domain"
 	DomainSpoolDir = DomainDropDir + "/requests"
+	// ValkeySocketDir (cachesetup.SocketDir): where Valkey creates its Unix
+	// socket, 0750 basalith-valkey:basalith, by the same tmpfiles rule.
+	ValkeySocketDir = "/run/basalith/valkey"
 	// SpoolTmpfilesPath: the tmpfiles rule for the request folders
 	// (alerts, pool and domain).
 	SpoolTmpfilesPath = "/etc/tmpfiles.d/basalith-requests.conf"
@@ -820,6 +823,9 @@ d ` + PoolDropDir + ` 1730 root ` + userConsole + ` -
 d ` + PoolSpoolDir + ` 1730 root ` + userConsole + ` -
 d ` + DomainDropDir + ` 1730 root ` + userConsole + ` -
 d ` + DomainSpoolDir + ` 1730 root ` + userConsole + ` -
+# The cache socket: Valkey (basalith-valkey) creates it, the console (basalith
+# group) connects to it.
+d ` + ValkeySocketDir + ` 0750 ` + userValkey + ` ` + userConsole + ` -
 `)
 }
 

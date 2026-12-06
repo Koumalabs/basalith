@@ -11,6 +11,7 @@ const (
 	userConsole   = "basalith"
 	userPgbouncer = "basalith-pgbouncer"
 	userLogs      = "basalith-logs"
+	userValkey    = "basalith-valkey"
 )
 
 type dirSpec struct {
@@ -28,6 +29,7 @@ var layout = []dirSpec{
 	// stays readable by the pooler group.
 	{"/etc/basalith/pgbouncer/aliases", userConsole, userPgbouncer, 0o775 | fs.ModeSetgid},
 	{"/etc/basalith/postgres", "root", "root", 0o755},
+	{"/etc/basalith/valkey", "root", "root", 0o755},
 	{"/etc/basalith/tls", "root", userPgbouncer, 0o750},
 	{"/etc/basalith/acme", "root", "root", 0o700},
 	// Traversable by everyone: the console reaches backups/, the container
@@ -35,6 +37,11 @@ var layout = []dirSpec{
 	{"/var/lib/basalith", "root", "root", 0o711},
 	{"/var/lib/basalith/postgres", "root", "root", 0o711},
 	{"/var/lib/basalith/backups", "root", userConsole, 0o770 | fs.ModeSetgid},
+	// The Valkey ACL file (project users and their password hashes): Valkey
+	// alone reads and rewrites it, mounted as a folder because it saves by
+	// renaming a temporary file. /run/basalith/valkey is not here: it is on
+	// tmpfs, so tmpfiles creates it (SpoolTmpfiles).
+	{"/var/lib/basalith/valkey-acl", userValkey, userValkey, 0o700},
 	{"/var/log/basalith", "root", "root", 0o700},
 	// Only root replaces a file there: neither basalith-logs (which writes the log)
 	// nor the console (which reads and empties it, through the group) can put a

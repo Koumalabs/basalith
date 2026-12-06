@@ -39,6 +39,8 @@ func TestEnsureUsers_ReservesPostgresUIDFirst(t *testing.T) {
 			return ok("997\n"), nil
 		case line == "id -u basalith-logs":
 			return ok("996\n"), nil
+		case line == "id -u basalith-valkey":
+			return ok("995\n"), nil
 		case strings.HasPrefix(line, "getent group "):
 			return ok(c.Args[1] + ":x:990:\n"), nil
 		}

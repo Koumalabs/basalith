@@ -1,0 +1,387 @@
+package cachesetup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/basalith/basalith/internal/cache"
+	"github.com/basalith/basalith/internal/pgsetup"
+	"github.com/basalith/basalith/internal/system"
+)
+
+// StartError is pgsetup's: the interface handles a single type of container
+// start failure.
+type StartError = pgsetup.StartError
+
+// Wait for the socket; the tests shorten it.
+var (
+	readyTimeout  = 30 * time.Second
+	readyInterval = 500 * time.Millisecond
+)
+
+// Admin is the connection to Valkey the installer needs.
+type Admin interface {
+	CheckSafe(ctx context.Context) error
+	Repair(ctx context.Context, adminPassword string) error
+	Close()
+}
+
+// Replaced in the tests.
+var (
+	dialFn      = func(ctx context.Context, socket, pw string) (Admin, error) { return cache.Dial(ctx, socket, pw) }
+	bootstrapFn = cache.RepairBootstrap
+	lookupFn    = system.LookupIDs
+)
+
+// RunArgs returns the "docker run" arguments of the container. The network is
+// the host's and no port is published: only the host firewall counts. It runs
+// as uid:gid (basalith-valkey and the basalith group, which the socket takes
+// from the process) with keyGID added, the group that reads the TLS key.
+func RunArgs(uid, gid, keyGID int) []string {
+	return []string{
+		"run", "-d", "--name", Container, "--restart", "unless-stopped",
+		"--network", "host",
+		"--log-driver", "journald",
+		"--user", strconv.Itoa(uid) + ":" + strconv.Itoa(gid),
+		"--group-add", strconv.Itoa(keyGID),
+		"-v", ConfDir + ":" + ConfDir + ":ro",
+		"-v", TLSDir + ":" + TLSDir + ":ro",
+		"-v", ACLDir + ":" + ACLDir,
+		"-v", SocketDir + ":" + SocketDir,
+		Image, "valkey-server", ConfPath,
+	}
+}
+
+// Ensure writes valkey.conf, writes the ACL file only if it is missing, pulls
+// the image, creates or starts the container, then waits for the socket and
+// checks what keeps databases apart (cache.CheckSafe), repairing the default
+// user and basalith-admin if the ACL file lost them. changed says whether
+// Valkey was created, recreated, restarted or started. It is idempotent.
+//
+// A container on another image is recreated; one whose valkey.conf changed
+// (port, memory, clients) is restarted. Both empty the cache.
+//
+// The system account, the group of the console and the group of the TLS key
+// must exist (units.EnsureUsers), and so must the folders (units.EnsureLayout
+// and its tmpfiles rule).
+func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, adminPassword string) (changed bool, err error) {
+	if err := c.Validate(); err != nil {
+		return false, err
+	}
+	uid, gid, keyGID, err := lookup()
+	if err != nil {
+		return false, err
+	}
+
+	conf := c.Conf()
+	oldConf, _ := f.Read(ConfPath)
+	confChanged := !bytes.Equal(oldConf, conf)
+	if err := f.MkdirAll(ConfDir, 0o755, "root", "root"); err != nil {
+		return false, fsFailure(err)
+	}
+	if err := f.Write(ConfPath, conf, 0o644, "root", "root"); err != nil {
+		return false, fsFailure(err)
+	}
+	if err := f.MkdirAll(ACLDir, 0o700, User, User); err != nil {
+		return false, fsFailure(err)
+	}
+	// The ACL file belongs to Valkey once it exists: it holds the project users.
+	// Lstat, never a read: a link or a FIFO must be neither followed nor opened.
+	if st, err := f.Lstat(ACLFile); errors.Is(err, fs.ErrNotExist) {
+		if err := f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User); err != nil {
+			return false, fsFailure(err)
+		}
+	} else if err != nil {
+		return false, fsFailure(err)
+	} else if !st.Mode().IsRegular() {
+		return false, &StartError{
+			Cause: ACLFile + " is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.",
+			Fix:   "Look at what put it there (ls -l " + ACLFile + "), remove it (sudo rm " + ACLFile + "), then run sudo basalith install again, which recreates it.",
+		}
+	}
+
+	if err := pull(ctx, r); err != nil {
+		return false, err
+	}
+
+	status, exists, err := inspect(ctx, r)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		image, err := containerImage(ctx, r)
+		if err != nil {
+			return false, err
+		}
+		if image != Image {
+			if err := remove(ctx, r); err != nil {
+				return false, diagnose(ctx, r, c.Port, err)
+			}
+			exists = false
+		}
+	}
+	switch {
+	case !exists:
+		if _, err := docker(ctx, r, RunArgs(uid, gid, keyGID)...); err != nil {
+			return false, diagnose(ctx, r, c.Port, err)
+		}
+		changed = true
+	case status == "paused" || status == "running":
+		if status == "paused" {
+			if _, err := docker(ctx, r, "unpause", Container); err != nil {
+				return false, diagnose(ctx, r, c.Port, err)
+			}
+			changed = true
+		}
+		if confChanged {
+			if _, err := docker(ctx, r, "restart", Container); err != nil {
+				return false, diagnose(ctx, r, c.Port, err)
+			}
+			changed = true
+		}
+	default:
+		if _, err := docker(ctx, r, "start", Container); err != nil {
+			return false, diagnose(ctx, r, c.Port, err)
+		}
+		changed = true
+	}
+
+	a, err := waitReady(ctx, r, c.Port, adminPassword)
+	if err != nil {
+		return false, err
+	}
+	defer a.Close()
+	if err := ensureSafe(ctx, a, adminPassword); err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+// lookup returns the uid of basalith-valkey, the gid of the console group
+// and the gid of the TLS key group. Root is refused: Valkey must never run
+// as root, and an unknown account gives uid 0 nowhere else.
+func lookup() (uid, gid, keyGID int, err error) {
+	if uid, gid, err = lookupFn(User, "basalith"); err != nil {
+		return 0, 0, 0, accountError(err)
+	}
+	if _, keyGID, err = lookupFn("", "basalith-pgbouncer"); err != nil {
+		return 0, 0, 0, accountError(err)
+	}
+	if uid <= 0 || gid <= 0 || keyGID <= 0 {
+		return 0, 0, 0, errors.New("Valkey must not run as root: the IDs of its account and groups must be strictly positive")
+	}
+	return uid, gid, keyGID, nil
+}
+
+func accountError(err error) error {
+	return &StartError{
+		Cause: "The system account " + User + " or the groups basalith and basalith-pgbouncer cannot be found: " + err.Error(),
+		Fix:   "Run \"id " + User + "\" and \"getent group basalith basalith-pgbouncer\", then run sudo basalith install again, which creates them.",
+	}
+}
+
+// ensureSafe checks the safety settings and repairs once what the ACL file
+// should hold. The error never contains the password.
+func ensureSafe(ctx context.Context, a Admin, adminPassword string) error {
+	err := a.CheckSafe(ctx)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if cache.IsACLProblem(err) {
+		if rerr := a.Repair(ctx, adminPassword); rerr != nil {
+			return &StartError{
+				Cause: "The Valkey ACL file is not safe (" + err.Error() + ") and could not be repaired: " + system.Redact(rerr.Error(), []string{adminPassword}),
+				Fix:   "Run \"sudo docker logs " + Container + "\" to see the cause, then run sudo basalith install again.",
+			}
+		}
+		if err = a.CheckSafe(ctx); err == nil {
+			return nil
+		}
+	}
+	return &StartError{
+		Cause: "Valkey is running but is not safe to share: " + err.Error() + ".",
+		Fix:   "Check " + ConfPath + " and " + ACLFile + ", run \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
+	}
+}
+
+// waitReady dials the socket as basalith-admin every 500 ms, for at most 30 s.
+// An answer that refuses the password means Valkey runs without our admin
+// (the ACL file lost it): the default user is then the only way in, and it is
+// used once to set the admin up.
+func waitReady(ctx context.Context, r system.Runner, port int, adminPassword string) (Admin, error) {
+	deadline := time.Now().Add(readyTimeout)
+	bootstrapped := false
+	for {
+		a, err := dialFn(ctx, Socket, adminPassword)
+		if err == nil {
+			return a, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if isAuthError(err) {
+			if bootstrapped {
+				return nil, passwordError()
+			}
+			bootstrapped = true
+			if berr := bootstrapFn(ctx, Socket, adminPassword); berr != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return nil, passwordError()
+			}
+			continue
+		}
+		if st, ok, _ := inspect(ctx, r); ok && (st == "exited" || st == "dead" || st == "restarting") {
+			return nil, diagnose(ctx, r, port, errors.New("the container stopped"))
+		}
+		if !time.Now().Add(readyInterval).Before(deadline) {
+			return nil, diagnose(ctx, r, port, errors.New("Valkey does not answer in time"))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(readyInterval):
+		}
+	}
+}
+
+func passwordError() error {
+	return &StartError{
+		Cause: "Valkey refuses the password of basalith-admin: the ACL file holds another one.",
+		Fix:   "Put back the old BASALITH_VALKEY_ADMIN_PASSWORD in /etc/basalith/basalith.conf, or, if the cache may be emptied, delete " + ACLFile + " and run sudo basalith install again.",
+	}
+}
+
+func isAuthError(err error) bool {
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "wrongpass") || strings.Contains(m, "noauth") || strings.Contains(m, "invalid username-password")
+}
+
+// pull downloads the image unless it is already there (it is pinned by digest).
+func pull(ctx context.Context, r system.Runner) error {
+	if _, err := docker(ctx, r, "image", "inspect", Image); err == nil {
+		return nil
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, err := docker(ctx, r, "pull", Image); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &StartError{
+			Cause: "The Valkey image could not be downloaded.",
+			Fix:   "Check that the server reaches the Docker registry (sudo docker pull " + Image + "), then run sudo basalith install again.",
+		}
+	}
+	return nil
+}
+
+// Remove deletes the container (its files are host mounts, nothing is lost
+// there). A missing container is not an error.
+func Remove(ctx context.Context, r system.Runner) error {
+	_, err := docker(ctx, r, "rm", "-f", Container)
+	var ee *system.ExitError
+	if errors.As(err, &ee) && strings.Contains(strings.ToLower(ee.Stderr), "no such container") {
+		return nil
+	}
+	return err
+}
+
+// fsFailure handles a file system error: a full disk gives a *StartError.
+func fsFailure(err error) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return &StartError{
+			Cause: "Valkey could not be configured: the disk is full.",
+			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M",
+		}
+	}
+	return fmt.Errorf("preparing Valkey: %w", err)
+}
+
+func docker(ctx context.Context, r system.Runner, args ...string) (system.Result, error) {
+	return r.Run(ctx, system.Cmd{Name: "docker", Args: args})
+}
+
+func remove(ctx context.Context, r system.Runner) error {
+	if _, err := docker(ctx, r, "stop", Container); err != nil {
+		return err
+	}
+	_, err := docker(ctx, r, "rm", Container)
+	return err
+}
+
+func containerImage(ctx context.Context, r system.Runner) (string, error) {
+	res, err := docker(ctx, r, "inspect", "-f", "{{.Config.Image}}", Container)
+	if err != nil {
+		return "", fmt.Errorf("Docker is not responding: %w", err)
+	}
+	return strings.TrimSpace(string(res.Stdout)), nil
+}
+
+// inspect returns the state of the container. Only "No such object" means it
+// does not exist; any other error (docker stopped, not found) is passed up.
+func inspect(ctx context.Context, r system.Runner) (status string, exists bool, err error) {
+	res, err := docker(ctx, r, "inspect", "-f", "{{.State.Status}}", Container)
+	if err != nil {
+		var ee *system.ExitError
+		if errors.As(err, &ee) {
+			m := strings.ToLower(ee.Stderr)
+			if strings.Contains(m, "no such object") || strings.Contains(m, "no such container") {
+				return "", false, nil
+			}
+		}
+		return "", false, fmt.Errorf("Docker is not responding: %w", err)
+	}
+	return strings.TrimSpace(string(res.Stdout)), true, nil
+}
+
+// diagnose turns a start failure into a *StartError. The last log lines only
+// classify the cause: they are never copied as is.
+func diagnose(ctx context.Context, r system.Runner, port int, cause error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	res, _ := docker(ctx, r, "logs", "--tail", "30", Container)
+	logs := string(res.Stdout) + "\n" + string(res.Stderr)
+	var ee *system.ExitError
+	if errors.As(cause, &ee) {
+		logs += "\n" + ee.Stderr
+	}
+	logs = strings.ToLower(logs)
+	logsFix := "Run \"sudo docker logs " + Container + "\" to see the cause."
+	switch {
+	case strings.Contains(logs, "no space left on device"):
+		return &StartError{
+			Cause: "The container did not start: the disk is full.",
+			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M",
+		}
+	case strings.Contains(logs, "address already in use") || strings.Contains(logs, "port is already allocated"):
+		p := strconv.Itoa(port)
+		return &StartError{
+			Cause: "Port " + p + " is already used by another program.",
+			Fix:   "Run \"sudo ss -ltnp | grep :" + p + "\" to find it, then stop it or choose another BASALITH_CACHE_PORT.",
+		}
+	case strings.Contains(logs, "tls") && (strings.Contains(logs, "permission denied") || strings.Contains(logs, "could not load") || strings.Contains(logs, "error loading")):
+		return &StartError{
+			Cause: "Valkey could not read the TLS certificate or its key.",
+			Fix:   "Check that " + CertFile + " and " + KeyFile + " exist and are readable by the basalith-pgbouncer group. " + logsFix,
+		}
+	case strings.Contains(logs, "permission denied"):
+		return &StartError{
+			Cause: "Valkey does not have permission on its configuration, its ACL file or its socket folder.",
+			Fix:   "Check the permissions of " + ConfDir + ", " + ACLDir + " and " + SocketDir + ". " + logsFix,
+		}
+	}
+	return &StartError{Cause: "The container did not start or does not answer.", Fix: logsFix}
+}

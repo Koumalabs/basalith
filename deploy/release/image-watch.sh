@@ -4,7 +4,7 @@
 # publishes nothing and creates no version: the maintainer reviews, merges,
 # then publishes (docs/release.md).
 #
-# Usage: image-watch.sh postgres | pgbouncer
+# Usage: image-watch.sh postgres | pgbouncer | valkey
 #
 #   postgres   the latest minor of the embedded major (official feed
 #              https://www.postgresql.org/versions.json) against the one in
@@ -17,6 +17,10 @@
 #              Stays on 1.24: the log format was only measured there
 #              (TestPgBouncer_NewlineInjection).
 #
+#   valkey     the digest of the pinned valkey/valkey tag (a rebuilt tag), against
+#              internal/cachesetup/image.go. The tag itself (9.2.1) is moved by
+#              hand: a new Valkey version changes what the cache does.
+#
 # Only one open request at a time per image (branch image-watch/<image>-...),
 # and a branch that was already pushed is not redone: delete it to run again.
 #
@@ -25,6 +29,7 @@
 #   IMAGE_WATCH_VERSIONS_FILE      Postgres feed read from this file (tests)
 #   IMAGE_WATCH_DIGEST             digest of the new Postgres image (tests)
 #   IMAGE_WATCH_ALPINE_DIGEST      digest of the new Alpine image (tests)
+#   IMAGE_WATCH_VALKEY_DIGEST      digest of the new Valkey image (tests)
 #   IMAGE_WATCH_PGBOUNCER          new "X.Y.Z-rN" package version (tests)
 #   IMAGE_WATCH_BASE               base branch of the request (default: main)
 #   GITHUB_OUTPUT                  receives "<image>=<branch>" if a request is opened
@@ -32,9 +37,9 @@ set -eu
 
 image="${1:-}"
 case "$image" in
-postgres | pgbouncer) ;;
+postgres | pgbouncer | valkey) ;;
 *)
-	echo "usage: image-watch.sh postgres | pgbouncer" >&2
+	echo "usage: image-watch.sh postgres | pgbouncer | valkey" >&2
 	exit 2
 	;;
 esac
@@ -43,6 +48,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 container=internal/pgsetup/container.go
 dockerfile=deploy/pgbouncer/Dockerfile
+valkeyfile=internal/cachesetup/image.go
 base="${IMAGE_WATCH_BASE:-main}"
 dry="${IMAGE_WATCH_DRY_RUN:-0}"
 
@@ -209,7 +215,32 @@ watch_pgbouncer() {
 The same workflow runs the CI on this branch: its result is added as a comment. The next version's \`release.json\` will pick up the package version. If the change fixes a vulnerability, publish a version marked \"security\" (\`docs/release.md\`)."
 }
 
+watch_valkey() {
+	from="$(sed -n 's/^const Image = "valkey\/valkey:\([0-9][0-9.]*\)@\(sha256:[0-9a-f]\{64\}\)"$/\1 \2/p' "$valkeyfile")"
+	[ -n "$from" ] || die "const Image = \"valkey/valkey:<tag>@sha256:...\" not found in $valkeyfile"
+	tag="${from% *}"
+	olddig="${from#* }"
+
+	dig="${IMAGE_WATCH_VALKEY_DIGEST:-}"
+	[ -n "$dig" ] || dig="$(digest "valkey/valkey:$tag")"
+	check_digest "$dig"
+	if [ "$dig" = "$olddig" ]; then
+		echo "valkey/valkey:$tag is up to date."
+		return 0
+	fi
+	branch="image-watch/valkey-$(printf '%s' "$dig" | cut -c8-19)"
+	already "$branch" && return 0
+
+	replace "$olddig" "$dig" "$valkeyfile" deploy/e2e/clients/valkey/run.sh
+	grep -q "$dig" "$valkeyfile" || die "$valkeyfile did not get the digest"
+
+	publish "$branch" "chore(valkey): valkey/valkey:$tag digest (image watch)" "The tag \`valkey/valkey:$tag\` now points to \`$dig\` (multi-architecture index) instead of \`$olddig\`, in \`internal/cachesetup/image.go\`.
+
+The same workflow runs the CI on this branch. A new image empties the cache when the server recreates the container."
+}
+
 case "$image" in
+valkey) watch_valkey ;;
 postgres) watch_postgres ;;
 pgbouncer) watch_pgbouncer ;;
 esac

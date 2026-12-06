@@ -1,0 +1,345 @@
+package cachesetup_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/basalith/basalith/internal/cache"
+	"github.com/basalith/basalith/internal/cachesetup"
+	"github.com/basalith/basalith/internal/pgsetup"
+	"github.com/basalith/basalith/internal/system"
+	"github.com/basalith/basalith/internal/system/systemtest"
+)
+
+const adminPw = "Adm1n-pa55-secret"
+
+func TestRunArgs(t *testing.T) {
+	args := cachesetup.RunArgs(990, 991, 992)
+	line := " " + strings.Join(args, " ") + " "
+	for _, want := range []string{
+		" --name basalith-valkey ", " --restart unless-stopped ", " --network host ",
+		" --log-driver journald ", " --user 990:991 ", " --group-add 992 ",
+		" -v /var/lib/basalith/valkey-acl:/var/lib/basalith/valkey-acl ",
+		" -v /run/basalith/valkey:/run/basalith/valkey ",
+		" -v /etc/basalith/valkey:/etc/basalith/valkey:ro ",
+		" -v /etc/basalith/tls:/etc/basalith/tls:ro ",
+		" " + cachesetup.Image + " valkey-server /etc/basalith/valkey/valkey.conf ",
+	} {
+		assert.Contains(t, line, want)
+	}
+	for _, a := range args {
+		assert.NotEqual(t, "-p", a)
+		assert.NotContains(t, a, "--publish")
+	}
+	assert.Equal(t, "run", args[0])
+}
+
+// fakeAdmin plays the connection to Valkey.
+type fakeAdmin struct {
+	safe    []error // successive answers of CheckSafe; the last one repeats
+	repairs int
+	closed  bool
+}
+
+func (a *fakeAdmin) CheckSafe(context.Context) error {
+	if len(a.safe) == 0 {
+		return nil
+	}
+	err := a.safe[0]
+	if len(a.safe) > 1 {
+		a.safe = a.safe[1:]
+	}
+	return err
+}
+func (a *fakeAdmin) Repair(context.Context, string) error { a.repairs++; return nil }
+func (a *fakeAdmin) Close()                               { a.closed = true }
+
+type env struct {
+	t         *testing.T
+	root      string
+	files     system.Files
+	fake      *systemtest.Fake
+	admin     *fakeAdmin
+	dialErrs  []error // successive errors of the dial; nil answers connect
+	bootstrap int
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, root: t.TempDir(), admin: &fakeAdmin{}}
+	e.files = system.Files{Root: e.root}
+	e.fake = systemtest.New(t)
+	for _, c := range []string{"docker run", "docker start", "docker stop", "docker rm", "docker restart", "docker unpause", "docker logs"} {
+		e.fake.On(c, system.Result{}, nil)
+	}
+	e.fake.On("docker image inspect", system.Result{}, nil).
+		On("docker inspect", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "Error: No such object: basalith-valkey"})
+	t.Cleanup(cachesetup.SetTiming(50*time.Millisecond, time.Millisecond))
+	t.Cleanup(cachesetup.SetLookup(func(string, string) (int, int, error) { return 990, 991, nil }))
+	t.Cleanup(cachesetup.SetDial(func(context.Context, string, string) (cachesetup.Admin, error) {
+		if len(e.dialErrs) > 0 {
+			err := e.dialErrs[0]
+			e.dialErrs = e.dialErrs[1:]
+			if err != nil {
+				return nil, err
+			}
+		}
+		return e.admin, nil
+	}))
+	t.Cleanup(cachesetup.SetBootstrap(func(context.Context, string, string) error { e.bootstrap++; return nil }))
+	return e
+}
+
+func (e *env) ensure() (bool, error) {
+	return cachesetup.Ensure(context.Background(), e.fake, e.files, testConfig(), adminPw)
+}
+
+func (e *env) read(p string) string {
+	b, err := os.ReadFile(filepath.Join(e.root, p))
+	require.NoError(e.t, err)
+	return string(b)
+}
+
+func (e *env) ran(prefix string) bool {
+	for _, l := range e.fake.Lines() {
+		if strings.HasPrefix(l, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEnsure_FirstInstall(t *testing.T) {
+	e := newEnv(t)
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, string(testConfig().Conf()), e.read(cachesetup.ConfPath))
+	assert.Equal(t, string(cachesetup.InitialACL(adminPw)), e.read(cachesetup.ACLFile))
+	assert.True(t, e.ran("docker run -d --name basalith-valkey"))
+	assert.False(t, e.ran("docker pull"), "the image is already there")
+	assert.True(t, e.admin.closed)
+}
+
+func TestEnsure_PullsMissingImage(t *testing.T) {
+	e := newEnv(t)
+	e.fake.On("docker pull", system.Result{}, nil).On("docker image inspect", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "No such image"})
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.True(t, e.ran("docker pull "+cachesetup.Image))
+}
+
+func TestEnsure_PullFailure(t *testing.T) {
+	e := newEnv(t)
+	e.fake.On("docker image inspect", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1}).
+		On("docker pull", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "dial tcp: lookup registry-1.docker.io: no such host"})
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "download")
+	assert.NotEmpty(t, se.Fix)
+}
+
+// An ACL file with project users in it is never overwritten.
+func TestEnsure_KeepsExistingACL(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.root, cachesetup.ACLFile)
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+	const existing = "user default off\nuser myapp on #abc ~myapp:*\n"
+	require.NoError(t, os.WriteFile(p, []byte(existing), 0o600))
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.Equal(t, existing, e.read(cachesetup.ACLFile))
+}
+
+func TestEnsure_RefusesACLThatIsNotAFile(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.root, cachesetup.ACLFile)
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+	require.NoError(t, os.Symlink("/etc/passwd", p))
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "not a regular file")
+	assert.False(t, e.ran("docker run"))
+}
+
+func existing(e *env, status, image string) {
+	e.fake.On("docker inspect -f {{.State.Status}}", system.Result{Stdout: []byte(status + "\n")}, nil).
+		On("docker inspect -f {{.Config.Image}}", system.Result{Stdout: []byte(image + "\n")}, nil)
+}
+
+func TestEnsure_RunningUnchanged(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.ensure()
+	require.NoError(t, err)
+	existing(e, "running", cachesetup.Image)
+	before := len(e.fake.Lines())
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.False(t, changed)
+	for _, l := range e.fake.Lines()[before:] {
+		assert.NotContains(t, l, "docker run")
+		assert.NotContains(t, l, "docker restart")
+		assert.NotContains(t, l, "docker rm")
+	}
+}
+
+func TestEnsure_PortChangeRestarts(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.ensure()
+	require.NoError(t, err)
+	existing(e, "running", cachesetup.Image)
+	c := testConfig()
+	c.Port = 7000
+	changed, err := cachesetup.Ensure(context.Background(), e.fake, e.files, c, adminPw)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.True(t, e.ran("docker restart basalith-valkey"))
+	assert.Contains(t, e.read(cachesetup.ConfPath), "tls-port 7000")
+}
+
+func TestEnsure_NewImageRecreates(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.ensure()
+	require.NoError(t, err)
+	existing(e, "running", "valkey/valkey:9.0.0@sha256:"+strings.Repeat("0", 64))
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.True(t, changed)
+	lines := e.fake.Lines()
+	var stop, rm, run int = -1, -1, -1
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "docker stop basalith-valkey"):
+			stop = i
+		case strings.HasPrefix(l, "docker rm basalith-valkey"):
+			rm = i
+		case strings.HasPrefix(l, "docker run") && i > 1:
+			run = i
+		}
+	}
+	assert.True(t, stop >= 0 && rm > stop && run > rm, lines)
+}
+
+func TestEnsure_StoppedContainerStarts(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.ensure()
+	require.NoError(t, err)
+	existing(e, "exited", cachesetup.Image)
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.True(t, e.ran("docker start basalith-valkey"))
+}
+
+func TestEnsure_WaitsForTheSocket(t *testing.T) {
+	e := newEnv(t)
+	e.dialErrs = []error{errors.New("dial unix /run/basalith/valkey/valkey.sock: connect: no such file or directory"), nil}
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.Equal(t, 0, e.bootstrap)
+}
+
+func TestEnsure_SocketNeverComes(t *testing.T) {
+	e := newEnv(t)
+	e.dialErrs = []error{errors.New("connection refused"), errors.New("connection refused"), errors.New("connection refused"),
+		errors.New("connection refused"), errors.New("connection refused"), errors.New("connection refused")}
+	for i := 0; i < 100; i++ {
+		e.dialErrs = append(e.dialErrs, errors.New("connection refused"))
+	}
+	e.fake.On("docker logs", system.Result{Stderr: []byte("Fatal error loading the ACL file: Permission denied")}, nil)
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.NotEmpty(t, se.Fix)
+	assert.NotContains(t, se.Cause+se.Fix, adminPw)
+}
+
+// The ACL file lost basalith-admin: default is on, so the installer sets the
+// admin up through the socket.
+func TestEnsure_BootstrapsMissingAdmin(t *testing.T) {
+	e := newEnv(t)
+	e.dialErrs = []error{errors.New("WRONGPASS invalid username-password pair or user is disabled."), nil}
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.Equal(t, 1, e.bootstrap)
+}
+
+func TestEnsure_WrongAdminPassword(t *testing.T) {
+	e := newEnv(t)
+	e.dialErrs = []error{errors.New("WRONGPASS invalid username-password pair or user is disabled.")}
+	t.Cleanup(cachesetup.SetBootstrap(func(context.Context, string, string) error {
+		return errors.New("NOAUTH Authentication required.")
+	}))
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "password")
+	assert.Contains(t, se.Fix, "BASALITH_VALKEY_ADMIN_PASSWORD")
+	assert.NotContains(t, se.Cause+se.Fix, adminPw)
+}
+
+func TestEnsure_RepairsDefaultUserOn(t *testing.T) {
+	e := newEnv(t)
+	e.admin.safe = []error{cache.ACLProblem("the Valkey default user is on"), nil}
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.Equal(t, 1, e.admin.repairs)
+}
+
+func TestEnsure_UnsafeButNotRepairable(t *testing.T) {
+	e := newEnv(t)
+	e.admin.safe = []error{errors.New("Valkey maxmemory is 0")}
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "maxmemory")
+	assert.Equal(t, 0, e.admin.repairs)
+}
+
+func TestEnsure_StillUnsafeAfterRepair(t *testing.T) {
+	e := newEnv(t)
+	e.admin.safe = []error{cache.ACLProblem("the Valkey default user is on")}
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, 1, e.admin.repairs)
+}
+
+func TestEnsure_RefusesRoot(t *testing.T) {
+	e := newEnv(t)
+	t.Cleanup(cachesetup.SetLookup(func(string, string) (int, int, error) { return 0, 991, nil }))
+	_, err := e.ensure()
+	require.Error(t, err)
+	assert.False(t, e.ran("docker run"))
+}
+
+func TestEnsure_InvalidConfig(t *testing.T) {
+	e := newEnv(t)
+	c := testConfig()
+	c.Port = 0
+	_, err := cachesetup.Ensure(context.Background(), e.fake, e.files, c, adminPw)
+	require.Error(t, err)
+	assert.Empty(t, e.fake.Lines())
+}
+
+func TestRemove(t *testing.T) {
+	f := systemtest.New(t).On("docker rm", system.Result{}, nil)
+	require.NoError(t, cachesetup.Remove(context.Background(), f))
+	assert.Equal(t, []string{"docker rm -f basalith-valkey"}, f.Lines())
+
+	f = systemtest.New(t).On("docker rm", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "Error response from daemon: No such container: basalith-valkey"})
+	assert.NoError(t, cachesetup.Remove(context.Background(), f))
+
+	f = systemtest.New(t).On("docker rm", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "permission denied"})
+	assert.Error(t, cachesetup.Remove(context.Background(), f))
+}
