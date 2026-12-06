@@ -25,6 +25,9 @@ const RESTART_CMD = "sudo systemctl restart basalith-console";
 const INTERRUPTED = `The change stopped before the end: look at "${LOG_CMD}"`;
 const DONE_SHOWN_MS = 24 * 3600_000;
 const STEP_HEAD = "m-0 text-[14px] font-medium";
+// Valkey serves the new certificate right away: the REDIS_CA an application
+// kept no longer matches it, and its REDIS_URL names the IP address.
+const CACHE_NOTE = "Applications using a cache stop reaching it until you update them: copy the new REDIS_URL from Connect, and remove REDIS_CA.";
 
 const ISSUER: Record<CertMode, string> = {
   letsencrypt: "Let's Encrypt",
@@ -192,6 +195,8 @@ export default function Domain() {
   const [notice, setNotice] = useState<string | null>(null);
   // The request followed by this page reached its end.
   const [followed, setFollowed] = useState<string | null>(null);
+  // The cache module is on (read with the page, never polled).
+  const [cacheOn, setCacheOn] = useState(false);
   const busyRef = useRef(false);
 
   const domain = normalize(input);
@@ -310,7 +315,7 @@ export default function Domain() {
   const target = wait?.domain || domain;
 
   return (
-    <ServerFrame title="Domain and certificate">
+    <ServerFrame title="Domain and certificate" onServer={(s) => setCacheOn(s.cache != null)}>
       <div className="flex flex-col gap-5">
         {err && !wait && <p className="m-0 text-t2">{`Could not read: ${err}`}</p>}
         <div role="status" className="flex flex-col gap-3 empty:absolute">
@@ -324,6 +329,7 @@ export default function Domain() {
                 </div>
               )}
               <p className="m-0">Applications still using the IP address keep working (encrypted, not verified). Update their URLs to verify the server.</p>
+              {cacheOn && <p className="mt-1 mb-0 text-t1">{CACHE_NOTE}</p>}
               <Link to="/" className={buttonClass({ variant: "link", className: "mt-1.5 font-medium text-t1" })}>Get the new connection URLs</Link>
             </Callout>
           )}
@@ -371,7 +377,10 @@ export default function Domain() {
                   <p className="m-0 text-t2">
                     Basalith asks Let's Encrypt for a certificate (port 80 must be open), then PgBouncer switches to it without cutting connections. The console restarts at the end.
                   </p>
-                  <Callout tone="info" className="mt-3">{data.pinnedNote}</Callout>
+                  <Callout tone="info" className="mt-3">
+                    {data.pinnedNote}
+                    {cacheOn && <p className="mt-1 mb-0">{CACHE_NOTE}</p>}
+                  </Callout>
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     <Button type="submit" variant="primary" disabled={!checked?.ok || busy || domain !== check?.domain}>
                       Get the certificate

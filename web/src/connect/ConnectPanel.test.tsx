@@ -566,3 +566,106 @@ describe("ConnectPanel, self-signed server without a readable certificate", () =
     expect(screen.queryByText(/sslrootcert/)).not.toBeInTheDocument();
   });
 });
+
+describe("ConnectPanel, cache", () => {
+  const CACHE_PW = "Vk9cachePw31xQ";
+  const PEM = "-----BEGIN CERTIFICATE-----\nMIIBcache\n-----END CERTIFICATE-----\n";
+  const cacheNoPw = { url: `rediss://monapp:PASSWORD@${HOST}:6380`, keyPrefix: "monapp:", passwordShown: false };
+  const cacheWithPw = { url: `rediss://monapp:${CACHE_PW}@${HOST}:6380`, keyPrefix: "monapp:", passwordShown: true };
+
+  function serve(server: object, connection: Connection = { ...noPw, cache: cacheNoPw }) {
+    const f = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/server")) return json(server);
+      if (u.endsWith("/connection")) return json(connection);
+      throw new Error(`unexpected ${u}`);
+    });
+    vi.stubGlobal("fetch", f);
+    return f;
+  }
+
+  it("with a domain: REDIS_URL, the prefix line, ioredis and the rate limiter, the Edge note; no REDIS_CA", async () => {
+    serve({ vercelRegion: "", certificate: { mode: "letsencrypt", notAfter: null } });
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    setClipboard({ writeText });
+    open();
+    const section = await screen.findByRole("region", { name: /^Cache/ });
+    const url = within(section).getByRole("group", { name: "REDIS_URL" });
+    expect(url.textContent).toContain(`rediss://monapp:PASSWORD@${HOST}:6380`);
+    expect(section.textContent).toContain("Your keys start with monapp:; without the prefix, Valkey refuses the write.");
+    expect(section.textContent).toContain("the cache password you received when the cache was added");
+    expect(section.textContent).toContain("Not from the Edge runtime");
+    expect(section.textContent).toContain('keyPrefix: "monapp:rl"');
+    expect(within(section).queryByRole("group", { name: "REDIS_CA" })).not.toBeInTheDocument();
+    const files = within(section).getByRole("tablist", { name: "Cache files" });
+    expect(within(files).getAllByRole("tab").map((t) => t.textContent)).toEqual(["lib/redis.ts", "lib/rate-limit.ts"]);
+    const code = () => within(section).getByRole("tabpanel").textContent ?? "";
+    expect(code()).toContain('keyPrefix: "monapp:"');
+    expect(code()).toContain("enableReadyCheck: false");
+    expect(code()).not.toContain("REDIS_CA");
+    await user.click(within(files).getByRole("tab", { name: "lib/rate-limit.ts" }));
+    expect(code()).toContain("RateLimiterRedis");
+    // One .env for everything.
+    await user.click(screen.getByRole("button", { name: "Copy all in .env format" }));
+    expect(writeText).toHaveBeenLastCalledWith(`DATABASE_URL="${noPw.databaseUrl}"\nDIRECT_URL="${noPw.directUrl}"\nREDIS_URL="${cacheNoPw.url}"`);
+  });
+
+  it("without a cache: no Cache section", async () => {
+    serve({ vercelRegion: "" }, noPw);
+    open();
+    await screen.findByRole("group", { name: "DATABASE_URL" });
+    expect(screen.queryByRole("region", { name: /^Cache/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy both in .env format" })).toBeInTheDocument();
+  });
+
+  // The certificate changes (new self-signed certificate, or a domain): the
+  // REDIS_CA kept by the applications no longer matches.
+  it("self-signed: REDIS_CA, the fingerprint it belongs to, update it when the certificate changes", async () => {
+    serve(
+      { vercelRegion: "", certificate: { mode: "selfsigned", notAfter: null, fingerprint: "AB:CD:EF" } },
+      { ...noPw, cache: { ...cacheNoPw, ca: PEM } },
+    );
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    setClipboard({ writeText });
+    open();
+    const section = await screen.findByRole("region", { name: /^Cache/ });
+    const ca = within(section).getByRole("group", { name: "REDIS_CA" });
+    expect(ca.textContent).toContain("-----BEGIN CERTIFICATE-----");
+    await user.click(within(ca).getByRole("button", { name: "Copy the value" }));
+    expect(writeText).toHaveBeenLastCalledWith(PEM);
+    expect(section.textContent).toContain("REDIS_CA is the certificate with fingerprint AB:CD:EF.");
+    expect(section.textContent).toContain("When the server certificate changes, update REDIS_CA in your applications");
+    expect(within(section).getByRole("tabpanel").textContent).toContain("tls: { ca: process.env.REDIS_CA },");
+    expect(section.textContent).not.toContain("rejectUnauthorized");
+  });
+
+  it("cache just added: read the URLs, cache password masked then shown, confirmation on close", async () => {
+    const f = serve({ vercelRegion: "" }, noPw);
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<MemoryRouter><ConnectPanel name="monapp" connection={null} cache={cacheWithPw} onClose={onClose} /></MemoryRouter>);
+    const section = await screen.findByRole("region", { name: /^Cache/ });
+    expect(calls(f, "/connection")).toBe(1);
+    expect(screen.getByText("The cache password is shown only once: copy REDIS_URL now.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(CACHE_PW);
+    // The Postgres URLs keep PASSWORD and their note.
+    expect(screen.getByRole("group", { name: "DATABASE_URL" }).textContent).toContain("PASSWORD");
+    expect(section.textContent).not.toContain("the cache password you received");
+    await user.click(screen.getByRole("button", { name: "Show the password" }));
+    expect(within(section).getByRole("group", { name: "REDIS_URL" }).textContent).toContain(CACHE_PW);
+    await user.click(screen.getByRole("button", { name: "I've copied it" }));
+    expect(screen.getByText(/Did you copy it/)).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(f.mock.calls.some((c) => String(c[0]).includes(CACHE_PW))).toBe(false);
+  });
+
+  it("no styles.css class and no colored stroke in the Cache section", async () => {
+    serve({ vercelRegion: "", certificate: { mode: "selfsigned", notAfter: null, fingerprint: "AB:CD" } }, { ...noPw, cache: { ...cacheNoPw, ca: PEM } });
+    open();
+    const section = await screen.findByRole("region", { name: /^Cache/ });
+    expect(await legacyClasses(section)).toEqual([]);
+    for (const el of section.querySelectorAll("*")) expect(strokeOffenders(el.getAttribute("class") ?? "")).toEqual([]);
+  });
+});

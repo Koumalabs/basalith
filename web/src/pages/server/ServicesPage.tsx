@@ -1,4 +1,7 @@
+import { useState } from "react";
+import type { ServerCache } from "../../api-types";
 import { Label } from "../../ui";
+import CacheCard from "./CacheCard";
 import Card from "./Card";
 import InventoryReading from "./InventoryReading";
 import ServerFrame from "./ServerFrame";
@@ -7,11 +10,12 @@ import { grouped } from "./services";
 import { useInventory } from "./useInventory";
 
 // Server Services page: the grouped list of services; a click on a row
-// reads its log.
+// reads its log. With the cache module, the Valkey measures under the list.
 export default function ServicesPage() {
   const inv = useInventory();
+  const [cache, setCache] = useState<ServerCache | null>(null);
   return (
-    <ServerFrame title="Services">
+    <ServerFrame title="Services" onServer={(s) => setCache(s.cache ?? null)}>
       <InventoryReading inv={inv}>
         {(snap, now) => (
           <Card id="srv-svcs" title="Services" aside="click for the log">
@@ -26,6 +30,7 @@ export default function ServicesPage() {
           </Card>
         )}
       </InventoryReading>
+      {cache && <div className="mt-5"><CacheCard cache={cache} /></div>}
     </ServerFrame>
   );
 }

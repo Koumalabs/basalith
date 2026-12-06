@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ChevronRight, DatabaseZap, Plug, SquareTerminal, Table2 } from "lucide-react";
+import { ChevronRight, DatabaseZap, MemoryStick, Plug, SquareTerminal, Table2 } from "lucide-react";
 import type { Project } from "../../api-types";
 import Sparkline, { activityLabel } from "../../charts/Sparkline";
 import { formatAgo, formatNumber, formatSize, isBackupStale } from "../../format";
@@ -20,6 +20,19 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <Label>{label}</Label>
       <div className="mt-px text-[13.5px] tabular-nums [overflow-wrap:anywhere]">{children}</div>
     </div>
+  );
+}
+
+// The database has a Valkey cache: a small icon after its name, named for
+// screen readers. Valkey unreachable: "unknown", never "no cache".
+export function CacheMark({ project: p }: { project: Project }) {
+  if (!p.cache && !p.cacheUnknown) return null;
+  const label = p.cacheUnknown ? "Cache unknown: Valkey did not answer" : "Valkey cache";
+  return (
+    <span role="img" aria-label={label} title={label} className={cn("inline-flex shrink-0 items-center gap-px", p.cacheUnknown ? "text-t3" : "text-t2")}>
+      <MemoryStick size={14} strokeWidth={1.6} aria-hidden="true" />
+      {p.cacheUnknown && <span aria-hidden="true" className="text-[11px] leading-none">?</span>}
+    </span>
   );
 }
 
@@ -50,6 +63,7 @@ export function BaseCard({ project: p, activity, maxConnections, backupsOff, now
         <Link id={id} to={`/projects/${enc}`} className="min-w-0 font-mono text-[14.5px] font-medium text-t1 no-underline [overflow-wrap:anywhere] hover:underline hover:underline-offset-[3px]">
           {p.name}
         </Link>
+        <CacheMark project={p} />
         <Pill tone={tone} className="ml-auto shrink-0">{p.status === "healthy" ? "Healthy" : causeLabel(p.statusCause)}</Pill>
       </div>
       <p className={cn("mt-1 mb-0 min-h-[19px] text-[12.5px]", p.statusReason ? "text-t2" : "text-t3")}>{p.statusReason || "Nothing to report."}</p>

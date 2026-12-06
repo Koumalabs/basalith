@@ -4,8 +4,8 @@
 import { useId, useState } from "react";
 import { ChevronDown, Download, Info } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import type { CertMode, Connection } from "../api-types";
-import { envFile, ormGuide, withClientParams } from "../snippets";
+import type { CacheConnection, CertMode, Connection } from "../api-types";
+import { cacheSnippet, envFile, nodeRedisLimiterPrefix, ormGuide, rateLimitSnippet, withClientParams } from "../snippets";
 import type { Orm } from "../snippets";
 import { Button, Label, Tabs, Tag, buttonClass, cn } from "../ui";
 import { Code, CopyButton } from "./Code";
@@ -112,12 +112,18 @@ export function ConnVariables({ connection, shown, onToggleShown, certMode = "",
   const mask = masked(connection, shown);
   const databaseUrl = withClientParams(connection.databaseUrl, tool, "database", certMode);
   const directUrl = withClientParams(connection.directUrl, tool, "direct", certMode);
+  // With a cache, the .env carries REDIS_URL (and REDIS_CA) too: one paste.
+  const cache = connection.cache;
   return (
     <>
       <Variable name="DATABASE_URL" tag={`your app · ${connection.mode === "session" ? "session" : "transaction"} mode`} url={databaseUrl} mask={mask} />
       <Variable name="DIRECT_URL" tag="migrations · session mode" url={directUrl} mask={mask} />
       <div className="mt-1 flex flex-wrap gap-2">
-        <CopyButton text={envFile(databaseUrl, directUrl)} label="Copy both in .env format" size="md" />
+        <CopyButton
+          text={envFile(databaseUrl, directUrl, cache)}
+          label={cache ? "Copy all in .env format" : "Copy both in .env format"}
+          size="md"
+        />
         {onToggleShown && connection.passwordShown && (
           <Button onClick={onToggleShown}>
             {shown ? "Hide the password" : "Show the password"}
@@ -151,6 +157,108 @@ export function ServerCertificate({ certMode, fingerprint }: { certMode: CertMod
         <CopyButton text={fingerprint} label="Copy the fingerprint" />
       </div>
     </div>
+  );
+}
+
+// The served certificate (PEM, public) to give the cache client as REDIS_CA,
+// and the fingerprint it belongs to: an application keeps the REDIS_CA it was
+// given, so a new self-signed certificate means a new REDIS_CA.
+function CaVariable({ pem, fingerprint }: { pem: string; fingerprint?: string }) {
+  return (
+    <>
+      <div className="mb-1.5 rounded-md border border-line-2" role="group" aria-label="REDIS_CA">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-t-md border-b border-line bg-bg-alt px-3.5 py-2.5">
+          <b className="font-mono font-semibold">REDIS_CA</b>
+          <Tag>server certificate</Tag>
+          <span className="ml-auto flex gap-1.5">
+            <CopyButton text="REDIS_CA" label="Copy the name" />
+            <CopyButton text={pem} label="Copy the value" />
+          </span>
+        </div>
+        <pre
+          tabIndex={0}
+          aria-label="Server certificate (PEM)"
+          className="m-0 max-h-[96px] overflow-auto px-3.5 py-3 font-mono text-[11.5px] leading-[1.5] text-t2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+        >
+          {pem.trim()}
+        </pre>
+      </div>
+      <p className={cn(NOTE, "mb-3")}>
+        {fingerprint
+          ? <>REDIS_CA is the certificate with fingerprint <span className="font-mono text-[12px] break-all">{fingerprint}</span>. </>
+          : "REDIS_CA is the certificate this server uses now. "}
+        <b>When the server certificate changes, update REDIS_CA in your applications</b>: until then, they cannot reach
+        the cache.
+      </p>
+    </>
+  );
+}
+
+const CACHE_FILES = ["lib/redis.ts", "lib/rate-limit.ts"] as const;
+
+// "Cache" section, under the Postgres URLs, when the database has one:
+// REDIS_URL, REDIS_CA on a self-signed server, the key prefix, the ioredis
+// client and the rate limiter. `note`: what to say when the URL holds
+// PASSWORD (the panel leads to the Settings).
+export function CacheSection({ cache, shown, certMode = "", fingerprint, note }: {
+  cache: CacheConnection;
+  shown: boolean;
+  certMode?: CertMode;
+  fingerprint?: string;
+  note?: ReactNode;
+}) {
+  const uid = useId();
+  const [file, setFile] = useState(0);
+  const code = file === 0 ? cacheSnippet(cache.keyPrefix, certMode) : rateLimitSnippet(cache.keyPrefix);
+  const mask = cache.passwordShown && !shown;
+  return (
+    <section aria-labelledby={`${uid}-h`} data-cache-section="" className="mt-[22px] border-t border-line pt-3.5">
+      <div className="mb-2 flex items-center gap-2.5">
+        <h3 id={`${uid}-h`} className="m-0 text-[14px] font-semibold">Cache</h3>
+        <Tag>Valkey</Tag>
+      </div>
+      <Variable name="REDIS_URL" tag="your app · TLS" url={cache.url} mask={mask} />
+      {!cache.passwordShown && note && <p className={cn(NOTE, "-mt-1.5 mb-3")}>{note}</p>}
+      {cache.ca && <CaVariable pem={cache.ca} fingerprint={fingerprint} />}
+      <div className={cn(CMD, "mb-0")}>
+        <span className="min-w-0">
+          <span className="text-t2">Key prefix</span>{" "}
+          <span className="font-mono">{cache.keyPrefix}</span>
+        </span>
+        <CopyButton text={cache.keyPrefix} label="Copy the prefix" />
+      </div>
+      <p className={NOTE}>
+        Your keys start with <span className="font-mono text-t1">{cache.keyPrefix}</span>; without the prefix, Valkey refuses the write.
+      </p>
+
+      <Label className="mt-[22px] mb-2">Connect with ioredis</Label>
+      <div className={CMD}>
+        <span className="font-mono">npm install ioredis rate-limiter-flexible</span>
+        <CopyButton text="npm install ioredis rate-limiter-flexible" />
+      </div>
+      <div className="overflow-hidden rounded-md border border-line-2 bg-bg-alt">
+        <Tabs
+          aria-label="Cache files"
+          className="flex-wrap border-b border-line px-1.5 py-1.5 font-mono text-[12px]"
+          items={CACHE_FILES.map((f, i) => ({ id: String(i), label: f }))}
+          value={String(file)}
+          onChange={(id) => setFile(Number(id))}
+          idPrefix={`${uid}-f`}
+          controls={`${uid}-fp`}
+        />
+        <div role="tabpanel" id={`${uid}-fp`} aria-labelledby={`${uid}-f-${file}`}>
+          <Code code={code} lang="ts" className="rounded-none border-0" />
+        </div>
+      </div>
+      <p className={NOTE}>
+        With node-redis, which has no prefix option, write <span className="font-mono">{cache.keyPrefix}</span> at the
+        start of each key, and give the rate limiter <span className="font-mono">{`keyPrefix: "${nodeRedisLimiterPrefix(cache.keyPrefix)}"`}</span>.
+      </p>
+      <p className={NOTE}>
+        <b>Not from the Edge runtime</b>: it cannot open a TCP connection. Use the cache from Node.js code: route
+        handlers, server actions, <span className="font-mono">proxy.ts</span>.
+      </p>
+    </section>
   );
 }
 

@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Braces, Database, Ellipsis, Layers, Triangle, Waypoints } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, ApiError } from "../api";
-import type { CertMode, Connection, ServerInfo } from "../api-types";
+import type { CacheConnection, CertMode, Connection, ServerInfo } from "../api-types";
 import NoDomainNotice from "../layout/NoDomainNotice";
 import { VERCEL_REGIONS } from "../regions";
 import type { Orm } from "../snippets";
 import { Button, Callout, Label, PageError, Radio, Sheet, buttonClass, cn } from "../ui";
-import { arrowNav, ConnVariables, DirectView, NOTE, OrmGuideView, ServerCertificate, TransactionLimits } from "./parts";
+import { arrowNav, CacheSection, ConnVariables, DirectView, NOTE, OrmGuideView, ServerCertificate, TransactionLimits } from "./parts";
 import { connParams } from "./url";
 
 type View = "vars" | "orm" | "direct";
@@ -72,27 +72,33 @@ function ChoiceRows<T extends string>({ id, label, name, options, value, onChang
   );
 }
 
+export type SettingsSection = "password" | "cache";
+
 // "Regenerate it in Settings": a button when the panel knows how to lead there.
-function SettingsLink({ onSettings }: { onSettings?: () => void }) {
+function SettingsLink({ onSettings, section = "password" }: { onSettings?: (section: SettingsSection) => void; section?: SettingsSection }) {
   if (!onSettings) return <b>Regenerate it in Settings</b>;
   return (
-    <button type="button" className={buttonClass({ variant: "link", className: "font-medium text-t1" })} onClick={onSettings}>
+    <button type="button" className={buttonClass({ variant: "link", className: "font-medium text-t1" })} onClick={() => onSettings(section)}>
       Regenerate it in Settings
     </button>
   );
 }
 
-export default function ConnectPanel({ name, connection, onClose, onSettings }: {
+export default function ConnectPanel({ name, connection, cache = null, onClose, onSettings }: {
   name: string;
   connection: Connection | null;
+  // Cache connection received on its add or regeneration (password in
+  // clear, shown once): it replaces the one read with the Postgres URLs.
+  cache?: CacheConnection | null;
   onClose: () => void;
-  // Closes the panel and leads to the "Password" section of the Settings.
-  onSettings?: () => void;
+  // Closes the panel and leads to a section of the Settings ("Password" or "Cache").
+  onSettings?: (section: SettingsSection) => void;
 }) {
   const uid = useId();
   // Panel content: the Sheet holds the panel, found from here.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [conn, setConn] = useState<Connection | null>(connection);
+  const [read, setConn] = useState<Connection | null>(connection);
+  const conn = read && cache ? { ...read, cache } : read;
   const [loadError, setLoadError] = useState("");
   const [region, setRegion] = useState("");
   const [certMode, setCertMode] = useState<CertMode>("");
@@ -136,7 +142,10 @@ export default function ConnectPanel({ name, connection, onClose, onSettings }: 
     return () => ctl.abort();
   }, [name, given]);
 
-  const withPw = conn?.passwordShown === true;
+  // The Postgres password, the cache password, or neither, is on screen.
+  const pgPw = conn?.passwordShown === true;
+  const cachePw = conn?.cache?.passwordShown === true;
+  const withPw = pgPw || cachePw;
 
   // Control that asked for the close: it takes the focus back if cancelled.
   const closerRef = useRef<Element | null>(null);
@@ -192,6 +201,14 @@ export default function ConnectPanel({ name, connection, onClose, onSettings }: 
 
   const title = `Connect ${name} to your project`;
 
+  // A cache just added or regenerated: its section comes into view once the
+  // URLs are read (the panel keeps the focus).
+  const cacheRef = useRef<HTMLDivElement>(null);
+  const toCache = cache !== null && read !== null;
+  useEffect(() => {
+    if (toCache) cacheRef.current?.scrollIntoView?.({ block: "start" });
+  }, [toCache]);
+
   function body() {
     if (!conn) {
       return loadError
@@ -237,7 +254,7 @@ export default function ConnectPanel({ name, connection, onClose, onSettings }: 
               )}
               {/* The show/hide button is in the panel banner. */}
               <ConnVariables connection={conn} shown={shown} certMode={certMode} tool={tool} />
-              {!withPw && (
+              {!pgPw && (
                 <p className={NOTE}>
                   <span className="u-pw">PASSWORD</span>: replace it with the password you received on creation.
                   Lost it? <SettingsLink onSettings={onSettings} />.
@@ -269,6 +286,20 @@ export default function ConnectPanel({ name, connection, onClose, onSettings }: 
           {view === "direct" && <DirectView connection={conn} shown={shown} />}
           <ServerCertificate certMode={certMode} fingerprint={fingerprint} />
         </div>
+        {conn.cache && (
+          <div ref={cacheRef}>
+            <CacheSection
+              cache={conn.cache}
+              shown={shown}
+              certMode={certMode}
+              fingerprint={fingerprint}
+              note={<>
+                <span className="u-pw">PASSWORD</span>: the cache password you received when the cache was added.
+                Lost it? <SettingsLink onSettings={onSettings} section="cache" />.
+              </>}
+            />
+          </div>
+        )}
       </>
     );
   }
@@ -307,7 +338,7 @@ export default function ConnectPanel({ name, connection, onClose, onSettings }: 
               </Button>
             )}
           >
-            The password is shown only once: copy both variables now.
+            {pgPw ? "The password is shown only once: copy both variables now." : "The cache password is shown only once: copy REDIS_URL now."}
           </Callout>
         )}
         {body()}

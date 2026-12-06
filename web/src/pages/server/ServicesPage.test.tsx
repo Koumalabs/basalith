@@ -127,4 +127,53 @@ describe("ServicesPage", () => {
     await screen.findByText("database system is ready");
     expect(await legacyClasses(container)).toEqual([]);
   });
+  describe("cache", () => {
+    const MB = 1024 * 1024;
+    const withCache = (c: object | null) => ({ postgresVersion: "17.2", cache: c });
+
+    it("module on: memory used of the limit with its bar, clients, evicted keys; one read of /server", async () => {
+      srv.server = withCache({ enabled: true, port: 6380, usedBytes: 42 * MB, maxBytes: 400 * MB, evictedKeys: 1234, clients: 12 });
+      const f = mockFetch(srv);
+      renderPage();
+      const card = await screen.findByRole("region", { name: "Cache (Valkey)" });
+      expect(card.textContent).toContain("port 6380");
+      expect(card.textContent).toContain("42 MB");
+      expect(card.textContent).toContain("400 MB");
+      const bar = within(card).getByRole("progressbar", { name: "Memory used" });
+      expect(bar).toHaveAttribute("aria-valuenow", String(42 * MB));
+      expect(bar).toHaveAttribute("aria-valuemax", String(400 * MB));
+      expect(card.textContent).toContain("12");
+      expect(card.textContent).toContain("1,234");
+      expect(card.textContent).toContain("since Valkey last started");
+      expect(urls(f).filter((u) => u === "/api/v1/server")).toHaveLength(1);
+    });
+
+    it("a reading taken as Valkey restarted (zeros): no bar, no NaN", async () => {
+      srv.server = withCache({ enabled: true, port: 6380, usedBytes: 0, maxBytes: 0, evictedKeys: 0, clients: 0 });
+      mockFetch(srv);
+      renderPage();
+      const card = await screen.findByRole("region", { name: "Cache (Valkey)" });
+      expect(within(card).queryByRole("progressbar")).toBeNull();
+      expect(card.textContent).not.toMatch(/NaN|Infinity|undefined/);
+      expect(card.textContent).toContain("0 B");
+    });
+
+    it("no recent reading: says so, no numbers", async () => {
+      srv.server = withCache({ enabled: true, port: 6380, usedBytes: null, maxBytes: null, evictedKeys: null, clients: null });
+      mockFetch(srv);
+      renderPage();
+      const card = await screen.findByRole("region", { name: "Cache (Valkey)" });
+      expect(card.textContent).toContain("No recent reading of Valkey");
+      expect(within(card).queryByRole("progressbar")).toBeNull();
+      expect(card.textContent).not.toMatch(/NaN|null/);
+    });
+
+    it("module off: no cache card", async () => {
+      srv.server = withCache(null);
+      mockFetch(srv);
+      renderPage();
+      await screen.findByRole("region", { name: "Services" });
+      expect(screen.queryByRole("region", { name: "Cache (Valkey)" })).toBeNull();
+    });
+  });
 });

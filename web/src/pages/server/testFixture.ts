@@ -67,6 +67,8 @@ export type FakeServer = {
   inventoryStatus: number;
   // Status of the log reads (200: the log from `logs`).
   logStatus: number;
+  // Body of GET /api/v1/server (default: the Postgres version alone).
+  server?: object;
 };
 
 export function fakeServer(): FakeServer {
@@ -76,7 +78,7 @@ export function fakeServer(): FakeServer {
 export function mockFetch(s: FakeServer) {
   const f = vi.fn(async (url: string) => {
     const u = String(url);
-    if (u === "/api/v1/server") return json({ postgresVersion: "17.2" });
+    if (u === "/api/v1/server") return json(s.server ?? { postgresVersion: "17.2" });
     if (u === "/api/v1/server/updates") return json({ state: null, attempts: [], auto: true, network: true, hour: "04:00" });
     if (u === "/api/v1/server/alerts") return json({ watch: false, channels: [], last: null, tests: {}, pending: null, viewUnreadable: false });
     if (s.inventoryStatus !== 200) return json({ error: { code: "not_found", message: "No inventory yet" } }, s.inventoryStatus);

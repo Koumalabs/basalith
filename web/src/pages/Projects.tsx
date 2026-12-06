@@ -12,7 +12,7 @@ import { useVisiblePoll } from "../useVisiblePoll";
 import { usePublishServerStatus } from "../layout/serverStatus";
 import NoDomainNotice from "../layout/NoDomainNotice";
 import { filterByName, sortByActivity, sortByConcern } from "./projects/rank";
-import { BaseCard, NewBaseCard } from "./projects/BaseCard";
+import { BaseCard, CacheMark, NewBaseCard } from "./projects/BaseCard";
 import { headerLine, homeSentence } from "./projects/sentence";
 import { Button, Callout, Dot, Empty, IconTile, Input, Label, PageError, Pill, Segmented, Table, Td, Th, buttonClass } from "../ui";
 
@@ -259,6 +259,7 @@ export default function Projects() {
                             >
                               {p.name}
                             </Link>
+                            <CacheMark project={p} />
                             <span title={p.statusReason || undefined}>
                               <Pill tone={TONE[p.status]}>{STATE_TEXT[p.status]}</Pill>
                             </span>

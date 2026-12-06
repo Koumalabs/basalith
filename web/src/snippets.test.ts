@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { envFile, ormGuide, withClientParams } from "./snippets";
+import { cacheSnippet, envFile, ormGuide, rateLimitSnippet, withClientParams } from "./snippets";
 import { VERCEL_REGIONS } from "./regions";
 
 describe("regions", () => {
@@ -69,6 +69,51 @@ describe("withClientParams", () => {
     const u = "postgresql://app:pw@db.exemple.fr:6432/app?sslmode=verify-full";
     for (const m of ["letsencrypt", "provided", "none", ""] as const) {
       for (const t of tools) expect(withClientParams(u, t, "database", m)).toBe(u);
+    }
+  });
+});
+
+describe("cache", () => {
+  const url = "rediss://myapp:pw@vps-prod.exemple.fr:6380";
+  const ca = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+
+  it("envFile with a cache adds REDIS_URL, quoted like the others", () => {
+    const env = envFile("a", "b", { url });
+    expect(env).toBe(`DATABASE_URL="a"\nDIRECT_URL="b"\nREDIS_URL="${url}"`);
+    expect(env).toContain('REDIS_URL="rediss://');
+    expect(env).not.toContain("REDIS_CA");
+  });
+  it("envFile in IP mode adds REDIS_CA, never rejectUnauthorized", () => {
+    const env = envFile("a", "b", { url, ca });
+    expect(env).toContain('REDIS_CA="-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"');
+    expect(env).not.toContain("rejectUnauthorized");
+  });
+  it("cacheSnippet: the ioredis options measured in Task 3", () => {
+    const code = cacheSnippet("myapp:", "letsencrypt");
+    expect(code).toContain('import Redis from "ioredis"');
+    expect(code).toContain("new Redis(process.env.REDIS_URL!, {");
+    expect(code).toContain('keyPrefix: "myapp:"');
+    expect(code).toContain("enableReadyCheck: false");
+    expect(code).not.toContain("REDIS_CA");
+  });
+  it("cacheSnippet on a self-signed server: tls.ca from REDIS_CA", () => {
+    const code = cacheSnippet("myapp:", "selfsigned");
+    expect(code).toContain("tls: { ca: process.env.REDIS_CA },");
+    expect(code.indexOf("keyPrefix")).toBeLessThan(code.indexOf("tls:"));
+    expect(code.indexOf("tls:")).toBeLessThan(code.indexOf("  enableReadyCheck: false,"));
+  });
+  it("rateLimitSnippet: rate-limiter-flexible on the ioredis client, prefix from ioredis", () => {
+    const code = rateLimitSnippet("myapp:");
+    expect(code).toContain('import { RateLimiterRedis } from "rate-limiter-flexible"');
+    expect(code).toContain('new RateLimiterRedis({ storeClient: redis, keyPrefix: "rl", points: 5, duration: 10 })');
+    expect(code).toContain("myapp:rl:");
+  });
+  it("no cache snippet holds a URL or turns off certificate checks", () => {
+    for (const m of ["letsencrypt", "provided", "selfsigned", "none", ""] as const) {
+      for (const code of [cacheSnippet("myapp:", m), rateLimitSnippet("myapp:")]) {
+        expect(code).not.toContain("rediss://");
+        expect(code).not.toContain("rejectUnauthorized");
+      }
     }
   });
 });

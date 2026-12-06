@@ -11,6 +11,22 @@ export type Project = {
   // Code of the cause of the state (slow, locks, connections, errors, server, backup); empty if healthy.
   statusCause: string;
   lastBackupAt: string | null;
+  // The database has a Valkey cache (false with the cache module off).
+  // cacheUnknown: Valkey did not answer, `cache` then says nothing.
+  cache?: boolean;
+  cacheUnknown?: boolean;
+};
+
+// The shared Valkey cache in GET /api/v1/server (cache module). The numbers
+// are null without a recent reading; a reading taken just after Valkey
+// restarted can be all zeros. evictedKeys counts from Valkey's last start.
+export type ServerCache = {
+  enabled: boolean;
+  port: number;
+  usedBytes: number | null;
+  maxBytes: number | null;
+  evictedKeys: number | null;
+  clients: number | null;
 };
 
 export type ServerInfo = {
@@ -31,6 +47,8 @@ export type ServerInfo = {
   // Server time minus UTC, in minutes (absent from older servers).
   utcOffsetMinutes?: number;
   certificate: { mode: CertMode; notAfter: string | null; fingerprint?: string };
+  // null: the cache module is off (absent from older servers: off too).
+  cache?: ServerCache | null;
 };
 
 export type ProjectBackups = {
@@ -50,6 +68,19 @@ export type Connection = {
   // Pool mode behind DATABASE_URL; absent: unknown (shown as transaction,
   // the default of Basalith).
   mode?: "transaction" | "session";
+  // The cache of the database, absent without one.
+  cache?: CacheConnection;
+};
+
+// REDIS_URL of a database, the prefix its keys must start with, and on a
+// self-signed server (IP mode) the served certificate for REDIS_CA. The
+// password is in the URL only right after an add or a regeneration
+// (passwordShown); otherwise the URL holds PASSWORD.
+export type CacheConnection = {
+  url: string;
+  keyPrefix: string;
+  passwordShown: boolean;
+  ca?: string;
 };
 
 export type CreatedProject = {

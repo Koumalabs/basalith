@@ -369,3 +369,109 @@ describe("New database, the password stays in the page", () => {
     window.history.replaceState(null, "", "/");
   });
 });
+
+describe("New database, cache", () => {
+  const CACHE_PW = "Vk9cachePw31xQ";
+  const cacheOn = { ...server, cache: { enabled: true, port: 6380, usedBytes: null, maxBytes: null, evictedKeys: null, clients: null } };
+  const cacheConn = { url: `rediss://monapp:${CACHE_PW}@db.exemple.fr:6380`, keyPrefix: "monapp:", passwordShown: true };
+  const WARNING = "The database is created, but its cache could not be added (Valkey did not answer). Add it from the console, or with sudo basalith project cache add monapp.";
+
+  it("module on: the box is offered, unticked; ticked, the creation asks for the cache", async () => {
+    const f = mockFetch(async () => json({ project: { name: "monapp" }, connection: { ...conn, cache: cacheConn } }, 201), cacheOn);
+    const user = userEvent.setup();
+    renderPage();
+    const box = await screen.findByRole("checkbox", { name: /Add a Valkey cache/ });
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+    await user.type(screen.getByLabelText("Database name"), "monapp");
+    await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create the database" }));
+    await screen.findByRole("heading", { level: 2, name: "monapp is ready" });
+    expect(JSON.parse(String(posts(f)[0][1]?.body))).toEqual({ name: "monapp", cache: true });
+    const section = screen.getByRole("region", { name: /^Cache/ });
+    expect(within(section).getByRole("group", { name: "REDIS_URL" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(CACHE_PW);
+    await user.click(screen.getByRole("button", { name: "Show the password" }));
+    expect(section.textContent).toContain(CACHE_PW);
+  });
+
+  it("module off: the box is disabled, with the command that turns the module on", async () => {
+    mockFetch(undefined, { ...server, cache: null });
+    renderPage();
+    const box = await screen.findByRole("checkbox", { name: /Add a Valkey cache/ });
+    await screen.findByText("sudo basalith module enable cache");
+    expect(box).toBeDisabled();
+    expect(screen.getByText(/The cache module is off/)).toBeInTheDocument();
+  });
+
+  it("a name Valkey keeps for itself: no Continue with the box ticked", async () => {
+    mockFetch(undefined, cacheOn);
+    const user = userEvent.setup();
+    renderPage();
+    const box = await screen.findByRole("checkbox", { name: /Add a Valkey cache/ });
+    await waitFor(() => expect(box).toBeEnabled());
+    await user.type(screen.getByLabelText("Database name"), "basalith_app");
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await user.click(box);
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByText(/cannot have a cache/)).toBeInTheDocument();
+  });
+
+  it("created without its cache: the warning and Retry, which adds the cache", async () => {
+    let cacheAnswer = json({ error: { code: "cache_unavailable", message: "The cache did not answer: try again in a few seconds." } }, 503);
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (init?.method === "POST" && u === "/api/v1/projects") return json({ project: { name: "monapp" }, connection: { ...conn, warning: WARNING } }, 201);
+      if (init?.method === "POST" && u === "/api/v1/projects/monapp/cache") return cacheAnswer;
+      if (u === "/api/v1/server") return json(cacheOn);
+      return json({});
+    });
+    vi.stubGlobal("fetch", f);
+    const user = userEvent.setup();
+    renderPage();
+    const box = await screen.findByRole("checkbox", { name: /Add a Valkey cache/ });
+    await waitFor(() => expect(box).toBeEnabled());
+    await user.type(screen.getByLabelText("Database name"), "monapp");
+    await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create the database" }));
+    await screen.findByRole("heading", { level: 2, name: "monapp is ready" });
+    expect(screen.getByText(WARNING)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Cache/ })).not.toBeInTheDocument();
+
+    // First retry fails: its message, Retry still there.
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/The cache did not answer/)).toBeInTheDocument();
+    cacheAnswer = json(cacheConn);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const section = await screen.findByRole("region", { name: /^Cache/ });
+    expect(within(section).getByRole("group", { name: "REDIS_URL" })).toBeInTheDocument();
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    const retries = f.mock.calls.filter((c) => String(c[0]) === "/api/v1/projects/monapp/cache");
+    expect(retries).toHaveLength(2);
+    expect(retries[0][1]?.method).toBe("POST");
+    expect(document.body.textContent).not.toContain(CACHE_PW);
+  });
+
+  it("the cache password is not in the address, the history or storage", async () => {
+    window.history.replaceState(null, "", "/new-database");
+    mockFetch(async () => json({ project: { name: "monapp" }, connection: { ...conn, cache: cacheConn } }, 201), cacheOn);
+    const user = userEvent.setup();
+    render(<BrowserRouter>{appRoutes}</BrowserRouter>);
+    const box = await screen.findByRole("checkbox", { name: /Add a Valkey cache/ });
+    await waitFor(() => expect(box).toBeEnabled());
+    await user.type(screen.getByLabelText("Database name"), "monapp");
+    await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create the database" }));
+    await screen.findByRole("region", { name: /^Cache/ });
+    await user.click(screen.getByRole("button", { name: "Show the password" }));
+    expect(document.body.textContent).toContain(CACHE_PW);
+    const stored = (s: Storage) => Array.from({ length: s.length }, (_, i) => `${s.key(i)}=${s.getItem(s.key(i)!)}`).join("\n");
+    for (const where of [window.location.href, JSON.stringify(window.history.state), stored(localStorage), stored(sessionStorage)])
+      expect(where).not.toContain(CACHE_PW);
+    window.history.replaceState(null, "", "/");
+  });
+});

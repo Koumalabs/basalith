@@ -1,10 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, useLocation, useMatch, useNavigate, useParams } from "react-router";
-import type { Connection } from "../api-types";
+import type { CacheConnection, Connection } from "../api-types";
 import ConnectPanel from "./ConnectPanel";
+import type { SettingsSection } from "./ConnectPanel";
 
-type ConnectApi = { openConnect: (connection?: Connection, name?: string) => void };
+type ConnectApi = {
+  openConnect: (connection?: Connection, name?: string) => void;
+  // Opens the panel of the current database with the cache connection
+  // received on its add or regeneration (password shown once).
+  openCache: (cache: CacheConnection) => void;
+};
 
 const ConnectContext = createContext<ConnectApi | null>(null);
 
@@ -17,7 +23,7 @@ export function useConnect(): ConnectApi {
   return api;
 }
 
-type Opened = { name: string; connection: Connection | null; seq: number };
+type Opened = { name: string; connection: Connection | null; cache: CacheConnection | null; seq: number };
 
 export function ConnectProvider({ children }: { children: ReactNode }) {
   const name = useMatch("/projects/:name/*")?.params.name;
@@ -39,15 +45,20 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     const target = named ?? name;
     if (!target) return;
     seq.current += 1;
-    setOpened({ name: target, connection: connection ?? null, seq: seq.current });
+    setOpened({ name: target, connection: connection ?? null, cache: null, seq: seq.current });
+  }, [name]);
+  const openCache = useCallback((cache: CacheConnection) => {
+    if (!name) return;
+    seq.current += 1;
+    setOpened({ name, connection: null, cache, seq: seq.current });
   }, [name]);
   const close = useCallback(() => setOpened(null), []);
-  // Leads to the "Password" section of the Settings (anchor, no secret);
-  // the page puts the focus there after the panel closes.
+  // Leads to the "Password" or "Cache" section of the Settings (anchor, no
+  // secret); the page puts the focus there after the panel closes.
   // Those of the panel's database, even when opened from the list.
-  const toSettings = useCallback((base: string) => {
+  const toSettings = useCallback((base: string, section: SettingsSection = "password") => {
     setOpened(null);
-    navigate(`/projects/${encodeURIComponent(base)}/settings#password`);
+    navigate(`/projects/${encodeURIComponent(base)}/settings#${section}`);
   }, [navigate]);
 
   // Arrival through the /connect route (`state.connect`): open, then
@@ -67,14 +78,21 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     navigate(location.pathname + location.search + location.hash, { replace: true, state: null });
   }, [name, location, navigate, openConnect]);
 
-  const api = useMemo(() => ({ openConnect }), [openConnect]);
+  const api = useMemo(() => ({ openConnect, openCache }), [openConnect, openCache]);
   return (
     <ConnectContext.Provider value={api}>
       {children}
       {/* Page of this database, or a page outside a database (project list…). */}
       {opened && (opened.name === name || name === undefined) && (
         // key: a new connection (regeneration) remounts the panel.
-        <ConnectPanel key={`${opened.name}:${opened.seq}`} name={opened.name} connection={opened.connection} onClose={close} onSettings={() => toSettings(opened.name)} />
+        <ConnectPanel
+          key={`${opened.name}:${opened.seq}`}
+          name={opened.name}
+          connection={opened.connection}
+          cache={opened.cache}
+          onClose={close}
+          onSettings={(section) => toSettings(opened.name, section)}
+        />
       )}
     </ConnectContext.Provider>
   );

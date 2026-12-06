@@ -25,6 +25,8 @@ type Fake = {
 };
 
 let srv: Fake;
+// Body of GET /api/v1/server.
+let serverBody: object;
 
 function ipView(over: Partial<DomainView> = {}): DomainView {
   return {
@@ -40,7 +42,7 @@ function result(over: Partial<DomainResult>): DomainResult {
 function serve() {
   const f = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
-    if (u === "/api/v1/server") return json({ postgresVersion: "17.2" });
+    if (u === "/api/v1/server") return json(serverBody);
     if (u === PATH && (!init?.method || init.method === "GET")) {
       if (srv.down) throw new TypeError("Failed to fetch");
       return json(srv.body);
@@ -71,6 +73,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   setVisibility("visible");
+  serverBody = { postgresVersion: "17.2" };
   srv = {
     body: ipView(), down: false, check: { ok: true, detail: `${DOMAIN} points to ${IP}`, fix: "" },
     post: () => json({ id: ID }, 202), posted: [], checked: [],
@@ -239,6 +242,34 @@ describe("Domain page: server without a domain", () => {
     expect(within(ok as HTMLElement).getByRole("link", { name: "Get the new connection URLs" })).toHaveAttribute("href", "/");
     expect(screen.queryByLabelText("Domain")).toBeNull();
     expect(screen.getByText("Let's Encrypt")).toBeInTheDocument();
+  });
+
+  // Valkey serves the new certificate at once: a REDIS_CA kept by an
+  // application no longer matches it, and REDIS_URL names the IP address.
+  it("with the cache module: before and after the change, REDIS_URL and REDIS_CA must be updated", async () => {
+    serverBody = { postgresVersion: "17.2", cache: { enabled: true, port: 6380, usedBytes: null, maxBytes: null, evictedKeys: null, clients: null } };
+    await typed();
+    const CACHE = "Applications using a cache stop reaching it until you update them: copy the new REDIS_URL from Connect, and remove REDIS_CA.";
+    expect(screen.getByText(CACHE)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Check DNS" }));
+    await tick();
+    srv.body = ipView({ pending: ID });
+    fireEvent.click(getButton());
+    await tick();
+    srv.body = {
+      mode: "letsencrypt", host: DOMAIN, canAdd: false, records: [],
+      certificate: { mode: "letsencrypt", notAfter: "2027-03-04T00:00:00Z" },
+      pinnedNote: PINNED, last: result({ state: "done" }), pending: null,
+    };
+    await seconds(3);
+    const ok = screen.getByText(`The server now uses ${DOMAIN}.`).closest("[data-tone]");
+    expect(ok).toHaveTextContent(CACHE);
+  });
+
+  it("without the cache module: nothing about REDIS_URL", async () => {
+    serverBody = { postgresVersion: "17.2", cache: null };
+    await typed();
+    expect(screen.queryByText(/REDIS_URL/)).toBeNull();
   });
 
   it("done but the console did not restart: success plus the note, the form is gone", async () => {

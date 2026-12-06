@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import type { ServerInfo } from "../../api-types";
 import { Label } from "../../ui";
@@ -6,13 +6,27 @@ import { Label } from "../../ui";
 // Frame of a Server page: "Server" as the overline, the page title (the
 // only h1) and the Postgres version as the subline; `aside`, on the right of
 // the header (the period choice on Health). Pages are chosen in the sidebar.
-export default function ServerFrame({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+// `onServer` receives the server record read for the subline (one read per
+// page, never polled), for a page that shows more of it.
+export default function ServerFrame({ title, aside, onServer, children }: {
+  title: string;
+  aside?: ReactNode;
+  onServer?: (s: ServerInfo) => void;
+  children: ReactNode;
+}) {
   const [version, setVersion] = useState<string | null>(null);
+  const onServerRef = useRef(onServer);
+  useEffect(() => {
+    onServerRef.current = onServer;
+  });
 
   useEffect(() => {
     const ctrl = new AbortController();
     api.get<ServerInfo>("/api/v1/server", { signal: ctrl.signal })
-      .then((s) => setVersion(s.postgresVersion))
+      .then((s) => {
+        setVersion(s.postgresVersion);
+        onServerRef.current?.(s);
+      })
       .catch(() => { /* the subline is optional */ });
     return () => ctrl.abort();
   }, []);

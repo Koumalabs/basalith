@@ -458,4 +458,22 @@ describe("Projects", () => {
     expect(screen.queryByText(/cannot verify this server/)).toBeNull();
     expect(screen.queryByRole("link", { name: "Add a domain" })).toBeNull();
   });
+  it("cache: an icon with its label in cards and list, \"unknown\" when Valkey did not answer, nothing without one", async () => {
+    const projects = [healthy("withcache", { cache: true }), healthy("nocache", { cache: false }), healthy("unknown", { cache: false, cacheUnknown: true })];
+    mockFetch(projects);
+    const { unmount } = renderPage();
+    const card = (n: string) => document.querySelector(`[data-base="${n}"]`) as HTMLElement;
+    await waitFor(() => expect(card("withcache")).not.toBeNull());
+    expect(within(card("withcache")).getByRole("img", { name: "Valkey cache" })).toBeInTheDocument();
+    expect(within(card("nocache")).queryByRole("img", { name: /cache/i })).toBeNull();
+    expect(within(card("unknown")).getByRole("img", { name: "Cache unknown: Valkey did not answer" })).toBeInTheDocument();
+    unmount();
+
+    mockFetch(projects);
+    renderList();
+    const row = async (n: string) => (await screen.findByRole("link", { name: n })).closest("tr") as HTMLElement;
+    expect(within(await row("withcache")).getByRole("img", { name: "Valkey cache" })).toBeInTheDocument();
+    expect(within(await row("nocache")).queryByRole("img", { name: /cache/i })).toBeNull();
+    expect(within(await row("unknown")).getByRole("img", { name: "Cache unknown: Valkey did not answer" })).toBeInTheDocument();
+  });
 });
