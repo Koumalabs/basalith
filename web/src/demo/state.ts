@@ -193,7 +193,8 @@ export function connectionsAt(p: DemoProject, t: number): number {
 // Basalith project name rules (internal/engine/names.go): null when valid,
 // otherwise the text of the Go error (engine.ErrInvalidName wrapped).
 const NAME_RE = /^[a-z][a-z0-9_]{0,40}$/;
-const RESERVED = new Set(["postgres", "template0", "template1", "pgbouncer", "pgbouncer_auth", "pgbouncer_admin", "basalith"]);
+// default: the Valkey cache refuses it as a user name.
+const RESERVED = new Set(["postgres", "template0", "template1", "pgbouncer", "pgbouncer_auth", "pgbouncer_admin", "basalith", "default"]);
 const RESERVED_PREFIXES = ["basalith_", "pgbouncer_"];
 export const MIGRATE_SUFFIX = "_migrate";
 

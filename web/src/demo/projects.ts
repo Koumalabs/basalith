@@ -120,11 +120,14 @@ route("POST", "/api/v1/projects", (req) => {
   const name = (d.name as string | undefined) ?? "";
   const bad = validateProjectName(name);
   if (bad) return fail(400, "invalid_name", bad);
+  const withCache = d.cache === true;
+  // engine.Create checks the cache name before anything else: basalith<x>
+  // is a valid database name, but Valkey keeps it (default is refused above).
+  const reserved = withCache ? validateCacheName(name) : "";
+  if (reserved) return fail(422, "cache_name_reserved", reserved);
   if (findProject(name)) return fail(409, "project_exists", msgProjectExists(name));
   const now = Date.now();
   const p = newProject(name, now);
-  // Names Valkey keeps are reserved for databases too: no cache check here.
-  const withCache = d.cache === true;
   p.cache = withCache;
   state.projects.push(p);
   emitProjectCreated(name);

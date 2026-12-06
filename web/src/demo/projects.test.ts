@@ -161,3 +161,15 @@ test("cache routes: add, regenerate, remove", async () => {
   expect((await call<{ projects: Project[] }>("GET", "/api/v1/projects")).body.projects.find((p) => p.name === "blog")?.cache).toBe(false);
   expect((await call("POST", "/api/v1/projects/ghost/cache")).status).toBe(404);
 });
+
+test("POST projects: reserved for the cache as in Go (default refused, basalith<x> with a cache 422)", async () => {
+  expect(await call("POST", "/api/v1/projects", { name: "default" })).toEqual({
+    status: 400, body: err("invalid_name", 'invalid project name: "default" is a reserved name'),
+  });
+  expect(await call("POST", "/api/v1/projects", { name: "basalithx", cache: true })).toEqual({
+    status: 422, body: err("cache_name_reserved", "basalithx cannot have a cache: the name default and the names starting with basalith are reserved for Valkey."),
+  });
+  expect(state.projects).toHaveLength(3);
+  // Without a cache, basalithx is a valid database name.
+  expect((await call("POST", "/api/v1/projects", { name: "basalithx" })).status).toBe(201);
+});
