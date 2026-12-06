@@ -25,6 +25,9 @@ type cacheConnection struct {
 	KeyPrefix     string `json:"keyPrefix"`
 	PasswordShown bool   `json:"passwordShown"`
 	CA            string `json:"ca,omitempty"`
+	// Warning: the cache works with this URL, but a step after the change
+	// failed (partial add or regeneration).
+	Warning string `json:"warning,omitempty"`
 }
 
 func (s *server) cacheSettings() engine.CacheSettings {
@@ -36,7 +39,7 @@ func (s *server) cacheSettings() engine.CacheSettings {
 }
 
 func (s *server) cacheBody(ctx context.Context, c engine.CacheCredentials, shown bool) cacheConnection {
-	b := cacheConnection{URL: c.URL, KeyPrefix: c.KeyPrefix, PasswordShown: shown}
+	b := cacheConnection{URL: c.URL, KeyPrefix: c.KeyPrefix, PasswordShown: shown, Warning: c.Warning}
 	// IP mode only: a certificate from a public authority needs no CA.
 	if s.d.CertMode == "selfsigned" && s.d.CertPEM != nil {
 		b.CA = string(s.d.CertPEM(ctx))

@@ -27,6 +27,7 @@ import (
 
 	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/cachesetup"
+	"github.com/basalith/basalith/internal/engine"
 )
 
 const adminPwIT = "valkey-admin-test-password"
@@ -637,4 +638,22 @@ func TestWatchdog_ShutdownOnClosedConnection(t *testing.T) {
 	require.Error(t, a.ShutdownNoSave(context.Background()))
 	_, err = v.admin(t).Info(context.Background())
 	require.NoError(t, err, "Valkey still runs")
+}
+
+// Once ACL SETUSER went through, a failure after it says so
+// (engine.ErrCacheUserSet): the new password works already.
+func TestSetUser_PartialSaysUserSet(t *testing.T) {
+	v := startValkey(t)
+	a := v.admin(t)
+	ctx := context.Background()
+	require.NoError(t, a.SetUser(ctx, "myapp", "old-pw"))
+	cache.FailAfterSetUser(t, errors.New("ERR Error saving ACL file"))
+
+	err := a.ResetPassword(ctx, "myapp", "new-pw")
+	require.ErrorIs(t, err, engine.ErrCacheUserSet)
+	c, err := v.client(t, "myapp", "new-pw")
+	require.NoError(t, err)
+	require.NoError(t, do(ctx, c, "SET", "myapp:k", "v").Error(), "the new password works")
+
+	require.ErrorIs(t, a.SetUser(ctx, "other", "pw"), engine.ErrCacheUserSet)
 }

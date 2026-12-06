@@ -63,7 +63,8 @@ func (a *Admin) do(ctx context.Context, args ...string) valkey.ValkeyResult {
 }
 
 // SetUser creates or replaces the cache user of a database with the rule of
-// ProjectRule and this password, then saves the ACL file.
+// ProjectRule and this password, then saves the ACL file. A failure after
+// ACL SETUSER went through wraps engine.ErrCacheUserSet.
 func (a *Admin) SetUser(ctx context.Context, name, password string) error {
 	if err := engine.ValidateCacheName(name); err != nil {
 		return err
@@ -72,8 +73,17 @@ func (a *Admin) SetUser(ctx context.Context, name, password string) error {
 	if err := a.do(ctx, args...).Error(); err != nil {
 		return fmt.Errorf("set the cache user %s: %w", name, err)
 	}
-	return a.save(ctx)
+	if err := afterSetUser(); err != nil {
+		return fmt.Errorf("%w: %w", engine.ErrCacheUserSet, err)
+	}
+	if err := a.save(ctx); err != nil {
+		return fmt.Errorf("%w: %w", engine.ErrCacheUserSet, err)
+	}
+	return nil
 }
+
+// afterSetUser lets the tests fail SetUser right after ACL SETUSER.
+var afterSetUser = func() error { return nil }
 
 // DeleteUser removes the cache user of a database, closes its clients and
 // deletes its keys, then saves the ACL file. A missing user is not an error,
@@ -106,7 +116,8 @@ func (a *Admin) DeleteUser(ctx context.Context, name string) error {
 var afterDelUser = func() error { return nil }
 
 // ResetPassword gives the cache user of a database a new password and closes
-// its clients: the old password stops working at once.
+// its clients: the old password stops working at once. Once the password is
+// set, a failure says so (engine.ErrCacheUserSet).
 func (a *Admin) ResetPassword(ctx context.Context, name, password string) error {
 	if err := engine.ValidateCacheName(name); err != nil {
 		return err
@@ -114,7 +125,10 @@ func (a *Admin) ResetPassword(ctx context.Context, name, password string) error 
 	if err := a.SetUser(ctx, name, password); err != nil {
 		return err
 	}
-	return a.killClients(ctx, name)
+	if err := a.killClients(ctx, name); err != nil {
+		return fmt.Errorf("%w: %w", engine.ErrCacheUserSet, err)
+	}
+	return nil
 }
 
 // killClients closes the connections of a user. Valkey answers "No such user"

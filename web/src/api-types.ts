@@ -81,6 +81,8 @@ export type CacheConnection = {
   keyPrefix: string;
   passwordShown: boolean;
   ca?: string;
+  // The cache works with this URL, but a step after the change failed.
+  warning?: string;
 };
 
 export type CreatedProject = {

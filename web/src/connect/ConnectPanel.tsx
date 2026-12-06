@@ -334,6 +334,7 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
       <div ref={bodyRef} className="contents">
         <p className="m-0 text-t2">Choose how your app connects.</p>
         {conn?.warning && <p className="m-0 rounded-md bg-warn-soft px-3 py-2.5 text-warn">{conn.warning}</p>}
+        {cache?.warning && <p className="m-0 rounded-md bg-warn-soft px-3 py-2.5 text-warn">{cache.warning}</p>}
         <NoDomainNotice certMode={certMode} />
         {withPw && (
           <Callout

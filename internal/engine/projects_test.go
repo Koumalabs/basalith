@@ -861,6 +861,7 @@ type fakeCache struct {
 	failSet    error
 	failDel    error
 	failReset  error
+	partial    error // SetUser and ResetPassword set the user, then fail
 	onSet      func(name string)
 }
 
@@ -887,7 +888,7 @@ func (f *fakeCache) SetUser(_ context.Context, name, pw string) error {
 		return f.failSet
 	}
 	f.users[name] = pw
-	return nil
+	return f.partial
 }
 
 func (f *fakeCache) DeleteUser(_ context.Context, name string) error {
@@ -919,7 +920,7 @@ func (f *fakeCache) ResetPassword(_ context.Context, name, pw string) error {
 		return f.failReset
 	}
 	f.users[name] = pw
-	return nil
+	return f.partial
 }
 
 func (f *fakeCache) Users(context.Context) (map[string]bool, error) {
@@ -1425,4 +1426,31 @@ func TestRemoveCache_PartialKeepsMarker(t *testing.T) {
 	require.NoError(t, e.RemoveCache(ctx, "foo"))
 	_, statErr = os.Stat(filepath.Join(dir, "foo"))
 	assert.True(t, os.IsNotExist(statErr), "cleared once the delete went through")
+}
+
+// A partial add or reset (the user set in Valkey, a follow-up step failed):
+// the credentials come back with a warning, never an error, since the new
+// password is the only one that works.
+func TestCache_PartialReturnsCredentials(t *testing.T) {
+	fc := newFakeCache()
+	e, ctx := openCacheEngine(t, fc, t.TempDir())
+	_, err := e.Create(ctx, "myapp", CreateOptions{})
+	require.NoError(t, err)
+	partial := fmt.Errorf("%w: %w: ERR Error saving ACL file", ErrCacheReplied, ErrCacheUserSet)
+	fc.set(func(f *fakeCache) { f.partial = partial })
+
+	cc, err := e.AddCache(ctx, "myapp")
+	require.NoError(t, err)
+	assert.Equal(t, fc.users["myapp"], cc.Password)
+	assert.Contains(t, cc.Warning, "sudo basalith doctor")
+
+	cc, err = e.ResetCachePassword(ctx, "myapp")
+	require.NoError(t, err)
+	assert.Equal(t, fc.users["myapp"], cc.Password, "the new password, the one that works")
+	assert.Contains(t, cc.Warning, "old password")
+
+	cr, err := e.Create(ctx, "other", CreateOptions{Cache: true})
+	require.NoError(t, err)
+	require.NotNil(t, cr.Cache)
+	assert.Equal(t, cr.Cache.Warning, cr.Warning, "the creation shows it too")
 }

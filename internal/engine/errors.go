@@ -96,8 +96,12 @@ var (
 	ErrCacheNameReserved = errors.New("name reserved by the cache")
 	// ErrCacheUnavailable: Valkey did not answer, or refused the change.
 	ErrCacheUnavailable = errors.New("the cache did not answer")
-	ErrCacheExists      = errors.New("the database already has a cache")
-	ErrCacheNotFound    = errors.New("the database has no cache")
+	// ErrCacheUserSet: Valkey took the new user or password (ACL SETUSER),
+	// then a follow-up step failed (ACL SAVE, CLIENT KILL). The new password
+	// is the one that works: the caller still returns it.
+	ErrCacheUserSet  = errors.New("the cache user is set, but a follow-up step failed")
+	ErrCacheExists   = errors.New("the database already has a cache")
+	ErrCacheNotFound = errors.New("the database has no cache")
 	// ErrCacheDeletePending: the database is deleted, but its cache user and
 	// keys are not removed yet. A marker stays in the pending-delete folder:
 	// the engine removes them as soon as Valkey answers again.

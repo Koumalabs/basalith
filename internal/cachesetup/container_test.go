@@ -236,11 +236,41 @@ func TestEnsure_RestartsOnLiveSettingsNotOnFile(t *testing.T) {
 
 func TestEnsure_NoRestartWhenLiveSettingsMatch(t *testing.T) {
 	e := newEnv(t)
+	p := filepath.Join(e.root, cachesetup.ACLFile)
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+	require.NoError(t, os.WriteFile(p, cachesetup.InitialACL(adminPw), 0o600)) // the running Valkey's
 	existing(e, "running", cachesetup.Image)
 	changed, err := e.ensure()
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.False(t, e.ran("docker restart"))
+}
+
+// The documented fix for a lost or mismatched admin password: users.acl
+// deleted, install run again. The running Valkey keeps the old ACL in memory:
+// it is restarted on the new file before the first dial, never left to answer
+// WRONGPASS again (nor to write the old users back with a later ACL SAVE).
+func TestEnsure_NewACLFileRestartsRunningValkey(t *testing.T) {
+	for _, status := range []string{"running", "paused"} {
+		e := newEnv(t)
+		existing(e, status, cachesetup.Image)
+		var linesAtDial []string
+		t.Cleanup(cachesetup.SetDial(func(context.Context, string, string) (cachesetup.Admin, error) {
+			if linesAtDial == nil {
+				linesAtDial = append([]string{}, e.fake.Lines()...)
+			}
+			return e.admin, nil
+		}))
+		changed, err := e.ensure()
+		require.NoError(t, err, status)
+		assert.True(t, changed, status)
+		assert.Equal(t, string(cachesetup.InitialACL(adminPw)), e.read(cachesetup.ACLFile))
+		restarted := false
+		for _, l := range linesAtDial {
+			restarted = restarted || strings.HasPrefix(l, "docker restart basalith-valkey")
+		}
+		assert.True(t, restarted, "%s: restarted on the new ACL file before the first dial", status)
+	}
 }
 
 func TestEnsure_NewImageRecreates(t *testing.T) {

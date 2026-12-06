@@ -48,7 +48,12 @@ type CacheSettings struct {
 
 // CacheCredentials: the cache user of a database, its password (shown once),
 // REDIS_URL and the prefix its keys must start with.
-type CacheCredentials struct{ User, Password, URL, KeyPrefix string }
+type CacheCredentials struct {
+	User, Password, URL, KeyPrefix string
+	// Warning: the cache works with these credentials, but a step after
+	// setting them failed (ErrCacheUserSet); empty otherwise.
+	Warning string
+}
 
 // CacheURL builds REDIS_URL: rediss://<name>:<password>@<publicHost>:<port>.
 func CacheURL(s CacheSettings, name, password string) string {

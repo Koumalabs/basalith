@@ -93,10 +93,12 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	}
 	// The ACL file belongs to Valkey once it exists: it holds the project users.
 	// Lstat, never a read: a link or a FIFO must be neither followed nor opened.
+	newACL := false
 	if st, err := f.Lstat(ACLFile); errors.Is(err, fs.ErrNotExist) {
 		if err := f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User); err != nil {
 			return false, fsFailure(err)
 		}
+		newACL = true
 	} else if err != nil {
 		return false, fsFailure(err)
 	} else if !st.Mode().IsRegular() {
@@ -135,6 +137,16 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	case status == "paused" || status == "running":
 		if status == "paused" {
 			if _, err := docker(ctx, r, "unpause", Container); err != nil {
+				return false, diagnose(ctx, r, c.Port, err)
+			}
+			changed = true
+		}
+		// A running Valkey keeps the ACL it loaded: a first ACL file written
+		// now (users.acl deleted to reset a lost admin password) reaches it
+		// only through a restart. Without it, the old ACL keeps answering
+		// WRONGPASS, and its next ACL SAVE would overwrite the new file.
+		if newACL {
+			if _, err := docker(ctx, r, "restart", Container); err != nil {
 				return false, diagnose(ctx, r, c.Port, err)
 			}
 			changed = true

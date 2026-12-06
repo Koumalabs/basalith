@@ -294,6 +294,9 @@ func newCacheCommand(withService func(context.Context, func(ProjectService) erro
 						return translate(err, name)
 					}
 					printCacheLines(cmd, c)
+					if c.Warning != "" {
+						fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+c.Warning)
+					}
 					fmt.Fprintln(cmd.ErrOrStderr(), cacheNotice)
 					return nil
 				})

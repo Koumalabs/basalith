@@ -40,3 +40,11 @@ func DialGuardAddr(ctx context.Context, addr string, cfg *tls.Config, password s
 		return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", addr)
 	}, password)
 }
+
+// FailAfterSetUser makes SetUser fail right after ACL SETUSER, until the test
+// ends.
+func FailAfterSetUser(t interface{ Cleanup(func()) }, err error) {
+	old := afterSetUser
+	afterSetUser = func() error { return err }
+	t.Cleanup(func() { afterSetUser = old })
+}

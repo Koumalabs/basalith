@@ -668,6 +668,18 @@ describe("ConnectPanel, cache", () => {
     expect(f.mock.calls.some((c) => String(c[0]).includes(CACHE_PW))).toBe(false);
   });
 
+  // A partial add or regeneration: the password works, the warning says
+  // what failed after it.
+  it("cache with a warning: shown at the top, before the one-time banner", async () => {
+    serve({ vercelRegion: "" }, noPw);
+    const warning = "The new cache password works, but a step after the change failed.";
+    render(<MemoryRouter><ConnectPanel name="monapp" connection={null} cache={{ ...cacheWithPw, warning }} onClose={vi.fn()} /></MemoryRouter>);
+    await screen.findByRole("region", { name: /^Cache/ });
+    const warn = screen.getByText(warning);
+    const banner = screen.getByText("The cache password is shown only once: copy REDIS_URL now.");
+    expect(warn.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   // The password already changed on the server: a failed read of the
   // Postgres URLs must not hide it, nor let the panel close without asking.
   it("cache just added, /connection failing: the cache section and its password still shown, confirmation on close", async () => {

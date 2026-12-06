@@ -108,6 +108,9 @@ func (e *Engine) cacheCall(ctx context.Context, timeout time.Duration, step stri
 			msg = strings.ReplaceAll(msg, s, "***")
 		}
 	}
+	if errors.Is(err, ErrCacheUserSet) {
+		return fmt.Errorf("%w: %w: %s: %s", ErrCacheUnavailable, ErrCacheUserSet, step, msg)
+	}
 	return fmt.Errorf("%w: %s: %s", ErrCacheUnavailable, step, msg)
 }
 
@@ -207,12 +210,21 @@ func (e *Engine) addCacheLocked(ctx context.Context, name string, leftover bool)
 	if err != nil {
 		return CacheCredentials{}, fmt.Errorf("generate the cache password: %w", err)
 	}
-	if err := e.cacheDo(ctx, "create the cache user", func(ctx context.Context, c CacheAdmin) error {
+	err = e.cacheDo(ctx, "create the cache user", func(ctx context.Context, c CacheAdmin) error {
 		return c.SetUser(ctx, name, password)
-	}, password); err != nil {
+	}, password)
+	cc := BuildCacheCredentials(e.settings.cacheSettings(), name, password)
+	if errors.Is(err, ErrCacheUserSet) {
+		// The user exists with this password: losing it would leave a cache
+		// nobody can log in to, and a retry would answer that it exists.
+		e.log.Warn("cache added, ACL file not saved", "project", name, "step", "create_cache_user")
+		cc.Warning = cacheAddedUnsaved
+		return cc, nil
+	}
+	if err != nil {
 		return CacheCredentials{}, err
 	}
-	return BuildCacheCredentials(e.settings.cacheSettings(), name, password), nil
+	return cc, nil
 }
 
 // RemoveCache removes the cache user of database name, closes its connections
@@ -298,13 +310,31 @@ func (e *Engine) ResetCachePassword(ctx context.Context, name string) (CacheCred
 	if err != nil {
 		return CacheCredentials{}, wrap(fmt.Errorf("generate the cache password: %w", err))
 	}
-	if err := e.cacheDo(opCtx, "change the cache password", func(ctx context.Context, c CacheAdmin) error {
+	err = e.cacheDo(opCtx, "change the cache password", func(ctx context.Context, c CacheAdmin) error {
 		return c.ResetPassword(ctx, name, password)
-	}, password); err != nil {
+	}, password)
+	cc := BuildCacheCredentials(e.settings.cacheSettings(), name, password)
+	if errors.Is(err, ErrCacheUserSet) {
+		// The new password is set: the old one no longer works, so the new
+		// one is returned whatever failed after.
+		e.log.Warn("cache password changed, a follow-up step failed", "project", name, "step", "reset_cache_password")
+		cc.Warning = cachePasswordPartial
+		return cc, nil
+	}
+	if err != nil {
 		return CacheCredentials{}, wrap(err)
 	}
-	return BuildCacheCredentials(e.settings.cacheSettings(), name, password), nil
+	return cc, nil
 }
+
+// The warnings of a partial add or reset (ErrCacheUserSet).
+const (
+	cacheAddedUnsaved = "The cache is added and works, but Valkey could not save it to its ACL file: " +
+		"it would be lost if Valkey restarted before its next successful save. Run sudo basalith doctor."
+	cachePasswordPartial = "The new cache password works, but a step after the change failed: " +
+		"connections opened with the old password may stay open until they reconnect, " +
+		"and the change would be lost if Valkey restarted before its next successful save. Run sudo basalith doctor."
+)
 
 // createCache: the cache step of Create, once the database exists. A failure
 // is a warning, never an error: the database and its password are what
@@ -332,6 +362,9 @@ func (e *Engine) createCache(ctx context.Context, name string, creds *Credential
 		return
 	}
 	creds.Cache = &cc
+	if cc.Warning != "" {
+		creds.Warning = cc.Warning
+	}
 }
 
 // dropPendingCache: the cache step of Create without a cache, the module on.

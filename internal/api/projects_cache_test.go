@@ -284,3 +284,24 @@ func TestCache_NoPasswordInLogOrError(t *testing.T) {
 		assert.False(t, strings.Contains(w.Body.String(), pw))
 	}
 }
+
+// A partial add or reset (the user set, a follow-up step failed): the
+// credentials come back with the warning, never an error.
+func TestCacheCredentials_PartialWarning(t *testing.T) {
+	e := newCacheEnv(t, "letsencrypt")
+	const warn = "The new cache password works, but a follow-up step failed."
+	e.p.resetCache = func(name string) (engine.CacheCredentials, error) {
+		c := engine.BuildCacheCredentials(engine.CacheSettings{PublicHost: "db.example.com", Port: 6380}, name, "N3wC4che")
+		c.Warning = warn
+		return c, nil
+	}
+	w := e.call("POST", "/api/v1/projects/myapp/cache/reset-password", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got struct {
+		URL     string `json:"url"`
+		Warning string `json:"warning"`
+	}
+	require.NoError(t, jsonDecode(w, &got))
+	assert.Equal(t, "rediss://myapp:N3wC4che@db.example.com:6380", got.URL)
+	assert.Equal(t, warn, got.Warning)
+}

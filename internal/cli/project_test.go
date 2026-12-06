@@ -313,6 +313,17 @@ func TestProjectCacheResetPassword(t *testing.T) {
 	assert.Equal(t, "Database pilot has no cache. To add one: sudo basalith project cache add pilot\n", r.err)
 }
 
+// A partial reset: the new URL is printed, and the warning with it.
+func TestProjectCacheResetPassword_Partial(t *testing.T) {
+	c := testCacheCreds
+	c.Warning = "The new cache password works, but a follow-up step failed."
+	f := &fakeService{cacheCred: c}
+	r := run(t, f, "", "project", "cache", "reset-password", "pilot")
+	assert.Equal(t, 0, r.code, r.err)
+	assert.Equal(t, "REDIS_URL=rediss://pilot:C4chePw@vps-prod.exemple.fr:6380\nREDIS_KEY_PREFIX=pilot:\n", r.out)
+	assert.Equal(t, "Warning: "+c.Warning+"\n"+cacheNoticeLine, r.err)
+}
+
 func TestRemoveCache_NeedsConfirm(t *testing.T) {
 	f := &fakeService{}
 	r := run(t, f, "other\n", "project", "cache", "remove", "pilot")
