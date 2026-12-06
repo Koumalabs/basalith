@@ -1958,3 +1958,17 @@ func TestChecks_CachePortToOpen(t *testing.T) {
 	assert.Contains(t, m.View().Content, "6380/tcp")
 	assert.Contains(t, m.View().Content, "nc -vz db.example.com 6380")
 }
+
+// An empty field shows its whole example, not only its first letter, which
+// looked like a typed character (textinput keeps one rune without a width).
+func TestInputs_EmptyFieldShowsWholePlaceholder(t *testing.T) {
+	m := newTest(t, testConfig(&fakeService{}, &testClock{}))
+	require.Contains(t, m.render(), "db.example.com")
+
+	m = press(t, m, "enter") // no domain: the IP field, filled with the detected address
+	m = press(t, m, "enter")
+	require.Contains(t, m.render(), "you@example.com")
+
+	m = typeText(t, m, "a")
+	require.NotContains(t, m.render(), "you@example.com")
+}

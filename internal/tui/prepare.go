@@ -528,6 +528,16 @@ func (m Model) inputLines() ([]string, *tea.Cursor) {
 			ti := s.textField(f)
 			var value string
 			switch {
+			case f == s.field && ti.Value() == "" && ti.Placeholder != "":
+				// Without a width, textinput shows only the first letter of
+				// its placeholder, which reads as a typed character: the whole
+				// example, dimmed, with the terminal cursor before it.
+				value = st.dim.Render(ti.Placeholder)
+				if c := ti.Cursor(); c != nil {
+					c.X += col
+					c.Y = len(lines)
+					cursor = c
+				}
 			case f == s.field:
 				value = ti.View()
 				if c := ti.Cursor(); c != nil {

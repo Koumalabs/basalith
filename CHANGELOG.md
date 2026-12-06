@@ -51,6 +51,9 @@ and the project follows [semantic versioning](https://semver.org/).
   backups folder, removed by its first backup. A database created again under
   the name of a deleted one is treated the same way: the old backups kept in
   its folder no longer count as its own.
+- **Installer**: an empty field shows its whole example (`db.example.com`,
+  `you@example.com`), dimmed. Only its first letter was shown, which looked
+  like a typed character.
 
 ### Good to know
 
