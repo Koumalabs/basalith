@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -112,12 +110,13 @@ func newCacheDeleteCommand(withService func(*cobra.Command, string, func(CacheAc
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			asked := !cmd.Flags().Changed("confirm")
+			if asked && !stdinIsTerminal(cmd.InOrStdin()) {
+				return &ExitError{Code: 1, Msg: "Not a terminal: add --confirm " + name + " to delete the access and all its keys. Nothing was deleted."}
+			}
 			return withService(cmd, "delete", func(svc CacheAccessService) error {
 				typed := confirm
-				if !cmd.Flags().Changed("confirm") {
-					if !stdinIsTerminal(cmd.InOrStdin()) {
-						return &ExitError{Code: 1, Msg: "Not a terminal: add --confirm " + name + " to delete the access and all its keys. Nothing was deleted."}
-					}
+				if asked {
 					fmt.Fprintf(cmd.ErrOrStderr(), "Type %s to delete the access and all its keys: ", name)
 					line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n') // EOF without input: empty, so canceled
 					typed = strings.TrimSpace(line)
@@ -179,24 +178,19 @@ func printCacheList(cmd *cobra.Command, accesses []cacheaccess.Access) error {
 
 // printCacheCredentials prints the lines to copy on standard output and the
 // reminders on the error output: REDIS_CA in self-signed mode (the service
-// gave the CA, or the URL names an IP address), then the warning of a
+// gives the CA only then), then the warning of a
 // change that went through with a follow-up step failing. This is the only
 // place a cache password comes out.
 func printCacheCredentials(cmd *cobra.Command, c cacheaccess.Credentials) {
 	fmt.Fprintf(cmd.OutOrStdout(), "REDIS_URL=%s\nREDIS_KEY_PREFIX=%s\n", c.URL, c.KeyPrefix)
 	errw := cmd.ErrOrStderr()
 	fmt.Fprintln(errw, cacheNotice)
-	if c.CA != "" || urlHostIsIP(c.URL) {
+	if c.CA != "" {
 		fmt.Fprintln(errw, cacheCANotice)
 	}
 	if c.Warning != "" {
 		fmt.Fprintln(errw, "Warning: "+c.Warning)
 	}
-}
-
-func urlHostIsIP(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && net.ParseIP(u.Hostname()) != nil
 }
 
 // cacheError converts an error of the cache service into an English

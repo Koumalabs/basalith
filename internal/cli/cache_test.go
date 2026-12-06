@@ -51,6 +51,7 @@ type cacheRun struct {
 	out, err string
 	code     int
 	cleaned  int
+	opened   int
 }
 
 // runCache runs a command with f as the cache service; openErr is what
@@ -63,6 +64,7 @@ func runCache(t *testing.T, f *fakeCache, openErr error, in string, args ...stri
 		Out: &out, Err: &errb, In: strings.NewReader(in),
 		IsRoot: func() bool { return true },
 		CacheAccess: func(context.Context) (CacheAccessService, func(), error) {
+			r.opened++
 			if openErr != nil {
 				return nil, nil, openErr
 			}
@@ -137,34 +139,32 @@ func TestCacheCreate_Warning(t *testing.T) {
 	assert.Equal(t, cacheNoticeLine+"Warning: "+c.Warning+"\n", r.err)
 }
 
-// Without a domain the certificate is self-signed: the application needs
+// Self-signed mode (the service gives the CA): the application needs
 // REDIS_CA, and the CLI says where to take it (the console gives it too).
 func TestCacheCreate_SelfSignedNamesREDIS_CA(t *testing.T) {
-	ip := cacheaccess.Credentials{Name: "pilot", Password: "C4chePw", URL: "rediss://pilot:C4chePw@203.0.113.10:6380", KeyPrefix: "pilot:"}
+	ca := cacheaccess.Credentials{Name: "pilot", Password: "C4chePw", URL: "rediss://pilot:C4chePw@203.0.113.10:6380", KeyPrefix: "pilot:", CA: "-----BEGIN CERTIFICATE-----\n"}
 	for _, sub := range []string{"create", "password"} {
-		r := runCache(t, &fakeCache{creds: ip}, nil, "", "cache", sub, "pilot")
+		r := runCache(t, &fakeCache{creds: ca}, nil, "", "cache", sub, "pilot")
 		assert.Equal(t, 0, r.code, r.err)
 		assert.Equal(t, cacheNoticeLine+cacheCANotice+"\n", r.err, sub)
 	}
-	ip6 := ip
-	ip6.URL = "rediss://pilot:C4chePw@[2001:db8::1]:6380"
-	r := runCache(t, &fakeCache{creds: ip6}, nil, "", "cache", "create", "pilot")
-	assert.Equal(t, cacheNoticeLine+cacheCANotice+"\n", r.err)
-
-	// The service gives the CA: self-signed, whatever the host.
-	withCA := domainCreds
-	withCA.CA = "-----BEGIN CERTIFICATE-----\n"
-	r = runCache(t, &fakeCache{creds: withCA}, nil, "", "cache", "create", "pilot")
+	ca6 := ca
+	ca6.URL = "rediss://pilot:C4chePw@[2001:db8::1]:6380"
+	r := runCache(t, &fakeCache{creds: ca6}, nil, "", "cache", "create", "pilot")
 	assert.Equal(t, cacheNoticeLine+cacheCANotice+"\n", r.err)
 
 	// The warning comes after the notice.
-	ip.Warning = "Valkey could not save."
-	r = runCache(t, &fakeCache{creds: ip}, nil, "", "cache", "create", "pilot")
+	ca.Warning = "Valkey could not save."
+	r = runCache(t, &fakeCache{creds: ca}, nil, "", "cache", "create", "pilot")
 	assert.Equal(t, cacheNoticeLine+cacheCANotice+"\nWarning: Valkey could not save.\n", r.err)
 
-	// With a domain nothing more.
-	r = runCache(t, &fakeCache{creds: domainCreds}, nil, "", "cache", "create", "pilot")
-	assert.Equal(t, cacheNoticeLine, r.err)
+	// No CA: a domain, or a provided certificate on an IP address.
+	for _, u := range []string{"rediss://pilot:C4chePw@db.example.com:6380", "rediss://pilot:C4chePw@203.0.113.10:6380", "rediss://pilot:C4chePw@[2001:db8::1]:6380"} {
+		c := domainCreds
+		c.URL = u
+		r = runCache(t, &fakeCache{creds: c}, nil, "", "cache", "create", "pilot")
+		assert.Equal(t, cacheNoticeLine, r.err, u)
+	}
 }
 
 func TestCache_ModuleOff(t *testing.T) {
@@ -273,4 +273,5 @@ func TestCacheDelete_NoTerminalNoConfirm(t *testing.T) {
 	assert.Empty(t, r.out)
 	assert.Equal(t, "Not a terminal: add --confirm pilot to delete the access and all its keys. Nothing was deleted.\n", r.err)
 	assert.Empty(t, f.calls)
+	assert.Equal(t, 0, r.opened, "refused before opening the service")
 }

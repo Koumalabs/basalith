@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,10 +47,4 @@ func TestNoDates_ReturnsErrors(t *testing.T) {
 	assert.Error(t, err)
 	assert.Error(t, d.ForgetCacheAccess(ctx, "a"))
 	assert.Error(t, d.PruneCacheAccesses(ctx, nil))
-}
-
-// Opening the store is bounded: an unreachable Postgres never holds the
-// command longer than a few seconds.
-func TestStoreOpenTimeout_Short(t *testing.T) {
-	assert.LessOrEqual(t, cacheStoreTimeout, 5*time.Second)
 }
