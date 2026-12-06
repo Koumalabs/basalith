@@ -38,6 +38,9 @@ const (
 	// listCacheTimeout: the list (polled by the console) waits less for
 	// Valkey; past it, the cache of each database is unknown.
 	listCacheTimeout = 2 * time.Second
+	// pendingRetryEvery: pending deletes are tried again at most this often
+	// while Valkey answers (the list, polled by the console, triggers it).
+	pendingRetryEvery = time.Minute
 )
 
 // cacheState: what the engine knows of Valkey between two calls.
@@ -46,8 +49,12 @@ type cacheState struct {
 	outage *OutageLog
 	// retry: Valkey answered again after a failure (or at startup): the
 	// pending deletes are tried at the end of the operation, outside the lock.
-	mu    sync.Mutex
-	retry bool
+	// lastRetry: when they were last tried; while some remain (a delete
+	// Valkey refused, BUSY for one), they are tried again at most once per
+	// pendingRetryEvery.
+	mu        sync.Mutex
+	retry     bool
+	lastRetry time.Time
 }
 
 func (e *Engine) cacheOutage() *OutageLog {
@@ -117,12 +124,18 @@ func cacheCause(err error) string {
 }
 
 // afterCache runs the pending deletes if Valkey answered again during the
-// operation. Called once the projects lock is released (retryCacheDeletes
-// takes it).
+// operation, or if some remain and the last try is a minute old: a delete
+// Valkey refused (BUSY, a failed ACL SAVE) is no outage, and must not wait
+// for a restart. Called once the projects lock is released
+// (retryCacheDeletes takes it).
 func (e *Engine) afterCache(ctx context.Context) {
+	now := e.clock()
 	e.cache.mu.Lock()
-	due := e.cache.retry
+	due := e.cache.retry || (now.Sub(e.cache.lastRetry) >= pendingRetryEvery && len(e.pendingDeletes()) > 0)
 	e.cache.retry = false
+	if due {
+		e.cache.lastRetry = now
+	}
 	e.cache.mu.Unlock()
 	if due {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
@@ -168,7 +181,9 @@ func (e *Engine) AddCache(ctx context.Context, name string) (CacheCredentials, e
 	}); err != nil {
 		return CacheCredentials{}, wrap(err)
 	}
-	if users[name] {
+	// A user under a pending-delete marker belongs to a deleted database:
+	// addCacheLocked removes it first.
+	if users[name] && !e.hasPendingDelete(name) {
 		return CacheCredentials{}, wrap(ErrCacheExists)
 	}
 	cc, err := e.addCacheLocked(opCtx, name, false)
@@ -184,12 +199,9 @@ func (e *Engine) AddCache(ctx context.Context, name string) (CacheCredentials, e
 // unlinks its keys, which must not reach the new cache.
 func (e *Engine) addCacheLocked(ctx context.Context, name string, leftover bool) (CacheCredentials, error) {
 	if leftover || e.hasPendingDelete(name) {
-		if err := e.cacheDo(ctx, "remove the cache of the deleted database", func(ctx context.Context, c CacheAdmin) error {
-			return c.DeleteUser(ctx, name)
-		}); err != nil {
+		if err := e.deleteCacheUser(ctx, "remove the cache of the deleted database", name); err != nil {
 			return CacheCredentials{}, err
 		}
-		e.clearPendingDelete(name)
 	}
 	password, err := e.newPassword()
 	if err != nil {
@@ -225,10 +237,25 @@ func (e *Engine) RemoveCache(ctx context.Context, name string) error {
 	if err := checkProject(opCtx, conn, name); err != nil {
 		return wrap(err)
 	}
-	if err := e.cacheDo(opCtx, "remove the cache user", func(ctx context.Context, c CacheAdmin) error {
+	if err := e.deleteCacheUser(opCtx, "remove the cache user", name); err != nil {
+		return wrap(err)
+	}
+	return nil
+}
+
+// deleteCacheUser removes the cache user of name, its clients and its keys.
+// The pending-delete marker is written first and cleared only once the whole
+// delete went through: a delete stopped part-way (a timeout among many keys)
+// is finished by the retry, and no later cache of the same name inherits
+// the keys left behind.
+func (e *Engine) deleteCacheUser(ctx context.Context, step, name string) error {
+	if err := e.markPendingDelete(name); err != nil {
+		e.log.Warn("cache pending delete not noted", "project", name, "step", "mark_pending_delete")
+	}
+	if err := e.cacheDo(ctx, step, func(ctx context.Context, c CacheAdmin) error {
 		return c.DeleteUser(ctx, name)
 	}); err != nil {
-		return wrap(err)
+		return err
 	}
 	e.clearPendingDelete(name)
 	return nil
@@ -262,7 +289,9 @@ func (e *Engine) ResetCachePassword(ctx context.Context, name string) (CacheCred
 	}); err != nil {
 		return CacheCredentials{}, wrap(err)
 	}
-	if !users[name] {
+	// A user under a pending-delete marker belongs to a deleted database:
+	// never handed to the database that took its name.
+	if !users[name] || e.hasPendingDelete(name) {
 		return CacheCredentials{}, wrap(ErrCacheNotFound)
 	}
 	password, err := e.newPassword()
@@ -303,6 +332,20 @@ func (e *Engine) createCache(ctx context.Context, name string, creds *Credential
 		return
 	}
 	creds.Cache = &cc
+}
+
+// dropPendingCache: the cache step of Create without a cache, the module on.
+// A database created again under the name of one deleted while Valkey did
+// not answer must not show, or later lose, the old cache: its user goes now.
+// If Valkey still does not answer, the marker stays and the retry removes
+// it; until then the database shows no cache.
+func (e *Engine) dropPendingCache(ctx context.Context, name string) {
+	if !e.hasPendingDelete(name) {
+		return
+	}
+	if err := e.deleteCacheUser(ctx, "remove the cache of the deleted database", name); err != nil {
+		e.log.Warn("cache of the deleted database of the same name not removed yet", "project", name, "step", "create_cache", "cause", cacheCause(err))
+	}
 }
 
 // deleteCache: the cache step of Delete, once the database is gone. The
@@ -430,5 +473,9 @@ func (e *Engine) cacheFlags(ctx context.Context) (users map[string]bool, known b
 		users, err = c.Users(ctx)
 		return err
 	})
+	// A user under a pending-delete marker belongs to a deleted database.
+	for _, n := range e.pendingDeletes() {
+		delete(users, n)
+	}
 	return users, err == nil
 }

@@ -59,6 +59,8 @@ func (e *Engine) Create(ctx context.Context, name string, opts CreateOptions) (_
 		if err := e.cacheCheck(name); err != nil {
 			return Credentials{}, err
 		}
+	}
+	if e.settings.Cache != nil {
 		defer e.afterCache(ctx) // after unlock: the retry takes the lock
 	}
 	defer e.tables.invalidate(name)
@@ -237,6 +239,8 @@ func (e *Engine) Create(ctx context.Context, name string, opts CreateOptions) (_
 	creds := BuildCredentials(e.settings, name, password)
 	if opts.Cache {
 		e.createCache(opCtx, name, &creds)
+	} else if e.settings.Cache != nil {
+		e.dropPendingCache(opCtx, name)
 	}
 	return creds, nil
 }

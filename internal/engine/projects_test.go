@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1288,4 +1289,140 @@ func TestCacheDo_OnlyTransportIsOutage(t *testing.T) {
 
 	_ = e.cacheDo(ctx, "step", func(context.Context, CacheAdmin) error { return errors.New("dial unix: connection refused") })
 	assert.Equal(t, OutageUp, e.cacheOutage().Observe(true), "a transport failure is")
+}
+
+// deletedWhileDown deletes name (created with a cache) while Valkey does not
+// answer, then creates it again without a cache while Valkey still does not
+// answer: the marker stays, and so does the old user in Valkey.
+func deletedWhileDown(t *testing.T, e *testEngine, ctx context.Context, fc *fakeCache, dir, name string) {
+	t.Helper()
+	_, err := e.Create(ctx, name, CreateOptions{Cache: true})
+	require.NoError(t, err)
+	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
+	require.ErrorIs(t, e.Delete(ctx, name), ErrCacheDeletePending)
+	fc.set(func(f *fakeCache) { f.fail = errors.New("connection refused") })
+	_, err = e.Create(ctx, name, CreateOptions{})
+	require.NoError(t, err)
+	fc.set(func(f *fakeCache) { f.fail, f.failDel, f.calls = nil, nil, nil })
+	_, statErr := os.Stat(filepath.Join(dir, name))
+	require.NoError(t, statErr, "marker kept while Valkey is down")
+	require.True(t, fc.has(name), "the old user is still in Valkey")
+}
+
+// A database created again without a cache, Valkey up: the old user goes at
+// once and the marker with it.
+func TestCreate_PendingDeleteCleared(t *testing.T) {
+	fc := newFakeCache()
+	dir := t.TempDir()
+	e, ctx := openCacheEngine(t, fc, dir)
+	_, err := e.Create(ctx, "foo", CreateOptions{Cache: true})
+	require.NoError(t, err)
+	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
+	require.ErrorIs(t, e.Delete(ctx, "foo"), ErrCacheDeletePending)
+	fc.set(func(f *fakeCache) { f.failDel = nil; f.calls = nil })
+
+	cr, err := e.Create(ctx, "foo", CreateOptions{})
+	require.NoError(t, err)
+	assert.Nil(t, cr.Cache)
+	assert.Empty(t, cr.Warning)
+	assert.Contains(t, fc.calls, "delete foo")
+	assert.False(t, fc.has("foo"))
+	_, statErr := os.Stat(filepath.Join(dir, "foo"))
+	assert.True(t, os.IsNotExist(statErr), "marker cleared")
+}
+
+// While the marker stays, the database has no cache: the list says so and a
+// password reset refuses; the retry then removes the old user, never the
+// database's own.
+func TestPendingDelete_NameHasNoCache(t *testing.T) {
+	fc := newFakeCache()
+	dir := t.TempDir()
+	e, ctx := openCacheEngine(t, fc, dir)
+	deletedWhileDown(t, e, ctx, fc, dir, "foo")
+
+	_, err := e.ResetCachePassword(ctx, "foo")
+	require.ErrorIs(t, err, ErrCacheNotFound)
+	assert.NotContains(t, fc.calls, "reset foo", "the old keys never reach the new database")
+
+	deletedWhileDown(t, e, ctx, fc, dir, "bar")
+	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") }) // the retry fails: the marker stays
+	list, err := e.List(ctx)
+	require.NoError(t, err)
+	for _, p := range list {
+		if p.Name == "bar" {
+			assert.False(t, p.Cache, "a pending delete is no cache")
+			assert.False(t, p.CacheUnknown)
+		}
+	}
+}
+
+// AddCache on a name with a marker: the old user goes first, then the new.
+func TestAddCache_PendingDeleteWithLeftoverUser(t *testing.T) {
+	fc := newFakeCache()
+	dir := t.TempDir()
+	e, ctx := openCacheEngine(t, fc, dir)
+	deletedWhileDown(t, e, ctx, fc, dir, "foo")
+	old := fc.users["foo"]
+
+	cc, err := e.AddCache(ctx, "foo")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"users", "delete foo", "set foo"}, fc.calls[:3])
+	assert.NotEqual(t, old, cc.Password)
+	_, statErr := os.Stat(filepath.Join(dir, "foo"))
+	assert.True(t, os.IsNotExist(statErr))
+}
+
+// A delete refused by Valkey (BUSY: a reply, not an outage) is retried from
+// the list, at most once a minute, without waiting for a restart.
+func TestPendingDelete_RetriedAfterReplyError(t *testing.T) {
+	fc := newFakeCache()
+	dir := t.TempDir()
+	e, ctx := openCacheEngine(t, fc, dir)
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return now }
+	_, err := e.Create(ctx, "a", CreateOptions{Cache: true})
+	require.NoError(t, err)
+
+	// The delete itself, then its first retry at the end of the operation,
+	// are refused.
+	fc.set(func(f *fakeCache) {
+		f.failDel = fmt.Errorf("%w: BUSY Valkey is busy running a script", ErrCacheReplied)
+	})
+	require.ErrorIs(t, e.Delete(ctx, "a"), ErrCacheDeletePending)
+	fc.set(func(f *fakeCache) { f.failDel = nil })
+
+	now = now.Add(30 * time.Second)
+	_, err = e.List(ctx)
+	require.NoError(t, err)
+	assert.True(t, fc.has("a"), "not twice within a minute")
+
+	now = now.Add(31 * time.Second)
+	_, err = e.List(ctx)
+	require.NoError(t, err)
+	assert.False(t, fc.has("a"), "retried from the list, without a restart")
+	_, statErr := os.Stat(filepath.Join(dir, "a"))
+	assert.True(t, os.IsNotExist(statErr))
+}
+
+// A RemoveCache stopped part-way (timeout while deleting the keys) leaves a
+// marker: the retry finishes the key cleanup, and no later cache of the same
+// name inherits them.
+func TestRemoveCache_PartialKeepsMarker(t *testing.T) {
+	fc := newFakeCache()
+	dir := t.TempDir()
+	e, ctx := openCacheEngine(t, fc, dir)
+	_, err := e.Create(ctx, "foo", CreateOptions{Cache: true})
+	require.NoError(t, err)
+
+	fc.set(func(f *fakeCache) {
+		f.failDel = fmt.Errorf("list the keys of the cache user foo: %w", context.DeadlineExceeded)
+	})
+	require.ErrorIs(t, e.RemoveCache(ctx, "foo"), ErrCacheUnavailable)
+	_, statErr := os.Stat(filepath.Join(dir, "foo"))
+	require.NoError(t, statErr, "marker written before the delete, kept on failure")
+
+	fc.set(func(f *fakeCache) { f.failDel = nil })
+	require.NoError(t, e.RemoveCache(ctx, "foo"))
+	_, statErr = os.Stat(filepath.Join(dir, "foo"))
+	assert.True(t, os.IsNotExist(statErr), "cleared once the delete went through")
 }
