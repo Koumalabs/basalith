@@ -2,7 +2,7 @@
 # Starts Valkey at the pinned image, configured like production (TLS only,
 # databases 1, aclfile with default off and basalith-admin), with a certificate
 # made by certself.Generate for 127.0.0.1, published on 127.0.0.1:26380.
-# Creates the project user myapp with cache.ProjectRule, then runs check.mjs.
+# Creates the access myapp with cache.AccessRule, then runs check.mjs.
 # Removes the container on exit. Usage: run.sh
 set -eu
 cd "$(dirname "$0")" || exit 1

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 
 	"github.com/valkey-io/valkey-go"
@@ -39,6 +40,10 @@ func dialWith(ctx context.Context, addr string, fn dialFunc, password string, al
 		DialCtxFn: func(ctx context.Context, _ string, d *net.Dialer, _ *tls.Config) (net.Conn, error) {
 			return fn(ctx, d)
 		},
+		// KeepAlive < 0: no PING of valkey-go once per idle second on
+		// every connection (and no TCP keep-alive). The watchdog sends its
+		// own PING every 2 s.
+		Dialer:            net.Dialer{KeepAlive: -1},
 		Username:          AdminUser,
 		Password:          password,
 		DisableCache:      true,
@@ -62,14 +67,32 @@ func (a *Admin) do(ctx context.Context, args ...string) valkey.ValkeyResult {
 	return a.c.Do(ctx, a.c.B().Arbitrary(args[0]).Args(args[1:]...).Build())
 }
 
-// SetUser creates or replaces the cache user of a database with the rule of
-// ProjectRule and this password, then saves the ACL file. A failure after
+// CreateUser creates an access: the Valkey user name with the rule of
+// AccessRule and this password, then saves the ACL file. It replaces a user
+// of the same name: the caller checks that none exists. A failure after
 // ACL SETUSER went through wraps cacheaccess.ErrUserSet.
-func (a *Admin) SetUser(ctx context.Context, name, password string) error {
+func (a *Admin) CreateUser(ctx context.Context, name, password string) error {
+	return a.setUser(ctx, name, password)
+}
+
+// ResetPassword gives an access a new password (the rule of AccessRule
+// again) and closes its clients: the old password stops working at once.
+// Once the password is set, a failure says so (cacheaccess.ErrUserSet).
+func (a *Admin) ResetPassword(ctx context.Context, name, password string) error {
+	if err := a.setUser(ctx, name, password); err != nil {
+		return err
+	}
+	if err := a.killClients(ctx, name); err != nil {
+		return fmt.Errorf("%w: %w", cacheaccess.ErrUserSet, err)
+	}
+	return nil
+}
+
+func (a *Admin) setUser(ctx context.Context, name, password string) error {
 	if err := cacheaccess.ValidateName(name); err != nil {
 		return err
 	}
-	args := append([]string{"ACL", "SETUSER", name}, ProjectRule(name, HashPassword(password))...)
+	args := append([]string{"ACL", "SETUSER", name}, AccessRule(name, HashPassword(password))...)
 	if err := a.do(ctx, args...).Error(); err != nil {
 		return fmt.Errorf("set the cache user %s: %w", name, err)
 	}
@@ -82,71 +105,52 @@ func (a *Admin) SetUser(ctx context.Context, name, password string) error {
 	return nil
 }
 
-// afterSetUser lets the tests fail SetUser right after ACL SETUSER.
+// afterSetUser lets the tests fail CreateUser and ResetPassword right after
+// ACL SETUSER.
 var afterSetUser = func() error { return nil }
 
-// DeleteUser removes the cache user of a database, closes its clients and
-// deletes its keys, then saves the ACL file. A missing user is not an error,
-// so a delete interrupted halfway can be run again.
-func (a *Admin) DeleteUser(ctx context.Context, name string) error {
-	if err := cacheaccess.ValidateName(name); err != nil {
+// ErrNoSuchUser: the Valkey user is not there.
+var ErrNoSuchUser = errors.New("no such cache user")
+
+// DisableUser is the first step of a delete: the user is turned off and
+// loses its password (ACL SETUSER off resetpass), the ACL file is saved, and
+// its clients are closed. Nobody can log in with it any more; it stays, off,
+// until RemoveUser. A user that is not there is ErrNoSuchUser: ACL SETUSER
+// would create it.
+//
+// The steps of a delete take any user but default and basalith*, custom ones
+// (made by hand, names outside the format) included.
+func (a *Admin) DisableUser(ctx context.Context, name string) error {
+	if err := checkDeletable(name); err != nil {
 		return err
 	}
-	if err := a.do(ctx, "ACL", "DELUSER", name).Error(); err != nil {
-		return fmt.Errorf("delete the cache user %s: %w", name, err)
+	flags, err := a.userFlags(ctx, name)
+	if err != nil {
+		return err
 	}
-	// Saved at once: if what follows fails and Valkey restarts, the user
-	// does not come back from the ACL file.
+	if flags == nil {
+		return fmt.Errorf("%w: %s", ErrNoSuchUser, name)
+	}
+	if err := a.do(ctx, "ACL", "SETUSER", name, "off", "resetpass").Error(); err != nil {
+		return fmt.Errorf("turn off the cache user %s: %w", name, err)
+	}
 	if err := a.save(ctx); err != nil {
 		return err
 	}
-	if err := afterDelUser(); err != nil {
-		return err
-	}
-	if err := a.killClients(ctx, name); err != nil {
-		return err
-	}
-	if err := a.deleteKeys(ctx, name); err != nil {
-		return err
-	}
-	return a.save(ctx)
+	return a.killClients(ctx, name)
 }
 
-// afterDelUser lets the tests fail a delete right after ACL DELUSER.
-var afterDelUser = func() error { return nil }
-
-// ResetPassword gives the cache user of a database a new password and closes
-// its clients: the old password stops working at once. Once the password is
-// set, a failure says so (cacheaccess.ErrUserSet).
-func (a *Admin) ResetPassword(ctx context.Context, name, password string) error {
-	if err := cacheaccess.ValidateName(name); err != nil {
+// DeleteKeys is the second step of a delete: it unlinks every <name>:* key,
+// one SCAN page at a time. The name is escaped in the pattern: a hand-made
+// name holding * or ? only reaches its own keys.
+func (a *Admin) DeleteKeys(ctx context.Context, name string) error {
+	if err := checkDeletable(name); err != nil {
 		return err
 	}
-	if err := a.SetUser(ctx, name, password); err != nil {
-		return err
-	}
-	if err := a.killClients(ctx, name); err != nil {
-		return fmt.Errorf("%w: %w", cacheaccess.ErrUserSet, err)
-	}
-	return nil
-}
-
-// killClients closes the connections of a user. Valkey answers "No such user"
-// when the user is gone (ACL DELUSER already closed its clients).
-func (a *Admin) killClients(ctx context.Context, name string) error {
-	err := a.do(ctx, "CLIENT", "KILL", "USER", name).Error()
-	var verr *valkey.ValkeyError
-	if err != nil && !(errors.As(err, &verr) && strings.Contains(strings.ToLower(verr.Error()), "no such user")) {
-		return fmt.Errorf("close the clients of the cache user %s: %w", name, err)
-	}
-	return nil
-}
-
-// deleteKeys unlinks every <name>:* key, one SCAN page at a time.
-func (a *Admin) deleteKeys(ctx context.Context, name string) error {
+	match := globEscaper.Replace(name) + ":*"
 	var cursor uint64
 	for {
-		e, err := a.c.Do(ctx, a.c.B().Scan().Cursor(cursor).Match(name+":*").Count(1000).Build()).AsScanEntry()
+		e, err := a.c.Do(ctx, a.c.B().Scan().Cursor(cursor).Match(match).Count(1000).Build()).AsScanEntry()
 		if err != nil {
 			return fmt.Errorf("list the keys of the cache user %s: %w", name, err)
 		}
@@ -162,6 +166,45 @@ func (a *Admin) deleteKeys(ctx context.Context, name string) error {
 	}
 }
 
+// globEscaper escapes the pattern characters of Valkey's glob matching.
+var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`)
+
+// RemoveUser is the last step of a delete: ACL DELUSER, then the ACL file is
+// saved. A user that is not there is not an error, so an interrupted delete
+// can be run again.
+func (a *Admin) RemoveUser(ctx context.Context, name string) error {
+	if err := checkDeletable(name); err != nil {
+		return err
+	}
+	if err := a.do(ctx, "ACL", "DELUSER", name).Error(); err != nil {
+		return fmt.Errorf("delete the cache user %s: %w", name, err)
+	}
+	return a.save(ctx)
+}
+
+// checkDeletable refuses the users of Valkey and Basalith themselves
+// (cacheaccess.ErrNameReserved) and an empty name.
+func checkDeletable(name string) error {
+	if name == "" {
+		return fmt.Errorf("%w: empty name", cacheaccess.ErrInvalidName)
+	}
+	if name == "default" || strings.HasPrefix(name, "basalith") {
+		return fmt.Errorf("%w: %q", cacheaccess.ErrNameReserved, name)
+	}
+	return nil
+}
+
+// killClients closes the connections of a user. Valkey answers "No such user"
+// when the user is gone (ACL DELUSER already closed its clients).
+func (a *Admin) killClients(ctx context.Context, name string) error {
+	err := a.do(ctx, "CLIENT", "KILL", "USER", name).Error()
+	var verr *valkey.ValkeyError
+	if err != nil && !(errors.As(err, &verr) && strings.Contains(strings.ToLower(verr.Error()), "no such user")) {
+		return fmt.Errorf("close the clients of the cache user %s: %w", name, err)
+	}
+	return nil
+}
+
 func (a *Admin) save(ctx context.Context) error {
 	if err := a.do(ctx, "ACL", "SAVE").Error(); err != nil {
 		return fmt.Errorf("save the Valkey ACL file: %w", err)
@@ -169,23 +212,133 @@ func (a *Admin) save(ctx context.Context) error {
 	return nil
 }
 
-// Users returns the cache users of databases, without default, basalith-admin
-// or any other name a database cache cannot take.
-func (a *Admin) Users(ctx context.Context) (map[string]bool, error) {
-	names, err := a.do(ctx, "ACL", "USERS").AsStrSlice()
+// Users returns the Valkey users but default and basalith-admin, sorted by
+// name, each with its state (on or off) and whether it is a standard access.
+// One ACL USERS, then the ACL GETUSER of every user in a single round trip.
+func (a *Admin) Users(ctx context.Context) ([]cacheaccess.User, error) {
+	all, err := a.do(ctx, "ACL", "USERS").AsStrSlice()
 	if err != nil {
 		return nil, fmt.Errorf("list the Valkey users: %w", err)
 	}
-	users := map[string]bool{}
-	for _, n := range names {
-		if cacheaccess.ValidateName(n) == nil {
-			users[n] = true
+	var names []string
+	for _, n := range all {
+		if n != "default" && n != AdminUser {
+			names = append(names, n)
 		}
+	}
+	if len(names) == 0 {
+		return []cacheaccess.User{}, nil
+	}
+	sort.Strings(names)
+	cmds := make(valkey.Commands, len(names))
+	for i, n := range names {
+		cmds[i] = a.c.B().AclGetuser().Username(n).Build()
+	}
+	users := make([]cacheaccess.User, 0, len(names))
+	for i, res := range a.c.DoMulti(ctx, cmds...) {
+		m, err := res.AsMap()
+		if valkey.IsValkeyNil(err) {
+			continue // deleted in between
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read the Valkey user %s: %w", names[i], err)
+		}
+		u, err := readUser(names[i], m)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, u)
 	}
 	return users, nil
 }
 
-// CheckSafe checks what keeps databases apart and the server bounded: the
+// standardCommands is the commands field ACL GETUSER reports for the rule of
+// AccessRule: its + and - tokens, in order, space-separated.
+var standardCommands = func() string {
+	var cmds []string
+	for _, tok := range AccessRule("x", "") {
+		if strings.HasPrefix(tok, "+") || strings.HasPrefix(tok, "-") {
+			cmds = append(cmds, tok)
+		}
+	}
+	return strings.Join(cmds, " ")
+}()
+
+// readUser reads the reply of ACL GETUSER. The rule is standard when the key
+// patterns are exactly ~<name>:*, there is no channel, no selector, and the
+// commands are those of AccessRule. Fields this Valkey may not report
+// (databases, roles) count only when present: every database (alldbs) and no
+// role.
+func readUser(name string, m map[string]valkey.ValkeyMessage) (cacheaccess.User, error) {
+	u := cacheaccess.User{Name: name}
+	f := m["flags"]
+	flags, err := f.AsStrSlice()
+	if err != nil {
+		return u, fmt.Errorf("read the flags of the Valkey user %s: %w", name, err)
+	}
+	for _, f := range flags {
+		if f == "on" {
+			u.On = true
+		}
+	}
+	str := func(field string) (string, bool) {
+		v, ok := m[field]
+		if !ok {
+			return "", false
+		}
+		s, err := v.ToString()
+		return s, err == nil
+	}
+	empty := func(field string) bool {
+		v, ok := m[field]
+		if !ok {
+			return true
+		}
+		if s, err := v.ToString(); err == nil {
+			return s == ""
+		}
+		arr, err := v.ToArray()
+		return err == nil && len(arr) == 0
+	}
+	keys, kok := str("keys")
+	channels, cok := str("channels")
+	commands, mok := str("commands")
+	dbs, dok := str("databases")
+	_, hasDBs := m["databases"]
+	u.Standard = cacheaccess.ValidateName(name) == nil &&
+		kok && keys == "~"+name+":*" &&
+		cok && channels == "" &&
+		mok && commands == standardCommands &&
+		empty("selectors") && empty("roles") &&
+		(!hasDBs || (dok && dbs == "alldbs"))
+	return u, nil
+}
+
+// ClientCounts returns the number of open connections of each user, from one
+// CLIENT LIST, without default and basalith-admin. A user without a
+// connection is not in the map.
+func (a *Admin) ClientCounts(ctx context.Context) (map[string]int, error) {
+	list, err := a.do(ctx, "CLIENT", "LIST").ToString()
+	if err != nil {
+		return nil, fmt.Errorf("list the Valkey clients: %w", err)
+	}
+	counts := map[string]int{}
+	for _, line := range strings.Split(list, "\n") {
+		for _, field := range strings.Fields(line) {
+			user, ok := strings.CutPrefix(field, "user=")
+			if !ok {
+				continue
+			}
+			if user != "default" && user != AdminUser {
+				counts[user]++
+			}
+			break
+		}
+	}
+	return counts, nil
+}
+
+// CheckSafe checks what keeps accesses apart and the server bounded: the
 // default user is off, basalith-admin exists, maxmemory is set and the plain
 // (non-TLS) port is closed.
 func (a *Admin) CheckSafe(ctx context.Context) error {

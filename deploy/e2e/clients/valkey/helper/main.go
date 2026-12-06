@@ -1,6 +1,6 @@
 // Command helper serves run.sh: "cert DIR IP" writes cert.pem and key.pem made
 // by certself.Generate, "rule NAME PASSWORD" prints the ACL SETUSER arguments
-// of cache.ProjectRule, one per line.
+// of cache.AccessRule, one per line.
 package main
 
 import (
@@ -33,7 +33,7 @@ func run(args []string) error {
 		}
 		return os.WriteFile(filepath.Join(args[1], "key.pem"), keyPEM, 0o644)
 	case len(args) == 3 && args[0] == "rule":
-		for _, a := range cache.ProjectRule(args[1], cache.HashPassword(args[2])) {
+		for _, a := range cache.AccessRule(args[1], cache.HashPassword(args[2])) {
 			fmt.Println(a)
 		}
 		return nil

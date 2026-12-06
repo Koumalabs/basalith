@@ -59,8 +59,8 @@ func (l *Lazy) call(ctx context.Context, fn func(a *Admin) error) error {
 	err := fn(l.a)
 	var verr *valkey.ValkeyError
 	switch {
-	case err == nil, errors.Is(err, cacheaccess.ErrInvalidName), errors.Is(err, cacheaccess.ErrNameReserved):
-		// refused before any call: the connection is fine
+	case err == nil, errors.Is(err, cacheaccess.ErrInvalidName), errors.Is(err, cacheaccess.ErrNameReserved), errors.Is(err, ErrNoSuchUser):
+		// refused before any change, or answered: the connection is fine
 	case errors.As(err, &verr):
 		// Valkey answered: the connection is fine, and the caller must not
 		// take this for an outage.
@@ -73,23 +73,42 @@ func (l *Lazy) call(ctx context.Context, fn func(a *Admin) error) error {
 	return err
 }
 
-func (l *Lazy) SetUser(ctx context.Context, name, password string) error {
-	return l.call(ctx, func(a *Admin) error { return a.SetUser(ctx, name, password) })
-}
+// The operations of Admin, through the handle.
 
-func (l *Lazy) DeleteUser(ctx context.Context, name string) error {
-	return l.call(ctx, func(a *Admin) error { return a.DeleteUser(ctx, name) })
+func (l *Lazy) CreateUser(ctx context.Context, name, password string) error {
+	return l.call(ctx, func(a *Admin) error { return a.CreateUser(ctx, name, password) })
 }
 
 func (l *Lazy) ResetPassword(ctx context.Context, name, password string) error {
 	return l.call(ctx, func(a *Admin) error { return a.ResetPassword(ctx, name, password) })
 }
 
-func (l *Lazy) Users(ctx context.Context) (map[string]bool, error) {
-	var users map[string]bool
+func (l *Lazy) DisableUser(ctx context.Context, name string) error {
+	return l.call(ctx, func(a *Admin) error { return a.DisableUser(ctx, name) })
+}
+
+func (l *Lazy) DeleteKeys(ctx context.Context, name string) error {
+	return l.call(ctx, func(a *Admin) error { return a.DeleteKeys(ctx, name) })
+}
+
+func (l *Lazy) RemoveUser(ctx context.Context, name string) error {
+	return l.call(ctx, func(a *Admin) error { return a.RemoveUser(ctx, name) })
+}
+
+func (l *Lazy) Users(ctx context.Context) ([]cacheaccess.User, error) {
+	var users []cacheaccess.User
 	err := l.call(ctx, func(a *Admin) (err error) {
 		users, err = a.Users(ctx)
 		return err
 	})
 	return users, err
+}
+
+func (l *Lazy) ClientCounts(ctx context.Context) (map[string]int, error) {
+	var counts map[string]int
+	err := l.call(ctx, func(a *Admin) (err error) {
+		counts, err = a.ClientCounts(ctx)
+		return err
+	})
+	return counts, err
 }

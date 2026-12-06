@@ -33,21 +33,21 @@ func TestLazy_DialsOnDemandAndAfterFailure(t *testing.T) {
 	assert.Equal(t, 1, dials)
 
 	up = true
-	require.NoError(t, l.SetUser(ctx, "myapp", "S3cret-S3cret-S3cret"))
+	require.NoError(t, l.CreateUser(ctx, "myapp", "S3cret-S3cret-S3cret"))
 	users, err := l.Users(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"myapp": true}, users)
+	assert.Equal(t, []cacheaccess.User{{Name: "myapp", On: true, Standard: true}}, users)
 	assert.Equal(t, 2, dials, "the connection is kept")
 
 	// A refused name is not a broken connection.
-	require.ErrorIs(t, l.SetUser(ctx, "default", "x"), cacheaccess.ErrNameReserved)
+	require.ErrorIs(t, l.CreateUser(ctx, "default", "x"), cacheaccess.ErrNameReserved)
 	assert.Equal(t, 2, dials)
 
 	// A failure that may have broken the connection: dialed again next time.
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	require.Error(t, l.ResetPassword(canceled, "myapp", "N3w-N3w-N3w-N3w-N3w"))
-	require.NoError(t, l.DeleteUser(ctx, "myapp"))
+	require.NoError(t, l.RemoveUser(ctx, "myapp"))
 	assert.Equal(t, 3, dials)
 	users, err = l.Users(ctx)
 	require.NoError(t, err)

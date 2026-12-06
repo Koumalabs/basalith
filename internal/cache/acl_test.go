@@ -9,8 +9,8 @@ import (
 	"github.com/basalith/basalith/internal/cache"
 )
 
-func TestProjectRule(t *testing.T) {
-	rule := cache.ProjectRule("myapp", "h")
+func TestAccessRule(t *testing.T) {
+	rule := cache.AccessRule("myapp", "h")
 	require.NotEmpty(t, rule)
 	assert.Equal(t, "reset", rule[0], "reset must come first")
 	for _, want := range []string{

@@ -14,7 +14,6 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +38,7 @@ const adminPwIT = "valkey-admin-test-password"
 type valkeyIT struct {
 	addr string
 	tls  *tls.Config
+	c    testcontainers.Container
 }
 
 func startValkey(t *testing.T) *valkeyIT {
@@ -93,14 +93,34 @@ func startValkeyACL(t *testing.T, acl string, extraConf ...string) *valkeyIT {
 	})
 	testcontainers.CleanupContainer(t, c)
 	require.NoError(t, err)
-	host, err := c.Host(ctx)
-	require.NoError(t, err)
-	port, err := c.MappedPort(ctx, "6379/tcp")
-	require.NoError(t, err)
-	return &valkeyIT{
-		addr: net.JoinHostPort(host, port.Port()),
-		tls:  &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12},
+	v := &valkeyIT{
+		tls: &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12},
+		c:   c,
 	}
+	v.setAddr(t)
+	return v
+}
+
+// setAddr reads the address of the TLS port, which Docker may map anew after
+// a restart.
+func (v *valkeyIT) setAddr(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	host, err := v.c.Host(ctx)
+	require.NoError(t, err)
+	port, err := v.c.MappedPort(ctx, "6379/tcp")
+	require.NoError(t, err)
+	v.addr = net.JoinHostPort(host, port.Port())
+}
+
+// restart stops and starts the container: Valkey reloads its ACL file.
+func (v *valkeyIT) restart(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	stop := 10 * time.Second
+	require.NoError(t, v.c.Stop(ctx, &stop))
+	require.NoError(t, v.c.Start(ctx))
+	v.setAddr(t)
 }
 
 func selfSigned(t *testing.T) (certPEM, keyPEM []byte, pool *x509.CertPool) {
@@ -135,7 +155,7 @@ func (v *valkeyIT) admin(t *testing.T) *cache.Admin {
 	return a
 }
 
-// client connects as a project user, the way an app would (TLS, user and
+// client connects as an access, the way an app would (TLS, user and
 // password, no client-side caching).
 func (v *valkeyIT) client(t *testing.T, user, pw string) (valkey.Client, error) {
 	t.Helper()
@@ -158,14 +178,14 @@ func do(ctx context.Context, c valkey.Client, args ...string) valkey.ValkeyResul
 	return c.Do(ctx, c.B().Arbitrary(args[0]).Args(args[1:]...).Build())
 }
 
-// projectUsers creates myapp and other, each with one key, and returns their
-// clients.
-func projectUsers(t *testing.T, v *valkeyIT) (a *cache.Admin, myapp, other valkey.Client) {
+// accessUsers creates the accesses myapp and other, other with one key, and
+// returns their clients.
+func accessUsers(t *testing.T, v *valkeyIT) (a *cache.Admin, myapp, other valkey.Client) {
 	t.Helper()
 	ctx := context.Background()
 	a = v.admin(t)
-	require.NoError(t, a.SetUser(ctx, "myapp", "myapp-pw"))
-	require.NoError(t, a.SetUser(ctx, "other", "other-pw"))
+	require.NoError(t, a.CreateUser(ctx, "myapp", "myapp-pw"))
+	require.NoError(t, a.CreateUser(ctx, "other", "other-pw"))
 	var err error
 	myapp, err = v.client(t, "myapp", "myapp-pw")
 	require.NoError(t, err)
@@ -183,10 +203,10 @@ func requireNoPerm(t *testing.T, err error, cmd string) {
 	assert.Regexp(t, `^NOPERM |ACL failure in script: No permissions`, err.Error(), cmd)
 }
 
-func TestProjectUser_OwnKeys(t *testing.T) {
+func TestAccess_OwnKeys(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	_, myapp, _ := projectUsers(t, v)
+	_, myapp, _ := accessUsers(t, v)
 
 	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
 	got, err := do(ctx, myapp, "GET", "myapp:a").ToString()
@@ -224,10 +244,10 @@ func TestProjectUser_OwnKeys(t *testing.T) {
 	require.NoError(t, do(ctx, myapp, "DEL", "myapp:c").Error())
 }
 
-func TestProjectUser_OtherKeys(t *testing.T) {
+func TestAccess_OtherKeys(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	_, myapp, _ := projectUsers(t, v)
+	_, myapp, _ := accessUsers(t, v)
 	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
 
 	for _, cmd := range [][]string{
@@ -244,10 +264,10 @@ func TestProjectUser_OtherKeys(t *testing.T) {
 	}
 }
 
-func TestProjectUser_Denied(t *testing.T) {
+func TestAccess_Denied(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	a, myapp, _ := projectUsers(t, v)
+	a, myapp, _ := accessUsers(t, v)
 	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
 
 	// notRun: commands valkey-go cannot send on a plain connection, or that
@@ -322,12 +342,12 @@ func TestProjectUser_Denied(t *testing.T) {
 	assert.Regexp(t, "NOPERM|DB index is out of range", err.Error())
 }
 
-// TestProjectUser_Connection: what clients send when they connect (valkey-go,
+// TestAccess_Connection: what clients send when they connect (valkey-go,
 // ioredis, node-redis) goes through.
-func TestProjectUser_Connection(t *testing.T) {
+func TestAccess_Connection(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	a, _, _ := projectUsers(t, v)
+	a, _, _ := accessUsers(t, v)
 	for _, cmd := range [][]string{
 		{"HELLO", "3", "AUTH", "myapp", "myapp-pw"},
 		{"HELLO", "2"},
@@ -349,13 +369,13 @@ func TestProjectUser_Connection(t *testing.T) {
 	}
 }
 
-// TestProjectUser_NoKeyNamesFromTracking: a tracking client in BCAST mode
+// TestAccess_NoKeyNamesFromTracking: a tracking client in BCAST mode
 // would receive the invalidation of every changed key, other databases'
 // included. The rule refuses CLIENT TRACKING, and no invalidation arrives.
-func TestProjectUser_NoKeyNamesFromTracking(t *testing.T) {
+func TestAccess_NoKeyNamesFromTracking(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	_, _, other := projectUsers(t, v)
+	_, _, other := accessUsers(t, v)
 
 	conn, err := tls.Dial("tcp", v.addr, v.tls)
 	require.NoError(t, err)
@@ -382,57 +402,10 @@ func TestProjectUser_NoKeyNamesFromTracking(t *testing.T) {
 	assert.NotContains(t, string(out), "other:secretname")
 }
 
-func TestDeleteUser_RemovesKeysAndClients(t *testing.T) {
-	v := startValkey(t)
-	ctx := context.Background()
-	a, myapp, other := projectUsers(t, v)
-	// More keys than one SCAN page.
-	for i := range 2500 {
-		require.NoError(t, do(ctx, myapp, "SET", "myapp:"+strconv.Itoa(i), "x").Error())
-	}
-	require.NoError(t, a.DeleteUser(ctx, "myapp"))
-
-	// The open client of myapp is closed or no longer authenticated.
-	require.Error(t, do(ctx, myapp, "GET", "myapp:1").Error())
-	_, err := v.client(t, "myapp", "myapp-pw")
-	require.Error(t, err)
-
-	info, err := a.Info(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), info.Keys, "only other:a is left")
-	got, err := do(ctx, other, "GET", "other:a").ToString()
-	require.NoError(t, err)
-	assert.Equal(t, "secret", got)
-
-	users, err := a.Users(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"other": true}, users)
-
-	// Idempotent: deleting a missing user again is not an error.
-	require.NoError(t, a.DeleteUser(ctx, "myapp"))
-	require.NoError(t, a.DeleteUser(ctx, "neverexisted"))
-}
-
-// TestDeleteUser_SavedBeforeCleanup: a delete that fails after ACL DELUSER
-// (closing clients, deleting keys) has already saved the ACL file, so the
-// user does not come back when Valkey reloads it (restart).
-func TestDeleteUser_SavedBeforeCleanup(t *testing.T) {
-	v := startValkey(t)
-	ctx := context.Background()
-	a, _, _ := projectUsers(t, v)
-	cache.FailAfterDelUser(t, errors.New("injected failure"))
-	require.Error(t, a.DeleteUser(ctx, "myapp"))
-
-	require.NoError(t, do(ctx, a.Client(), "ACL", "LOAD").Error())
-	users, err := a.Users(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"other": true}, users)
-}
-
 func TestResetPassword_OldFails(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	a, myapp, _ := projectUsers(t, v)
+	a, myapp, _ := accessUsers(t, v)
 	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
 
 	require.NoError(t, a.ResetPassword(ctx, "myapp", "new-pw"))
@@ -454,10 +427,10 @@ func TestUsers_HidesInternal(t *testing.T) {
 	users, err := a.Users(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, users)
-	require.NoError(t, a.SetUser(ctx, "myapp", "pw"))
+	require.NoError(t, a.CreateUser(ctx, "myapp", "pw"))
 	users, err = a.Users(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"myapp": true}, users)
+	assert.Equal(t, []cacheaccess.User{{Name: "myapp", On: true, Standard: true}}, users)
 }
 
 func TestReservedNames(t *testing.T) {
@@ -465,12 +438,22 @@ func TestReservedNames(t *testing.T) {
 	ctx := context.Background()
 	a := v.admin(t)
 	for _, name := range []string{"default", "basalith-admin", "basalith", "Bad", "a:b", "x*"} {
-		require.Error(t, a.SetUser(ctx, name, "pw"), name)
-		require.Error(t, a.DeleteUser(ctx, name), name)
+		require.Error(t, a.CreateUser(ctx, name, "pw"), name)
 		require.Error(t, a.ResetPassword(ctx, name, "pw"), name)
 	}
+	// The steps of a delete take hand-made names too, never the users of
+	// Valkey and Basalith.
+	for _, name := range []string{"default", "basalith-admin", "basalith", ""} {
+		require.Error(t, a.DisableUser(ctx, name), name)
+		require.Error(t, a.DeleteKeys(ctx, name), name)
+		require.Error(t, a.RemoveUser(ctx, name), name)
+	}
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, users)
+	require.NoError(t, a.CheckSafe(ctx), "basalith-admin is still there")
 	// The default user is still off: no login without a user name.
-	_, err := v.client(t, "", "pw")
+	_, err = v.client(t, "", "pw")
 	require.Error(t, err)
 }
 
@@ -505,7 +488,7 @@ func TestCheckSafe(t *testing.T) {
 func TestInfo(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
-	a, myapp, _ := projectUsers(t, v)
+	a, myapp, _ := accessUsers(t, v)
 	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
 	_, err := v.client(t, "myapp", "wrong")
 	require.Error(t, err)
@@ -527,13 +510,13 @@ func TestRepair_DefaultOn(t *testing.T) {
 	ctx := context.Background()
 	a := v.admin(t)
 	require.Error(t, a.CheckSafe(ctx))
-	require.NoError(t, a.SetUser(ctx, "myapp", "myapp-pw"))
+	require.NoError(t, a.CreateUser(ctx, "myapp", "myapp-pw"))
 
 	require.NoError(t, a.Repair(ctx, adminPwIT))
 	require.NoError(t, a.CheckSafe(ctx))
 	users, err := a.Users(ctx)
 	require.NoError(t, err)
-	assert.True(t, users["myapp"], "a project user survives the repair")
+	assert.Equal(t, []cacheaccess.User{{Name: "myapp", On: true, Standard: true}}, users, "an access survives the repair")
 }
 
 func TestRepairBootstrap_NoAdmin(t *testing.T) {
@@ -559,7 +542,7 @@ func busyValkey(t *testing.T, script string) (a *cache.Admin, done <-chan error,
 	t.Helper()
 	v = startValkeyACL(t, "user default off\nuser basalith-admin on #"+cache.HashPassword(adminPwIT)+" ~* &* +@all\n", "busy-reply-threshold 1000")
 	ctx := context.Background()
-	a, myapp, _ := projectUsers(t, v)
+	a, myapp, _ := accessUsers(t, v)
 	ch := make(chan error, 1)
 	go func() { ch <- do(ctx, myapp, "EVAL", script, "1", "myapp:w").Error() }()
 	require.Eventually(t, func() bool {
@@ -642,11 +625,11 @@ func TestWatchdog_ShutdownOnClosedConnection(t *testing.T) {
 
 // Once ACL SETUSER went through, a failure after it says so
 // (cacheaccess.ErrUserSet): the new password works already.
-func TestSetUser_PartialSaysUserSet(t *testing.T) {
+func TestCreateUser_PartialSaysUserSet(t *testing.T) {
 	v := startValkey(t)
 	a := v.admin(t)
 	ctx := context.Background()
-	require.NoError(t, a.SetUser(ctx, "myapp", "old-pw"))
+	require.NoError(t, a.CreateUser(ctx, "myapp", "old-pw"))
 	cache.FailAfterSetUser(t, errors.New("ERR Error saving ACL file"))
 
 	err := a.ResetPassword(ctx, "myapp", "new-pw")
@@ -655,5 +638,5 @@ func TestSetUser_PartialSaysUserSet(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, do(ctx, c, "SET", "myapp:k", "v").Error(), "the new password works")
 
-	require.ErrorIs(t, a.SetUser(ctx, "other", "pw"), cacheaccess.ErrUserSet)
+	require.ErrorIs(t, a.CreateUser(ctx, "other", "pw"), cacheaccess.ErrUserSet)
 }
