@@ -634,9 +634,26 @@ func TestCreateUser_PartialSaysUserSet(t *testing.T) {
 
 	err := a.ResetPassword(ctx, "myapp", "new-pw")
 	require.ErrorIs(t, err, cacheaccess.ErrUserSet)
+	require.NotErrorIs(t, err, cacheaccess.ErrClientsKept, "the save failed, not CLIENT KILL")
 	c, err := v.client(t, "myapp", "new-pw")
 	require.NoError(t, err)
 	require.NoError(t, do(ctx, c, "SET", "myapp:k", "v").Error(), "the new password works")
 
 	require.ErrorIs(t, a.CreateUser(ctx, "other", "pw"), cacheaccess.ErrUserSet)
+}
+
+// CLIENT KILL failing after a new password: ErrUserSet and ErrClientsKept,
+// and the new password works.
+func TestResetPassword_ClientsKept(t *testing.T) {
+	v := startValkey(t)
+	a := v.admin(t)
+	ctx := context.Background()
+	require.NoError(t, a.CreateUser(ctx, "myapp", "old-pw"))
+	cache.FailKillClients(t, errors.New("ERR client kill failed"))
+
+	err := a.ResetPassword(ctx, "myapp", "new-pw")
+	require.ErrorIs(t, err, cacheaccess.ErrUserSet)
+	require.ErrorIs(t, err, cacheaccess.ErrClientsKept)
+	_, err = v.client(t, "myapp", "new-pw")
+	require.NoError(t, err, "the new password works")
 }

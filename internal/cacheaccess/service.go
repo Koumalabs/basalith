@@ -133,18 +133,10 @@ func New(a Admin, d Dates, s Settings, lockPath string, log *slog.Logger) *Servi
 
 // List returns the accesses, sorted by name. Valkey unreachable: an error
 // wrapping ErrUnavailable. The date table unreachable: zero dates, one log
-// line per outage. The dates of names Valkey no longer has are pruned, best
-// effort, unless a change is running (the lock is busy): a Create between
-// the read of the users and the prune would lose its date.
+// line per outage. The reads take no lock: a slow date table never holds
+// a change. Then the dates of names Valkey no longer has are pruned, best
+// effort (prune).
 func (s *Service) List(ctx context.Context) ([]Access, error) {
-	if release, err := tryAcquire(s.lock); err == nil {
-		defer release()
-		return s.list(ctx, true)
-	}
-	return s.list(ctx, false)
-}
-
-func (s *Service) list(ctx context.Context, prune bool) ([]Access, error) {
 	var users []User
 	err := s.call(ctx, "list the cache users", ErrUnavailable, func(ctx context.Context) (err error) {
 		users, err = s.admin.Users(ctx)
@@ -164,14 +156,12 @@ func (s *Service) list(ctx context.Context, prune bool) ([]Access, error) {
 	dctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	dates, derr := s.dates.CacheAccessDates(dctx)
-	names := make([]string, 0, len(users))
 	out := make([]Access, 0, len(users))
 	for _, u := range users {
-		names = append(names, u.Name)
 		out = append(out, Access{Name: u.Name, Clients: counts[u.Name], Created: dates[u.Name], State: stateOf(u)})
 	}
-	if derr == nil && prune {
-		derr = s.dates.PruneCacheAccesses(dctx, names)
+	if derr == nil {
+		derr = s.prune(ctx)
 	}
 	if ctx.Err() == nil {
 		switch s.datesOutage.Observe(derr == nil) {
@@ -187,6 +177,33 @@ func (s *Service) list(ctx context.Context, prune bool) ([]Access, error) {
 	// function's promise, not the Admin's.
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// prune forgets the dates of names Valkey no longer has. It runs only if
+// the lock of the changes is free (never waited for), around a fresh read
+// of the users: a Create between a read made without the lock and the
+// prune would lose its date. Only a date table failure is returned; a busy
+// lock, a missing lock file or Valkey failing skip the prune.
+func (s *Service) prune(ctx context.Context) error {
+	release, err := tryAcquire(s.lock)
+	if err != nil {
+		return nil
+	}
+	defer release()
+	var users []User
+	if err := s.call(ctx, "list the cache users", ErrUnavailable, func(ctx context.Context) (err error) {
+		users, err = s.admin.Users(ctx)
+		return err
+	}); err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(users))
+	for _, u := range users {
+		names = append(names, u.Name)
+	}
+	dctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return s.dates.PruneCacheAccesses(dctx, names)
 }
 
 func stateOf(u User) State {
@@ -228,8 +245,11 @@ func (s *Service) Create(ctx context.Context, name string) (Credentials, error) 
 	if err != nil {
 		return Credentials{}, fmt.Errorf("generate a password: %w", err)
 	}
+	// From here, a caller going away does not cut the change: the
+	// password it would never see is set, and the date follows.
+	wctx := context.WithoutCancel(ctx)
 	warning := ""
-	err = s.call(ctx, "create the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
+	err = s.call(wctx, "create the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
 		return s.admin.CreateUser(ctx, name, pw)
 	}, pw)
 	switch {
@@ -239,12 +259,12 @@ func (s *Service) Create(ctx context.Context, name string) (Credentials, error) 
 	case err != nil:
 		return Credentials{}, err
 	}
-	dctx, cancel := context.WithTimeout(ctx, callTimeout)
+	dctx, cancel := context.WithTimeout(wctx, callTimeout)
 	defer cancel()
 	if err := s.dates.RecordCacheAccess(dctx, name); err != nil {
 		s.log.Warn("cache access created, its date not recorded", "access", name, "err", err)
 	}
-	return s.credentials(ctx, name, pw, warning), nil
+	return s.credentials(wctx, name, pw, warning), nil
 }
 
 // ResetPassword gives an access a new password; its clients are
@@ -273,25 +293,22 @@ func (s *Service) ResetPassword(ctx context.Context, name string) (Credentials, 
 	if err != nil {
 		return Credentials{}, fmt.Errorf("generate a password: %w", err)
 	}
-	var raw error
-	err = s.call(ctx, "set a new password for the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
-		raw = s.admin.ResetPassword(ctx, name, pw)
-		return raw
+	wctx := context.WithoutCancel(ctx)
+	err = s.call(wctx, "set a new password for the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
+		return s.admin.ResetPassword(ctx, name, pw)
 	}, pw)
 	warning := ""
 	switch {
+	case errors.Is(err, ErrClientsKept):
+		s.log.Warn("cache access password set, its clients not disconnected", "access", name, "err", err)
+		warning = warnResetClients
 	case errors.Is(err, ErrUserSet):
 		s.log.Warn("cache access password set, a follow-up step failed", "access", name, "err", err)
 		warning = warnResetUnsaved
-		// The text of cache.Admin.killClients: the step that failed was
-		// CLIENT KILL, after the save.
-		if strings.Contains(raw.Error(), "close the clients") {
-			warning = warnResetClients
-		}
 	case err != nil:
 		return Credentials{}, err
 	}
-	return s.credentials(ctx, name, pw, warning), nil
+	return s.credentials(wctx, name, pw, warning), nil
 }
 
 // Delete removes an access, custom ones included, in three steps: (1) the
@@ -314,22 +331,25 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 	if !found {
 		return fmt.Errorf("%w: %q", ErrNotFound, name)
 	}
-	if err := s.call(ctx, "turn off the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
+	// From here, a caller going away does not cut a step: each one runs
+	// to its own bound.
+	wctx := context.WithoutCancel(ctx)
+	if err := s.call(wctx, "turn off the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
 		return s.admin.DisableUser(ctx, name)
 	}); err != nil {
 		return err
 	}
-	if err := s.call(ctx, "delete the keys of the cache access "+name, ErrTimeout, func(ctx context.Context) error {
+	if err := s.call(wctx, "delete the keys of the cache access "+name, ErrTimeout, func(ctx context.Context) error {
 		return s.admin.DeleteKeys(ctx, name)
 	}); err != nil {
 		return err
 	}
-	if err := s.call(ctx, "remove the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
+	if err := s.call(wctx, "remove the cache access "+name, ErrUnavailable, func(ctx context.Context) error {
 		return s.admin.RemoveUser(ctx, name)
 	}); err != nil {
 		return err
 	}
-	dctx, cancel := context.WithTimeout(ctx, callTimeout)
+	dctx, cancel := context.WithTimeout(wctx, callTimeout)
 	defer cancel()
 	if err := s.dates.ForgetCacheAccess(dctx, name); err != nil {
 		s.log.Warn("cache access deleted, its date not forgotten", "access", name, "err", err)
@@ -362,8 +382,13 @@ func (s *Service) credentials(ctx context.Context, name, pw, warning string) Cre
 		Host:   net.JoinHostPort(s.settings.Host, strconv.Itoa(s.settings.Port)),
 	}
 	c := Credentials{Name: name, Password: pw, URL: u.String(), KeyPrefix: name + ":", Warning: warning}
-	if s.settings.SelfSigned && s.settings.CA != nil {
-		c.CA = string(s.settings.CA(ctx))
+	if s.settings.SelfSigned {
+		if s.settings.CA != nil {
+			c.CA = string(s.settings.CA(ctx))
+		}
+		if c.CA == "" {
+			s.log.Warn("self-signed cache certificate unreadable: credentials without CA", "access", name)
+		}
 	}
 	return c
 }
@@ -381,10 +406,15 @@ func (s *Service) call(ctx context.Context, step string, unreachable error, fn f
 	err := fn(cctx)
 	answered := err == nil || errors.Is(err, ErrReplied) || errors.Is(err, ErrNotFound) ||
 		errors.Is(err, ErrInvalidName) || errors.Is(err, ErrNameReserved)
-	if ctx.Err() != nil && !answered {
+	// The keys of a delete past the time limit: Valkey answered all along,
+	// there was just much to delete. Not an outage.
+	timedOut := errors.Is(unreachable, ErrTimeout) && errors.Is(err, context.DeadlineExceeded)
+	// ErrUserSet first: the change went through, whatever the context
+	// says; the caller must still get the password.
+	if ctx.Err() != nil && !answered && !errors.Is(err, ErrUserSet) {
 		return fmt.Errorf("%s: %w", step, ctx.Err())
 	}
-	switch s.valkeyOutage.Observe(answered) {
+	switch s.valkeyOutage.Observe(answered || timedOut) {
 	case engine.OutageDown:
 		s.log.Warn("cache unreachable", "step", step, "cause", cause(err))
 	case engine.OutageStill:
@@ -399,7 +429,7 @@ func (s *Service) call(ctx context.Context, step string, unreachable error, fn f
 	if answered {
 		return scrubbed
 	}
-	if errors.Is(unreachable, ErrTimeout) && !errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(unreachable, ErrTimeout) && !timedOut {
 		unreachable = ErrUnavailable
 	}
 	return fmt.Errorf("%w: %w", unreachable, scrubbed)
@@ -417,7 +447,7 @@ func cause(err error) string {
 }
 
 // markers: the errors a scrubbed error keeps reachable.
-var markers = []error{ErrInvalidName, ErrNameReserved, ErrNotFound, ErrUserSet, ErrReplied,
+var markers = []error{ErrInvalidName, ErrNameReserved, ErrNotFound, ErrUserSet, ErrClientsKept, ErrReplied,
 	context.DeadlineExceeded, context.Canceled}
 
 // scrubbedError: a message cleaned of secrets, and only the marker errors

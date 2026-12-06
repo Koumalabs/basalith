@@ -40,3 +40,11 @@ func FailAfterSetUser(t interface{ Cleanup(func()) }, err error) {
 	afterSetUser = func() error { return err }
 	t.Cleanup(func() { afterSetUser = old })
 }
+
+// FailKillClients makes the CLIENT KILL step of ResetPassword fail, until
+// the test ends.
+func FailKillClients(t interface{ Cleanup(func()) }, err error) {
+	old := beforeKillClients
+	beforeKillClients = func() error { return err }
+	t.Cleanup(func() { beforeKillClients = old })
+}

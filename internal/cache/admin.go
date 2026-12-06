@@ -77,13 +77,18 @@ func (a *Admin) CreateUser(ctx context.Context, name, password string) error {
 
 // ResetPassword gives an access a new password (the rule of AccessRule
 // again) and closes its clients: the old password stops working at once.
-// Once the password is set, a failure says so (cacheaccess.ErrUserSet).
+// Once the password is set, a failure says so (cacheaccess.ErrUserSet, and
+// cacheaccess.ErrClientsKept when CLIENT KILL is the step that failed).
 func (a *Admin) ResetPassword(ctx context.Context, name, password string) error {
 	if err := a.setUser(ctx, name, password); err != nil {
 		return err
 	}
-	if err := a.killClients(ctx, name); err != nil {
-		return fmt.Errorf("%w: %w", cacheaccess.ErrUserSet, err)
+	err := beforeKillClients()
+	if err == nil {
+		err = a.killClients(ctx, name)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w: %w", cacheaccess.ErrUserSet, cacheaccess.ErrClientsKept, err)
 	}
 	return nil
 }
@@ -108,6 +113,10 @@ func (a *Admin) setUser(ctx context.Context, name, password string) error {
 // afterSetUser lets the tests fail CreateUser and ResetPassword right after
 // ACL SETUSER.
 var afterSetUser = func() error { return nil }
+
+// beforeKillClients lets the tests fail the CLIENT KILL step of
+// ResetPassword.
+var beforeKillClients = func() error { return nil }
 
 // DisableUser is the first step of a delete: the user is turned off and
 // loses its password (ACL SETUSER off resetpass), the ACL file is saved, and

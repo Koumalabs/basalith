@@ -34,6 +34,10 @@ var (
 	// follow-up step failed (ACL SAVE, CLIENT KILL). The new password is the
 	// one that works: the caller still returns it.
 	ErrUserSet = errors.New("the cache user is set, but a follow-up step failed")
+	// ErrClientsKept: with ErrUserSet, the follow-up step that failed is the
+	// disconnection of the clients (CLIENT KILL) after a new password: the
+	// ones connected with the old password stay until they reconnect.
+	ErrClientsKept = errors.New("the clients of the cache user could not be disconnected")
 	// ErrReplied marks a failure where Valkey answered with an error reply:
 	// Valkey is up, this is not an outage.
 	ErrReplied = errors.New("Valkey refused the request")

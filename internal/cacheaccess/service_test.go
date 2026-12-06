@@ -286,6 +286,19 @@ func TestCreate_SelfSignedCA(t *testing.T) {
 	assert.Equal(t, "-----BEGIN CERTIFICATE-----\n", c.CA)
 }
 
+func TestCreate_SelfSignedNoCA(t *testing.T) {
+	s := settings
+	s.SelfSigned = true
+	s.CA = func(context.Context) []byte { return nil }
+	fx := newFixture(t, s)
+	c, err := fx.svc.Create(t.Context(), "shop")
+	require.NoError(t, err)
+	assert.Empty(t, c.CA)
+	assert.Equal(t, 1, logLines(fx.logs), fx.logs.String())
+	assert.Contains(t, fx.logs.String(), "level=WARN")
+	assert.NotContains(t, fx.logs.String(), c.Password)
+}
+
 func TestCreate_IPv6Host(t *testing.T) {
 	s := settings
 	s.Host = "2001:db8::1"
@@ -411,11 +424,94 @@ func TestResetPassword_RefusesOffAndMissing(t *testing.T) {
 func TestResetPassword_UserSetWarning(t *testing.T) {
 	fx := newFixture(t, settings)
 	fx.admin.users["shop"] = &fakeUser{pw: "old", on: true, standard: true}
-	fx.admin.errs["ResetPassword"] = fmt.Errorf("%w: close the clients of the cache user shop: %w", ErrUserSet, ErrReplied)
+	fx.admin.errs["ResetPassword"] = fmt.Errorf("%w: save the Valkey ACL file: %w", ErrUserSet, ErrReplied)
 	c, err := fx.svc.ResetPassword(t.Context(), "shop")
 	require.NoError(t, err)
 	assert.Len(t, c.Password, 32)
-	assert.NotEmpty(t, c.Warning)
+	assert.Equal(t, warnResetUnsaved, c.Warning)
+}
+
+func TestResetPassword_ClientsKeptWarning(t *testing.T) {
+	fx := newFixture(t, settings)
+	fx.admin.users["shop"] = &fakeUser{pw: "old", on: true, standard: true}
+	// the text says nothing of clients: the marker alone chooses
+	fx.admin.errs["ResetPassword"] = fmt.Errorf("%w: %w: step 2: %w", ErrUserSet, ErrClientsKept, ErrReplied)
+	c, err := fx.svc.ResetPassword(t.Context(), "shop")
+	require.NoError(t, err)
+	assert.Len(t, c.Password, 32)
+	assert.Equal(t, warnResetClients, c.Warning)
+}
+
+// cancelAdmin cancels the caller's context inside a write, then lets the
+// write end with err.
+type cancelAdmin struct {
+	*fakeAdmin
+	cancel  context.CancelFunc
+	err     error
+	ctxDone bool
+}
+
+func (c *cancelAdmin) CreateUser(ctx context.Context, name, pw string) error {
+	c.cancel()
+	c.ctxDone = ctx.Err() != nil
+	if err := c.fakeAdmin.CreateUser(ctx, name, pw); err != nil {
+		return err
+	}
+	return c.err
+}
+
+func (c *cancelAdmin) DisableUser(ctx context.Context, name string) error {
+	c.cancel()
+	c.ctxDone = ctx.Err() != nil
+	return c.fakeAdmin.DisableUser(ctx, name)
+}
+
+func TestCreate_CallerGoneAfterSetUser(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		warning string
+	}{
+		{"set and saved", nil, ""},
+		{"save cut", fmt.Errorf("%w: save the Valkey ACL file: %w", ErrUserSet, context.Canceled), warnCreateUnsaved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t, settings)
+			ctx, cancel := context.WithCancel(t.Context())
+			ca := &cancelAdmin{fakeAdmin: fx.admin, cancel: cancel, err: tc.err}
+			fx.svc.admin = ca
+			c, err := fx.svc.Create(ctx, "shop")
+			require.NoError(t, err)
+			assert.False(t, ca.ctxDone, "the write runs without the caller's cancel")
+			assert.Len(t, c.Password, 32)
+			assert.Equal(t, c.Password, fx.admin.users["shop"].pw)
+			assert.Equal(t, tc.warning, c.Warning)
+			assert.Contains(t, fx.dates.dates, "shop", "the date follows")
+		})
+	}
+}
+
+func TestCall_UserSetBeatsCallerGone(t *testing.T) {
+	fx := newFixture(t, settings)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := fx.svc.call(ctx, "step", ErrUnavailable, func(context.Context) error {
+		return fmt.Errorf("%w: %w", ErrUserSet, context.Canceled)
+	})
+	assert.ErrorIs(t, err, ErrUserSet)
+}
+
+func TestDelete_CallerGoneMidway(t *testing.T) {
+	fx := newFixture(t, settings)
+	fx.admin.users["shop"] = &fakeUser{pw: "pw", on: true, standard: true}
+	fx.dates.dates["shop"] = fx.dates.now
+	ctx, cancel := context.WithCancel(t.Context())
+	ca := &cancelAdmin{fakeAdmin: fx.admin, cancel: cancel}
+	fx.svc.admin = ca
+	require.NoError(t, fx.svc.Delete(ctx, "shop"))
+	assert.False(t, ca.ctxDone)
+	assert.NotContains(t, fx.admin.users, "shop")
+	assert.NotContains(t, fx.dates.dates, "shop")
 }
 
 func TestDelete(t *testing.T) {
@@ -456,6 +552,19 @@ func TestDelete_InterruptedThenResumed(t *testing.T) {
 	require.NoError(t, fx.svc.Delete(t.Context(), "shop"))
 	assert.NotContains(t, fx.admin.users, "shop")
 	assert.NotContains(t, fx.dates.dates, "shop")
+}
+
+func TestDelete_KeysTimeoutIsNoOutage(t *testing.T) {
+	fx := newFixture(t, settings)
+	fx.admin.users["shop"] = &fakeUser{on: true, standard: true}
+	fx.admin.errs["DeleteKeys"] = fmt.Errorf("list the keys of the cache user shop: %w", context.DeadlineExceeded)
+	err := fx.svc.Delete(t.Context(), "shop")
+	assert.ErrorIs(t, err, ErrTimeout)
+	assert.NotErrorIs(t, err, ErrUnavailable)
+	assert.NotContains(t, fx.logs.String(), "unreachable")
+	// the next call says nothing of a return either
+	require.NoError(t, fx.svc.Delete(t.Context(), "shop"))
+	assert.NotContains(t, fx.logs.String(), "reachable again")
 }
 
 func TestDelete_NotFound(t *testing.T) {
@@ -532,6 +641,49 @@ func TestList_NoPruneWhileAChangeRuns(t *testing.T) {
 	_, err := fx.svc.List(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, fx.dates.pruned)
+}
+
+// hangingDates blocks CacheAccessDates until released (or its context
+// ends), and says when it is in.
+type hangingDates struct {
+	*fakeDates
+	in      chan struct{}
+	release chan struct{}
+}
+
+func (h *hangingDates) CacheAccessDates(ctx context.Context) (map[string]time.Time, error) {
+	close(h.in)
+	select {
+	case <-h.release:
+	case <-ctx.Done():
+	}
+	return h.fakeDates.CacheAccessDates(ctx)
+}
+
+func TestList_SlowDatesDoNotHoldACreate(t *testing.T) {
+	fx := newFixture(t, settings)
+	fx.admin.users["api"] = &fakeUser{on: true, standard: true}
+	hd := &hangingDates{fakeDates: fx.dates, in: make(chan struct{}), release: make(chan struct{})}
+	fx.svc.dates = hd
+	fx.svc.lockWait = 500 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := fx.svc.List(t.Context())
+		done <- err
+	}()
+	<-hd.in
+	start := time.Now()
+	_, err := fx.svc.Create(t.Context(), "shop")
+	require.NoError(t, err, "the List holds no lock while it reads")
+	assert.Less(t, time.Since(start), 400*time.Millisecond)
+
+	close(hd.release)
+	require.NoError(t, <-done)
+	// the prune read the users again, under the lock: shop keeps its date
+	require.Len(t, fx.dates.pruned, 1)
+	assert.ElementsMatch(t, []string{"api", "shop"}, fx.dates.pruned[0])
+	assert.Contains(t, fx.dates.dates, "shop")
 }
 
 func TestErrors_ScrubPassword(t *testing.T) {
