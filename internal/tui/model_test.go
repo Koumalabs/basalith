@@ -1946,3 +1946,15 @@ func TestProbe_LocalOnPrivateAddress(t *testing.T) {
 		next.(Model).prep.cancelProbe()
 	}
 }
+
+func TestChecks_CachePortToOpen(t *testing.T) {
+	cfg := testConfig(&fakeService{}, &testClock{})
+	m, _ := atChecks(t, cfg, mockupChecks())
+	assert.NotContains(t, m.View().Content, "6380/tcp", "cache module off: nothing to open")
+
+	cfg.modules = modules.Defaults()
+	cfg.modules[modules.Cache] = true
+	m, _ = atChecks(t, cfg, mockupChecks())
+	assert.Contains(t, m.View().Content, "6380/tcp")
+	assert.Contains(t, m.View().Content, "nc -vz db.example.com 6380")
+}

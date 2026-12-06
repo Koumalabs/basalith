@@ -36,6 +36,7 @@ var stepTitles = []string{
 	"Protection against password guessing",
 	"Backups and monitoring",
 	"Console and administrator account",
+	"Cache",
 }
 
 func TestInstall_StepsInOrder(t *testing.T) {
@@ -50,13 +51,13 @@ func TestInstall_StepsInOrder(t *testing.T) {
 		titles = append(titles, e.Title)
 	}
 	assert.Equal(t, stepTitles, titles)
-	assert.Len(t, ofKind(evs, StepDone), 8)
+	assert.Len(t, ofKind(evs, StepDone), 9)
 	assert.Empty(t, ofKind(evs, StepFailed))
 	require.Len(t, ofKind(evs, Finished), 1)
 	assert.Equal(t, Finished, evs[len(evs)-1].Kind)
 
 	st := fx.state()
-	for n := 1; n <= 8; n++ {
+	for n := 1; n <= 9; n++ {
 		assert.True(t, st.IsDone(n), "step %d", n)
 	}
 	require.NotNil(t, st.Inputs, "copy for a rollback to an earlier version")
@@ -121,7 +122,7 @@ func TestInstall_StepsInOrder(t *testing.T) {
 
 func TestStepTitles(t *testing.T) {
 	titles := StepTitles()
-	require.Len(t, titles, 8)
+	require.Len(t, titles, 9)
 	assert.Equal(t, "Pooler and its log copy", titles[4])
 	assert.Equal(t, "Backups and monitoring", titles[6])
 }
@@ -166,7 +167,7 @@ func TestInstall_SecondRunDoesNothing(t *testing.T) {
 	require.NoError(t, err)
 	evs := fx.drain()
 	assert.Empty(t, ofKind(evs, StepStarted))
-	assert.Len(t, ofKind(evs, StepDone), 8)
+	assert.Len(t, ofKind(evs, StepDone), 9)
 	assert.Equal(t, conf, fx.conf())
 	// Only the read commands of the summary (SSH ports).
 	for _, c := range fx.fake.Calls()[before:] {
@@ -195,10 +196,10 @@ func TestInstall_ResumeSkipsDone(t *testing.T) {
 
 	evs := fx.drain()
 	started := ofKind(evs, StepStarted)
-	require.Len(t, started, 5)
+	require.Len(t, started, 6)
 	assert.Equal(t, 4, started[0].Step)
 	done := ofKind(evs, StepDone)
-	require.Len(t, done, 8)
+	require.Len(t, done, 9)
 	for i := 0; i < 3; i++ {
 		assert.Equal(t, i+1, done[i].Step)
 		assert.Equal(t, DetailAlreadyDone, done[i].Detail)
@@ -935,7 +936,7 @@ func TestPrepare_MigratesStateInputs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"settingsInConf": true`)
 	fx.assertInputsMirrorConf()
-	assert.Len(t, fx.state().Done, 8, "the progress is kept")
+	assert.Len(t, fx.state().Done, 9, "the progress is kept")
 	assert.Equal(t, fx.confSettings().Digest(), fx.state().SettingsDigest)
 }
 
@@ -970,7 +971,7 @@ func TestRun_UnchangedSettingsSkipsDoneSteps(t *testing.T) {
 	require.NoError(t, err)
 	evs := fx.drain()
 	done := ofKind(evs, StepDone)
-	require.Len(t, done, 8)
+	require.Len(t, done, 9)
 	for _, e := range done {
 		assert.Equal(t, DetailAlreadyDone, e.Detail, "step %d", e.Step)
 	}
@@ -1000,7 +1001,7 @@ func TestRun_HandEditRedoesDoneSteps(t *testing.T) {
 	require.NoError(t, err)
 
 	evs := fx.drain()
-	assert.Len(t, ofKind(evs, StepStarted), 8, "all the done steps are redone")
+	assert.Len(t, ofKind(evs, StepStarted), 9, "all the done steps are redone")
 	for _, e := range ofKind(evs, StepDone) {
 		assert.NotEqual(t, DetailAlreadyDone, e.Detail, "step %d", e.Step)
 	}
@@ -1018,7 +1019,7 @@ func TestRun_HandEditRedoesDoneSteps(t *testing.T) {
 	st := fx.state()
 	assert.NotEqual(t, oldDigest, st.SettingsDigest)
 	assert.Equal(t, fx.confSettings().Digest(), st.SettingsDigest)
-	assert.Len(t, st.Done, 8)
+	assert.Len(t, st.Done, 9)
 
 	// A third run, without change: everything is "already done".
 	_, err = fx.inst.Run(context.Background(), in)
@@ -1049,7 +1050,7 @@ func TestRun_RedoInterruptedRedoesAgain(t *testing.T) {
 	in.PoolerPort = 0
 	_, err = fx.inst.Run(context.Background(), in)
 	require.NoError(t, err)
-	assert.Len(t, ofKind(fx.drain(), StepStarted), 8)
+	assert.Len(t, ofKind(fx.drain(), StepStarted), 9)
 	assert.Equal(t, 7000, fx.poolerCalls[len(fx.poolerCalls)-1].port)
 	assert.Equal(t, fx.confSettings().Digest(), fx.state().SettingsDigest)
 }
@@ -1073,7 +1074,7 @@ func TestRun_ResumeKeepsDoneSteps(t *testing.T) {
 	require.NoError(t, err)
 	evs := fx.drain()
 	done := ofKind(evs, StepDone)
-	require.Len(t, done, 8)
+	require.Len(t, done, 9)
 	for i := 0; i < 3; i++ {
 		assert.Equal(t, DetailAlreadyDone, done[i].Detail)
 	}
@@ -1081,7 +1082,7 @@ func TestRun_ResumeKeepsDoneSteps(t *testing.T) {
 	for _, e := range ofKind(evs, StepStarted) {
 		started = append(started, e.Step)
 	}
-	assert.Equal(t, []int{4, 5, 6, 7, 8}, started)
+	assert.Equal(t, []int{4, 5, 6, 7, 8, 9}, started)
 	assert.Equal(t, []string{testEmail}, fx.adminCreated)
 	assert.Equal(t, 1, fx.obtained)
 }
@@ -1096,7 +1097,7 @@ func TestRun_ReapplyCreatesAdminWhenStep8NotDone(t *testing.T) {
 	_, err := fx.inst.Run(context.Background(), in)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testEmail}, fx.adminCreated, "step 8 never done creates the account")
-	assert.Len(t, ofKind(fx.drain(), StepStarted), 8)
+	assert.Len(t, ofKind(fx.drain(), StepStarted), 9)
 }
 
 func TestPrepare_OtherDomainRefused(t *testing.T) {
@@ -1206,7 +1207,7 @@ func TestRun_RevertAfterInterruptedRedoRedoesAll(t *testing.T) {
 	_, err = fx.inst.Run(context.Background(), in)
 	require.NoError(t, err)
 	evs := fx.drain()
-	assert.Len(t, ofKind(evs, StepStarted), 8)
+	assert.Len(t, ofKind(evs, StepStarted), 9)
 	for _, e := range ofKind(evs, StepDone) {
 		assert.NotEqual(t, DetailAlreadyDone, e.Detail, "step %d", e.Step)
 	}
@@ -1227,7 +1228,7 @@ func TestRun_InterruptedReconcileRedoesAll(t *testing.T) {
 	in.PoolerPort = 0
 	_, err = fx.inst.Run(context.Background(), in)
 	require.NoError(t, err)
-	assert.Len(t, ofKind(fx.drain(), StepStarted), 8, "an interrupted reconcile is redone")
+	assert.Len(t, ofKind(fx.drain(), StepStarted), 9, "an interrupted reconcile is redone")
 }
 
 // keptCopy prepares a reinstallation after "uninstall --keep-data": some
@@ -1366,7 +1367,7 @@ func TestRun_HandEditConsolePortRedoesSteps(t *testing.T) {
 	require.NoError(t, err)
 
 	evs := fx.drain()
-	assert.Len(t, ofKind(evs, StepStarted), 8, "all the done steps are redone")
+	assert.Len(t, ofKind(evs, StepStarted), 9, "all the done steps are redone")
 	var lines []string
 	for _, c := range fx.fake.Calls()[before:] {
 		lines = append(lines, c.Line)

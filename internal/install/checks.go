@@ -72,7 +72,7 @@ func (i *Installer) checkSettings(in Inputs) config.Settings {
 }
 
 // wantedPorts are the ports Basalith will listen on: Postgres and the pooler
-// always, the console and port 80 depending on their modules.
+// always, the console, port 80 and the cache depending on their modules.
 func wantedPorts(s config.Settings) []hostcheck.PortUse {
 	ports := []hostcheck.PortUse{
 		{Port: s.PostgresPort, What: hostcheck.WhatPostgres, Owner: "postgres"},
@@ -83,6 +83,9 @@ func wantedPorts(s config.Settings) []hostcheck.PortUse {
 	}
 	if s.Modules.On(modules.Certificate) {
 		ports = append(ports, hostcheck.PortUse{Port: 80, What: hostcheck.WhatLetsEncrypt})
+	}
+	if s.Modules.On(modules.Cache) {
+		ports = append(ports, hostcheck.PortUse{Port: s.CachePort, What: hostcheck.WhatCache, Owner: cacheProgram})
 	}
 	return ports
 }
@@ -183,7 +186,17 @@ func (i *Installer) checks(ctx context.Context, in Inputs, prev []hostcheck.Resu
 	res[5] = hostcheck.Result{ID: "pooler", Title: "Pooler port", Status: hostcheck.Pending,
 		Detail: fmt.Sprintf("from your computer, run: nc -vz %s %d", in.Domain, s.PoolerPort),
 		Fix:    "Open " + strconv.Itoa(s.PoolerPort) + "/tcp in your hosting provider's firewall (non blocking check)."}
+	if s.Modules.On(modules.Cache) {
+		res[5].Detail += CacheProbeLine(in.Domain, s.CachePort)
+		res[5].Fix = "Open " + strconv.Itoa(s.PoolerPort) + "/tcp and " + strconv.Itoa(s.CachePort) + "/tcp in your hosting provider's firewall (non blocking check)."
+	}
 	return res
+}
+
+// CacheProbeLine is added to the pooler port check when the cache module is
+// on: the cache port is checked the same way, from the user's computer.
+func CacheProbeLine(host string, port int) string {
+	return fmt.Sprintf("; for the cache: nc -vz %s %d", host, port)
 }
 
 // Exposed lists, without changing anything, the ports listening publicly that the

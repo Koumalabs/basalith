@@ -382,3 +382,25 @@ func TestModuleViewFrom_InvalidConfFallsBack(t *testing.T) {
 	assert.True(t, stale)
 	assert.Equal(t, s.View(nil).Modules, v.Modules)
 }
+
+func TestModuleDisableCache_TypedPhrase(t *testing.T) {
+	plan := install.ModulePlan{StrongConfirm: true, ConfirmPhrase: install.CacheRemovePhrase}
+	f := &fakeModules{plan: plan}
+	r := runModule(t, moduleDeps(f), "cache\n", "disable", "cache")
+	assert.Equal(t, 1, r.code)
+	assert.Contains(t, r.out, "Type \"remove cache\" to confirm: ")
+	assert.Nil(t, f.applied, "the module name is not the phrase")
+
+	f = &fakeModules{plan: plan}
+	r = runModule(t, moduleDeps(f), "remove cache\n", "disable", "cache")
+	require.Equal(t, 0, r.code, r.err)
+	require.NotNil(t, f.applied)
+	assert.Equal(t, install.CacheRemovePhrase, f.applied.Confirmation)
+
+	// A script: --yes without a terminal confirms.
+	f = &fakeModules{plan: plan}
+	r = runModule(t, moduleDeps(f), "", "disable", "cache", "--yes")
+	require.Equal(t, 0, r.code, r.err)
+	require.NotNil(t, f.applied)
+	assert.Equal(t, install.CacheRemovePhrase, f.applied.Confirmation)
+}

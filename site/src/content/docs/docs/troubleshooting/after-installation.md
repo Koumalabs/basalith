@@ -48,6 +48,17 @@ Action: Run sudo basalith cert renew: it redoes the reload without cutting conne
 
 **What to do.** Run `sudo basalith cert renew`. It only redoes the reload (no new request to Let's Encrypt) and cuts nothing. **Do not run `docker restart basalith-pgbouncer`**: it cuts the connections in progress. `cert reload` is only for a provided certificate (see [The provided certificate is not reloaded](#the-provided-certificate-is-not-reloaded)).
 
+#### The certificate was renewed, but the cache still serves the old one
+
+```text
+cert renew: The certificate is renewed, but the cache (Valkey) did not reload it: …
+Action: Run sudo basalith cert renew: it redoes the reload without cutting connections.
+```
+
+**Why.** With the `cache` module on, Valkey serves the same certificate as PgBouncer. The new certificate is on disk and PgBouncer took it, but Valkey did not answer the reload.
+
+**What to do.** Run `sudo basalith cert renew`. It redoes both reloads (no new request to Let's Encrypt) and cuts nothing. If it fails again, read `sudo docker logs basalith-valkey`.
+
 ### Server without a domain
 
 #### Domain: none
@@ -245,6 +256,41 @@ Action: First run sudo ufw allow 6432/tcp, then run sudo basalith install again.
 Action: First run sudo ufw allow 6432/tcp, then run sudo basalith upgrade again.
 ```
 
+#### A program is listening on the cache port (module)
+
+```text
+Message: … is listening on 6380: the cache needs this port.
+Action: Stop that program, or choose another BASALITH_CACHE_PORT in /etc/basalith/basalith.conf and apply it with sudo basalith install, then run sudo basalith module enable cache again.
+```
+
+**Why.** You ran `module enable cache`, and another program, often a Redis or a Valkey of your own, holds the cache port.
+
+**What to do.** Stop the program, or choose another port and apply it, then run the command again.
+
+#### Disabling the cache must be confirmed
+
+```text
+Message: Disabling the cache deletes Valkey and every cache user: it must be confirmed.
+Action: Run sudo basalith module disable cache again and type "remove cache" when asked.
+```
+
+**Why.** `module disable cache` removes the Valkey container and every cache user: the applications lose their cache and their `REDIS_URL` stops working. It is typed in full, like disabling the firewall. In a script (no terminal), `--yes` confirms.
+
+**What to do.** Run the command again and type `remove cache`.
+
+#### Valkey could not be removed
+
+```text
+Message: The Valkey container could not be removed: …
+Action: Run "sudo docker rm -f basalith-valkey", then run sudo basalith install again.
+Message: Valkey is removed, but its users could not be deleted (/var/lib/basalith/valkey-acl): …
+Action: Run "sudo rm -rf /var/lib/basalith/valkey-acl", then run sudo basalith install again.
+```
+
+**Why.** You ran `module disable cache`. Docker refused to remove the container, or the folder of the cache users could not be deleted.
+
+**What to do.** Run the command of the action, then `sudo basalith install`, which finishes the change.
+
 #### No alert channel is configured (module)
 
 ```text
@@ -258,7 +304,7 @@ Action: Run sudo basalith alerts configure telegram (or discord), then run again
 
 #### Answers that are not errors
 
-- `Canceled: nothing was changed.`: you did not confirm, or you mistyped `firewall`.
+- `Canceled: nothing was changed.`: you did not confirm, or you mistyped `firewall` (or `remove cache`).
 - `Interrupted: run "sudo basalith install" to bring everything back in line with /etc/basalith/basalith.conf.`: you pressed Ctrl+C during the change. Run `sudo basalith install`.
 - `Another Basalith command (installation, update, uninstall, module, certificate or alerts) is already running`: see [Another Basalith command is already running](#another-basalith-command-is-already-running).
 
@@ -706,6 +752,17 @@ Action: Run sudo basalith cert reload again, or run sudo docker restart …: it 
 **Why.** PgBouncer did not take the new copy.
 
 **What to do.** Run `cert reload` again. Restarting the container also works, but cuts the connections in progress.
+
+#### The provided certificate is copied, but the cache did not reload it
+
+```text
+Message: The provided certificate is copied, but the cache (Valkey) did not reload it: …
+Action: Run sudo basalith cert reload again: it reloads the certificate without cutting connections.
+```
+
+**Why.** With the `cache` module on, Valkey serves the same certificate as PgBouncer. PgBouncer took the new copy, Valkey did not answer the reload.
+
+**What to do.** Run `cert reload` again: it redoes both reloads. If it fails again, read `sudo docker logs basalith-valkey`.
 
 A refused certificate leaves the old one in place, and the command exits with a non-zero code: a certbot hook (`--deploy-hook`) sees it as a failure. The refusal is also written, timestamped, to the log. The checks are those of [Provided certificate](/docs/troubleshooting/before-installation/#provided-certificate).
 

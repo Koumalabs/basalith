@@ -1,5 +1,5 @@
 // Package tui is the full-screen interface of "basalith install": the
-// input, the checks, the 8 steps, then the summary (mockups 6
+// input, the checks, the 9 steps, then the summary (mockups 6
 // to 9). The model is pure (Update and View); Run wires it to a terminal.
 package tui
 
@@ -439,6 +439,9 @@ func startModules(inst *install.Installer, in *install.Inputs) modules.Set {
 	p, err := inst.Preview(*in)
 	if err != nil || p.Settings.Modules == nil {
 		set := modules.Defaults()
+		for _, n := range in.With {
+			set[n] = true
+		}
 		for _, n := range in.Without {
 			set[n] = false
 		}

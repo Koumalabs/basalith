@@ -155,7 +155,7 @@ func knownSecrets() []string {
 		return nil
 	}
 	return []string{cfg.AdminDSN, cfg.PoolerAdminDSN, cfg.AuthPassword, cfg.ExplorerPassword,
-		cfg.PostgresPassword, cfg.PoolerAdminPassword, cfg.S3.AccessKey, cfg.S3.SecretKey}
+		cfg.PostgresPassword, cfg.PoolerAdminPassword, cfg.ValkeyAdminPassword, cfg.S3.AccessKey, cfg.S3.SecretKey}
 }
 
 // openUpgradeApply prepares `basalith upgrade apply`: the installer of

@@ -35,7 +35,7 @@ reachable from the computer.
 
 ### 3. Full installation
 
-- [ ] The 8 steps pass; the final screen gives the `ssh -L` tunnel, the console
+- [ ] The 9 steps pass (the Cache step says `skipped: module off` without `--with cache`); the final screen gives the `ssh -L` tunnel, the console
   address and the account.
 - [ ] Total time noted. Goal: under 5 min excluding DNS.
 - [ ] The database files (`/var/lib/basalith/postgres/18/docker`) are readable

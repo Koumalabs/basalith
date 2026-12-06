@@ -12,7 +12,7 @@ import (
 	"github.com/basalith/basalith/internal/install"
 )
 
-// Screen 2: the 8 steps (mockup 7), the failure (mockup 8) or the cancellation.
+// Screen 2: the 9 steps (mockup 7), the failure (mockup 8) or the cancellation.
 
 type stepStatus int
 
@@ -77,6 +77,7 @@ var (
 		"Protection against password guessing",
 		"Nightly backups and monitoring",
 		"Console + administrator account",
+		"Cache (Valkey, if the module is on)",
 	}
 	// shortLabels name a step that failed, was canceled or was already done.
 	shortLabels = []string{
@@ -88,6 +89,7 @@ var (
 		"Protection against password guessing",
 		"Backups and monitoring",
 		"Console and administrator account",
+		"Cache",
 	}
 	// donePrefixes come before the detail of a finished step (empty: the detail
 	// already starts with the name of the step).
@@ -100,6 +102,7 @@ var (
 		"Protection against password guessing: ",
 		"Backups ",
 		"",
+		"Cache: ",
 	}
 )
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/basalith/basalith/internal/acme"
 	"github.com/basalith/basalith/internal/auth"
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/firewall"
@@ -188,6 +189,12 @@ type hooks struct {
 	pauser func(r system.Runner, f system.Files) pgsetup.Pauser
 	// setMax changes max_connections and restarts Postgres.
 	setMax func(ctx context.Context, r system.Runner, f system.Files, t pgsetup.Tuning, superPassword string, p pgsetup.Pauser) (pgsetup.MaxResult, error)
+	// cache installs or updates Valkey (cachesetup.Ensure), removeCache
+	// deletes its container (cachesetup.Remove), reloadCache makes it read
+	// its certificate again (cachesetup.Reload).
+	cache       func(ctx context.Context, r system.Runner, f system.Files, c cachesetup.Config, adminPassword string) (bool, error)
+	removeCache func(ctx context.Context, r system.Runner) error
+	reloadCache func(ctx context.Context, socket, adminPassword, certFile, keyFile string) error
 }
 
 // withDefaults returns a copy where each missing call is the real one. The Installer
@@ -237,6 +244,15 @@ func (h hooks) withDefaults() hooks {
 	}
 	if h.setMax == nil {
 		h.setMax = pgsetup.SetMaxConnections
+	}
+	if h.cache == nil {
+		h.cache = cachesetup.Ensure
+	}
+	if h.removeCache == nil {
+		h.removeCache = cachesetup.Remove
+	}
+	if h.reloadCache == nil {
+		h.reloadCache = cachesetup.Reload
 	}
 	return h
 }
@@ -876,7 +892,7 @@ func (in Inputs) Validate() error {
 // PrepTitle is the title of the failures from before step 1 (Event.Step is 0).
 const PrepTitle = "Preparation"
 
-// Run executes the 8 steps, skipping those already done, and sends the
+// Run executes the 9 steps, skipping those already done, and sends the
 // events. A failed step stops everything and returns a *StepError; a
 // failure from before step 1 too, with a StepFailed of step 0 (PrepTitle).
 // A cancellation returns the context error, without a failure event.
@@ -893,7 +909,7 @@ func (i *Installer) Run(ctx context.Context, in Inputs) (Summary, error) {
 // errUnfinished: Reconcile only brings a finished installation back in line.
 var errUnfinished = errors.New("the installation is not finished: run sudo basalith install again")
 
-// Reconcile redoes the 8 steps, in order and regardless of those
+// Reconcile redoes the 9 steps, in order and regardless of those
 // already done, from the settings of basalith.conf: it is the
 // reconcile of "basalith upgrade". Each step is idempotent;
 // the valid certificate is kept, no administrator account is created
@@ -975,14 +991,14 @@ func (i *Installer) drive(r *run, start time.Time) (Summary, error) {
 		r.unchanged = false
 		done := st.IsDone(r.step)
 		if done && !r.reconcile && !r.reapply {
-			i.logf("== Step %d/8: %s: already done", r.step, s.title)
+			i.logf("== Step %d/%d: %s: already done", r.step, len(steps), s.title)
 			i.emit(ctx, Event{Kind: StepDone, Step: r.step, Title: s.title, Detail: DetailAlreadyDone})
 			continue
 		}
 		// reapply never touches a step not done yet: it is done
 		// as in Run (step 8 creates the account).
 		r.redoing = r.reconcile || done
-		i.logf("== Step %d/8: %s", r.step, s.title)
+		i.logf("== Step %d/%d: %s", r.step, len(steps), s.title)
 		i.emit(ctx, Event{Kind: StepStarted, Step: r.step, Title: s.title})
 		t0 := i.now()
 		detail, err := s.run(ctx, r)
@@ -1289,6 +1305,10 @@ const (
 	// keyExplorerPw: roles basalith_x_<project>. Basalith owns these roles and resets their
 	// password at each bootstrap: lost, it is regenerated (not in readConf).
 	keyExplorerPw = "BASALITH_EXPLORER_PASSWORD"
+	// keyValkeyPw: basalith-admin of Valkey. Generated even with the cache
+	// module off, so that enabling it needs nothing more; Valkey only ever
+	// gets its SHA-256 (ACL file).
+	keyValkeyPw = "BASALITH_VALKEY_ADMIN_PASSWORD"
 )
 
 // readConf reads basalith.conf again and refuses to continue if a secret already
@@ -1340,7 +1360,7 @@ func (r *run) readConf(st State) error {
 // other keys (S3, Vercel region...) and writes the file. readConf and
 // mergeSettings must run before.
 func (r *run) loadConf(st State) error {
-	for _, k := range []string{keyPostgresPw, keyAuthPw, keyAdminPw, keyExplorerPw} {
+	for _, k := range []string{keyPostgresPw, keyAuthPw, keyAdminPw, keyExplorerPw, keyValkeyPw} {
 		if r.conf[k] != "" {
 			continue
 		}
@@ -1351,7 +1371,7 @@ func (r *run) loadConf(st State) error {
 		r.conf[k] = pw
 	}
 	r.secrets = secrets{postgres: r.conf[keyPostgresPw], auth: r.conf[keyAuthPw], admin: r.conf[keyAdminPw], explorer: r.conf[keyExplorerPw]}
-	r.redact = append(r.redact, r.secrets.postgres, r.secrets.auth, r.secrets.admin, r.secrets.explorer, r.conf["BASALITH_S3_SECRET_KEY"], r.conf["BASALITH_S3_ACCESS_KEY"])
+	r.redact = append(r.redact, r.secrets.postgres, r.secrets.auth, r.secrets.admin, r.secrets.explorer, r.conf[keyValkeyPw], r.conf["BASALITH_S3_SECRET_KEY"], r.conf["BASALITH_S3_ACCESS_KEY"])
 
 	console := strconv.Itoa(r.in.ConsolePort)
 	listen := []string{net.JoinHostPort("127.0.0.1", console)}

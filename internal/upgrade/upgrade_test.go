@@ -1713,6 +1713,18 @@ func TestCheckModules_IgnoresUpdates(t *testing.T) {
 	assert.Empty(t, only(e.calls, "probe-modules-path:"), "nothing to protect: the candidate is not queried before it is put in place")
 }
 
+// The cache is off unless enabled: on every server that never enabled it,
+// it must not make the candidate queried nor a binary without modules
+// refused (such a binary has no cache to turn on).
+func TestCheckModules_IgnoresCache(t *testing.T) {
+	e := newEnv(t)
+	e.noModules[newBin] = true
+	e.modulesOff = []modules.Name{modules.Cache}
+	require.NoError(t, e.run(Options{}))
+	assert.Equal(t, newBin, e.get(BinaryPath))
+	assert.Empty(t, only(e.calls, "probe-modules-path:"), "nothing to protect: the candidate is not queried before it is put in place")
+}
+
 // The units of the automatic apply: removed before a binary without
 // modules, stopped at each rollback (an old binary does not have
 // "updates apply").

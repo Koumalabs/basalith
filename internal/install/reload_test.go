@@ -522,3 +522,57 @@ func TestRenewCert_WritesACMESource(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "acme\n", fx.read(CertSourcePath))
 }
+
+func TestReloadCert_ReloadsValkey(t *testing.T) {
+	fx := newRenewFix(t, 60)
+	fx.provided(85)
+	calls := fx.withCache()
+	fx.d.Config.Modules[modules.Certificate] = false
+	res, err := ReloadCert(context.Background(), fx.d)
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+	assert.Equal(t, []string{"reload", "reload valkey"}, fx.order)
+	assert.Len(t, *calls, 1)
+	assert.Equal(t, SourceProvided+"\n", fx.read(CertSourcePath))
+}
+
+func TestReloadCert_ValkeyFailureRetried(t *testing.T) {
+	fx := newRenewFix(t, 60)
+	fx.provided(85)
+	fx.withCache()
+	fx.d.Config.Modules[modules.Certificate] = false
+	fx.d.ReloadCache = func(context.Context, string, string, string, string) error {
+		return errors.New("valkey-secret-xyz refused")
+	}
+	_, err := ReloadCert(context.Background(), fx.d)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "the cache (Valkey) did not reload it")
+	assert.NotContains(t, se.Cause+se.Fix, "valkey-secret-xyz")
+	assert.Equal(t, SourcePending+"\n", fx.read(CertSourcePath), "the next cert reload redoes it")
+
+	calls := fx.withCache()
+	fx.d.Config.Modules[modules.Certificate] = false
+	res, err := ReloadCert(context.Background(), fx.d)
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+	assert.Len(t, *calls, 1)
+}
+
+// Step 3 redone with a renewed Let's Encrypt certificate: PgBouncer and Valkey
+// both reload it.
+func TestStepCert_ACMEReloadsValkey(t *testing.T) {
+	fx := newFixture(t)
+	calls := fx.fakeCache()
+	fx.installed()
+	vals := fx.conf()
+	vals[modules.Cache.Key()] = "on"
+	fx.writeConf(vals)
+	fx.fake.On("docker inspect -f {{.State.Status}} basalith-valkey", out("running\n"), nil)
+	fx.served(10, SourceACME) // to renew
+	_, err := fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+	require.Len(t, calls.reloads, 1)
+	assert.Equal(t, "/run/basalith/valkey/valkey.sock|"+poolersetup.CertFile+"|"+poolersetup.KeyFile, calls.reloads[0])
+	assert.Equal(t, SourceACME+"\n", fx.read(CertSourcePath))
+}

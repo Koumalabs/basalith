@@ -110,6 +110,7 @@ func TestNft_Syntax(t *testing.T) {
 	for name, s := range map[string]firewall.Spec{
 		"without tailscale": {SSHPorts: []int{22, 2222}, PoolerPort: 6432},
 		"with tailscale":    {SSHPorts: []int{22}, PoolerPort: 6432, Tailscale: true},
+		"with cache":        {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380, Tailscale: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rules, err := s.Nft()
@@ -200,4 +201,49 @@ func TestSpecValidate_ExtraPortPostgresRefused(t *testing.T) {
 	require.ErrorAs(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{5432}}.Validate(), &fe)
 	assert.Contains(t, fe.Cause, "5432")
 	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, ExtraPorts: []int{5432, 8080}}.Validate())
+}
+
+func TestNft_CachePortLimited(t *testing.T) {
+	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380}.Nft()
+	require.NoError(t, err)
+	s := string(got)
+	limit4 := "tcp dport 6380 ct state new meter basalith_cache4 { ip saddr limit rate over 30/second burst 60 packets } drop"
+	limit6 := "tcp dport 6380 ct state new meter basalith_cache6 { ip6 saddr limit rate over 30/second burst 60 packets } drop"
+	accept := "tcp dport { 80, 6380, 6432 } accept"
+	require.Contains(t, s, limit4)
+	require.Contains(t, s, limit6)
+	require.Contains(t, s, accept)
+	assert.Less(t, strings.Index(s, limit4), strings.Index(s, accept))
+	assert.Less(t, strings.Index(s, limit6), strings.Index(s, accept))
+	assert.Equal(t, []int{80, 6380, 6432}, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380}.OpenPorts())
+
+	got, err = firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432}.Nft()
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "basalith_cache")
+	assert.NotContains(t, string(got), "6380")
+}
+
+func TestValidate_CachePortNotPostgres(t *testing.T) {
+	for name, s := range map[string]firewall.Spec{
+		"postgres":       {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 5432},
+		"postgres moved": {SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, CachePort: 5433},
+		"console":        {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 7400},
+		"console moved":  {SSHPorts: []int{22}, PoolerPort: 6432, ConsolePort: 7500, CachePort: 7500},
+		"pooler":         {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6432},
+		"ssh":            {SSHPorts: []int{22, 2222}, PoolerPort: 6432, CachePort: 2222},
+		"https":          {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 443},
+		"too big":        {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 65536},
+		"negative":       {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fe *firewall.Error
+			require.ErrorAs(t, s.Validate(), &fe)
+			assert.NotEmpty(t, fe.Fix)
+			_, err := s.Nft()
+			assert.Error(t, err)
+		})
+	}
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380}.Validate())
+	// Moved: 5432 is free again.
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, CachePort: 5432}.Validate())
 }

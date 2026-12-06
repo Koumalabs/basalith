@@ -154,7 +154,7 @@ func newModuleChangeCommand(deps Deps, enable bool) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.BoolVar(&fl.yes, "yes", false, "do not ask for confirmation (disabling the firewall is still confirmed on a terminal)")
+	f.BoolVar(&fl.yes, "yes", false, "do not ask for confirmation (disabling the firewall or the cache is still confirmed on a terminal)")
 	if enable {
 		f.StringVar(&fl.acmeDir, "acme-directory", "", "ACME directory (tests)")
 		f.StringVar(&fl.acmeCA, "acme-ca-cert", "", "ACME authority certificate (tests)")
@@ -244,18 +244,26 @@ func runModuleChange(cmd *cobra.Command, deps Deps, enable bool, arg string, fl 
 		}
 	}
 
-	// Disabling the firewall is typed in full: on a terminal even with
-	// --yes; without a terminal, --yes is enough (script).
+	// Disabling the firewall or the cache is typed in full: on a terminal
+	// even with --yes; without a terminal, --yes is enough (script).
+	phrase := p.ConfirmPhrase
+	if phrase == "" {
+		phrase = string(name)
+	}
+	if p.StrongConfirm && fl.yes && !stdoutIsTerminal(out) {
+		p.Confirmation = phrase
+	}
 	switch {
 	case p.StrongConfirm && (stdoutIsTerminal(out) || !fl.yes):
-		fmt.Fprintf(out, "Type \"%s\" to confirm: ", name)
+		fmt.Fprintf(out, "Type \"%s\" to confirm: ", phrase)
 		line, err := readAnswer(out, answers)
 		if err != nil {
 			return err
 		}
-		if line != string(name) {
+		if line != phrase {
 			return &ExitError{Code: 1, Msg: moduleCancel}
 		}
+		p.Confirmation = line
 	case !fl.yes:
 		fmt.Fprint(out, "Continue? [y/N] ")
 		line, err := readAnswer(out, answers)

@@ -19,6 +19,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/basalith/basalith/internal/auth"
+	bconfig "github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -1029,6 +1030,12 @@ func (m Model) viewChecks() string {
 		openings = append(openings, opening{"80/tcp", "Let's Encrypt certificate (creation and renewal, leave it open)"})
 	}
 	openings = append(openings, opening{port + "/tcp", "Postgres connections from your applications"})
+	if m.input.modules.On(modules.Cache) {
+		cache := cmp.Or(m.input.preview.Settings.CachePort, bconfig.DefaultSettings().CachePort)
+		host := cmp.Or(in.Domain, in.IP, m.cfg.detectedIP)
+		openings = append(openings, opening{strconv.Itoa(cache) + "/tcp",
+			"cache connections from your applications (TLS); check it from your computer: nc -vz " + host + " " + strconv.Itoa(cache)})
+	}
 	for _, o := range openings {
 		lines = append(lines, m.wrapStyled(o.why, padTo("       "+st.bold.Render(o.port), 17), strings.Repeat(" ", 17), st.dim)...)
 	}

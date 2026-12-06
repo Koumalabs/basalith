@@ -242,3 +242,77 @@ func TestCertRenew_MarkerAfterReload(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, SourceACME, servedSource(fx.files))
 }
+
+// withCache turns the cache module on, with Valkey running.
+func (fx *renewFix) withCache() *[]string {
+	fx.d.Config.Modules = modules.Defaults()
+	fx.d.Config.Modules[modules.Cache] = true
+	fx.d.Config.ValkeyAdminPassword = "valkey-secret-xyz"
+	fx.d.Config.ValkeySocket = "/run/basalith/valkey/valkey.sock"
+	fx.fake.On("docker inspect -f {{.State.Status}} basalith-valkey", out("running\n"), nil)
+	var calls []string
+	fx.d.ReloadCache = func(_ context.Context, socket, pw, cert, key string) error {
+		assert.Equal(fx.t, "valkey-secret-xyz", pw)
+		calls = append(calls, socket+"|"+cert+"|"+key)
+		fx.order = append(fx.order, "reload valkey")
+		return nil
+	}
+	return &calls
+}
+
+func TestReloadRenewed_ReloadsValkey(t *testing.T) {
+	fx := newRenewFix(t, 5)
+	calls := fx.withCache()
+	res, err := RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.True(t, res.Renewed)
+	assert.Equal(t, []string{"obtain", "reload", "reload valkey"}, fx.order)
+	assert.Equal(t, []string{"/run/basalith/valkey/valkey.sock|" + poolersetup.CertFile + "|" + poolersetup.KeyFile}, *calls)
+	assert.Equal(t, SourceACME, servedSource(fx.files))
+
+	// Module off: never Valkey.
+	fx = newRenewFix(t, 5)
+	fx.d.ReloadCache = func(context.Context, string, string, string, string) error {
+		t.Fatal("no Valkey reload with the module off")
+		return nil
+	}
+	_, err = RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	for _, l := range fx.fake.Lines() {
+		assert.NotContains(t, l, "basalith-valkey")
+	}
+}
+
+func TestReloadRenewed_ValkeyStoppedNotReloaded(t *testing.T) {
+	fx := newRenewFix(t, 5)
+	fx.withCache()
+	fx.fake.On("docker inspect -f {{.State.Status}} basalith-valkey", system.Result{}, exitErr(1, "Error: No such object: basalith-valkey"))
+	_, err := RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"obtain", "reload"}, fx.order, "Valkey reads the new files when it starts")
+}
+
+func TestReloadRenewed_ValkeyFailureStaysPending(t *testing.T) {
+	fx := newRenewFix(t, 5)
+	fx.withCache()
+	fx.d.ReloadCache = func(context.Context, string, string, string, string) error {
+		return errors.New("connect: valkey-secret-xyz refused")
+	}
+	_, err := RenewCert(context.Background(), fx.d, false)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "the cache (Valkey) did not reload it")
+	assert.Equal(t, ReloadRenewedFix, se.Fix)
+	assert.NotContains(t, se.Cause+se.Fix, "valkey-secret-xyz")
+	assert.Equal(t, SourceACMEPending, servedSource(fx.files))
+
+	// cert renew redoes the reloads, without a new request.
+	calls := fx.withCache()
+	fx.order = nil
+	res, err := RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.True(t, res.Reloaded)
+	assert.Equal(t, []string{"reload", "reload valkey"}, fx.order)
+	assert.Len(t, *calls, 1)
+	assert.Equal(t, SourceACME, servedSource(fx.files))
+}

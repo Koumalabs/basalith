@@ -42,6 +42,7 @@ func TestState_MarkDoneWritesExactFormat(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &got))
 	assert.Equal(t, map[string]any{
 		"version":        float64(1),
+		"steps":          float64(9),
 		"settingsDigest": "abc123",
 		"inputs": map[string]any{
 			"domain": "db.exemple.com", "email": "toi@exemple.com", "adminEmail": "toi@exemple.com",

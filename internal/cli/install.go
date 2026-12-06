@@ -54,7 +54,7 @@ const (
 type installFlags struct {
 	domain, ip, email                     string
 	poolerPort, postgresPort, consolePort int
-	without                               []string
+	without, with                         []string
 	certFile, keyFile, extraPorts         string
 	tailscale, noTS, yes                  bool
 	acmeDir, acmeCA                       string
@@ -94,6 +94,7 @@ func newInstallCommand(deps Deps) *cobra.Command {
 	f.IntVar(&fl.postgresPort, "postgres-port", 0, fmt.Sprintf("Postgres port, on 127.0.0.1 only (%d by default)", def.PostgresPort))
 	f.IntVar(&fl.consolePort, "console-port", 0, fmt.Sprintf("console port (%d by default)", def.ConsolePort))
 	f.StringSliceVar(&fl.without, "without", nil, "module to disable (repeatable): "+moduleNames())
+	f.StringSliceVar(&fl.with, "with", nil, "module off by default to enable (repeatable): "+optInNames())
 	f.StringVar(&fl.certFile, "cert", "", "full certificate (chain included) to use without the certificate module")
 	f.StringVar(&fl.keyFile, "key", "", "key of the provided certificate")
 	f.StringVar(&fl.extraPorts, "open-ports", "", "ports to open in addition in the firewall, separated by commas (e.g. 443,8080)")
@@ -154,6 +155,27 @@ func moduleNames() string {
 	return strings.Join(out, ", ")
 }
 
+// optIn lists the modules --with takes: off by default and enabled by the
+// installation alone. Alerts are not one: they need a channel first.
+func optIn() []modules.Name {
+	var out []modules.Name
+	d := modules.Defaults()
+	for _, n := range modules.All() {
+		if !d.On(n) && n != modules.Alerts {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func optInNames() string {
+	var out []string
+	for _, n := range optIn() {
+		out = append(out, string(n))
+	}
+	return strings.Join(out, ", ")
+}
+
 // inputs reads the options; the values not given stay empty (zero,
 // nil): those of basalith.conf are kept.
 func (fl installFlags) inputs(cmd *cobra.Command) (install.Inputs, error) {
@@ -172,6 +194,16 @@ func (fl installFlags) inputs(cmd *cobra.Command) (install.Inputs, error) {
 			return in, &ExitError{Code: 1, Msg: "Error: " + err.Error() + ". Fix the --without option."}
 		}
 		in.Without = append(in.Without, n)
+	}
+	for _, v := range fl.with {
+		n, err := modules.Parse(strings.TrimSpace(v))
+		if err != nil {
+			return in, &ExitError{Code: 1, Msg: "Error: " + err.Error() + ". Fix the --with option."}
+		}
+		if !slices.Contains(optIn(), n) {
+			return in, &ExitError{Code: 1, Msg: "Error: --with only takes a module that is off by default (" + optInNames() + "): " + string(n) + " is on unless --without disables it."}
+		}
+		in.With = append(in.With, n)
 	}
 	if cmd.Flags().Changed("open-ports") {
 		ports, err := parsePorts(fl.extraPorts)

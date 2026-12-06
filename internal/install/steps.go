@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/basalith/basalith/internal/acme"
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/certfile"
 	"github.com/basalith/basalith/internal/certself"
+	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/guard"
@@ -83,14 +85,15 @@ type StepError struct {
 
 func (e *StepError) Error() string { return e.Cause }
 
-// step is one of the 8 steps. run returns the detail shown once the step
+// step is one of the 9 steps. run returns the detail shown once the step
 // is done.
 type step struct {
 	title string
 	run   func(ctx context.Context, r *run) (string, error)
 }
 
-// steps are the 8 steps, in order.
+// steps are the 9 steps, in order. A new step goes last: install-state.json
+// keeps the done steps by number (State.Steps).
 var steps = []step{
 	{"Docker", stepDocker},
 	{"Firewall", stepFirewall},
@@ -100,6 +103,7 @@ var steps = []step{
 	{"Protection against password guessing", stepGuard},
 	{"Backups and monitoring", stepBackups},
 	{"Console and administrator account", stepConsole},
+	{"Cache", stepCache},
 }
 
 // RelaunchLine is the last line after a failure: done steps are
@@ -115,7 +119,7 @@ func RelaunchLine(done int) string {
 	}
 }
 
-// StepTitles returns the titles of the 8 steps, in order.
+// StepTitles returns the titles of the 9 steps, in order.
 func StepTitles() []string {
 	out := make([]string, len(steps))
 	for i, s := range steps {
@@ -220,7 +224,8 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 	_, _, tsPresent := hostcheck.Tailscale(ctx, r.i.Runner)
 	spec := firewall.Spec{SSHPorts: ports, SSHGuessed: !found, PoolerPort: r.in.PoolerPort, Tailscale: tsPresent,
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
-		ExtraPorts: r.in.ExtraPorts, CloseHTTP: !r.settings.Modules.On(modules.Certificate)}
+		ExtraPorts: r.in.ExtraPorts, CloseHTTP: !r.settings.Modules.On(modules.Certificate),
+		CachePort: cachePort(r.settings)}
 	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(ports[0]))
 	if err != nil {
 		return "", err
@@ -236,7 +241,26 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 	if r.in.UseTailscale {
 		console = "console on localhost and on Tailscale"
 	}
-	return firewallDetail(rep, ports) + " · " + console, nil
+	detail := firewallDetail(rep, ports) + " · " + console
+	if rep.Mode == "ufw" && spec.CachePort != 0 {
+		detail += " · " + UFWCacheNotice(spec.CachePort)
+	}
+	return detail, nil
+}
+
+// UFWCacheNotice: with UFW, the cache port is only opened; the limit of new
+// connections per address exists only with the Basalith nftables rules.
+func UFWCacheNotice(port int) string {
+	return "cache port " + strconv.Itoa(port) + ": no limit of new connections per IP address with UFW (only with the Basalith nftables rules)"
+}
+
+// cachePort is the port the firewall opens for the cache: zero without the
+// cache module.
+func cachePort(s config.Settings) int {
+	if !s.Modules.On(modules.Cache) {
+		return 0
+	}
+	return s.CachePort
 }
 
 // firewallDetail says what is open. With UFW, Basalith does not touch
@@ -346,9 +370,9 @@ func selfSignedCert(ctx context.Context, r *run) (string, error) {
 		return "", &StepError{Cause: "The self-signed certificate could not be made: " + shortErr(err) + ".",
 			Fix: "Run sudo basalith install again. If it fails again, see " + LogDir + "."}
 	}
-	// PgBouncer running: the marker says "not reloaded" before the files
-	// change, so an interruption leaves a reload to redo.
-	running, err := poolerRunning(ctx, r.i.Runner)
+	// PgBouncer or Valkey running: the marker says "not reloaded" before the
+	// files change, so an interruption leaves a reload to redo.
+	running, err := r.tlsServed(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -384,37 +408,11 @@ func selfSignedDetail(certPEM []byte, ip net.IP) string {
 	return fmt.Sprintf("self-signed for %s (valid until %s)", ip, FormatDate(notAfter))
 }
 
-// reloadSelfSigned makes PgBouncer, if it is running, read the installed
-// self-signed certificate. SourceSelfSignedPending stays as long as the
-// RELOAD has not succeeded: the next run redoes it.
+// reloadSelfSigned makes PgBouncer and Valkey, those running, read the
+// installed self-signed certificate. SourceSelfSignedPending stays as long as
+// a reload has not succeeded: the next run redoes it.
 func (r *run) reloadSelfSigned(ctx context.Context) error {
-	running, err := poolerRunning(ctx, r.i.Runner)
-	if err != nil {
-		return err
-	}
-	if !running {
-		if err := writeSource(r.i.Files, SourceSelfSigned); err != nil {
-			return certWriteError()
-		}
-		return nil
-	}
-	if err := writeSource(r.i.Files, SourceSelfSignedPending); err != nil {
-		return certWriteError()
-	}
-	r.detail("PgBouncer is reloading the new certificate")
-	if err := r.h.reload(ctx, poolersetup.RunningAdminDSN(ctx, r.i.Runner, r.cfg.PoolerAdminDSN)); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return &StepError{
-			Cause: system.Redact("The self-signed certificate is in place, but PgBouncer did not reload it: "+shortErr(err)+".", r.redact),
-			Fix:   "Check that PgBouncer is running (sudo docker logs " + poolersetup.Container + "), then run the command again: the certificate will be reloaded.",
-		}
-	}
-	if err := writeSource(r.i.Files, SourceSelfSigned); err != nil {
-		return certWriteError()
-	}
-	return nil
+	return r.reloadServed(ctx, "The self-signed certificate is in place", SourceSelfSignedPending, SourceSelfSigned)
 }
 
 // certFingerprint is the fingerprint of the served self-signed certificate
@@ -494,37 +492,92 @@ func (r *run) installACME(ctx context.Context, certPEM, keyPEM []byte, notAfter 
 	return fmt.Sprintf("for %s (valid until %s)", r.in.Domain, englishDate(notAfter)), nil
 }
 
-// reloadACME makes PgBouncer, if it is running, read the installed Let's
-// Encrypt certificate again. The SourceACMEPending marker stays as long as the RELOAD
-// has not succeeded: the next run redoes it.
+// reloadACME makes PgBouncer and Valkey, those running, read the installed
+// Let's Encrypt certificate again. The SourceACMEPending marker stays as long
+// as a reload has not succeeded: the next run redoes it.
 func (r *run) reloadACME(ctx context.Context) error {
-	running, err := poolerRunning(ctx, r.i.Runner)
+	return r.reloadServed(ctx, "The Let's Encrypt certificate is in place", SourceACMEPending, SourceACME)
+}
+
+// reloadServed makes PgBouncer (RELOAD) and Valkey (CONFIG SET), those
+// running, read the served certificate again, without cutting connections.
+// The pending marker is written first and replaced by done only once both
+// reloaded: a failure leaves it, and the next run (or cert renew) redoes
+// both. Neither running: done right away, each reads the files at its start.
+// what starts the cause of a failure ("The … certificate is in place").
+func (r *run) reloadServed(ctx context.Context, what, pending, done string) error {
+	pooler, err := poolerRunning(ctx, r.i.Runner)
 	if err != nil {
 		return err
 	}
-	if !running {
-		if err := writeSource(r.i.Files, SourceACME); err != nil {
+	valkey, err := r.cacheRunning(ctx)
+	if err != nil {
+		return err
+	}
+	if !pooler && !valkey {
+		if err := writeSource(r.i.Files, done); err != nil {
 			return certWriteError()
 		}
 		return nil
 	}
-	if err := writeSource(r.i.Files, SourceACMEPending); err != nil {
+	if err := writeSource(r.i.Files, pending); err != nil {
 		return certWriteError()
 	}
-	r.detail("PgBouncer is reloading the new certificate")
-	if err := r.h.reload(ctx, poolersetup.RunningAdminDSN(ctx, r.i.Runner, r.cfg.PoolerAdminDSN)); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return &StepError{
-			Cause: system.Redact("The Let's Encrypt certificate is in place, but PgBouncer did not reload it: "+shortErr(err)+".", r.redact),
-			Fix:   "Check that PgBouncer is running (sudo docker logs " + poolersetup.Container + "), then run the command again: the certificate will be reloaded.",
+	if pooler {
+		r.detail("PgBouncer is reloading the new certificate")
+		if err := r.h.reload(ctx, poolersetup.RunningAdminDSN(ctx, r.i.Runner, r.cfg.PoolerAdminDSN)); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &StepError{
+				Cause: system.Redact(what+", but PgBouncer did not reload it: "+shortErr(err)+".", r.redact),
+				Fix:   "Check that PgBouncer is running (sudo docker logs " + poolersetup.Container + "), then run the command again: the certificate will be reloaded.",
+			}
 		}
 	}
-	if err := writeSource(r.i.Files, SourceACME); err != nil {
+	if valkey {
+		if err := r.reloadValkey(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &StepError{
+				Cause: system.Redact(what+", but "+MsgCacheNotReloaded+": "+shortErr(err)+".", r.redact),
+				Fix:   "Check that Valkey is running (sudo docker logs " + cachesetup.Container + "), then run the command again: the certificate will be reloaded.",
+			}
+		}
+	}
+	if err := writeSource(r.i.Files, done); err != nil {
 		return certWriteError()
 	}
 	return nil
+}
+
+// MsgCacheNotReloaded ends the cause of a failed Valkey reload.
+const MsgCacheNotReloaded = "the cache (Valkey) did not reload it"
+
+// tlsServed says whether PgBouncer or Valkey (cache module) is running: one
+// of them serves the certificate and must reload it.
+func (r *run) tlsServed(ctx context.Context) (bool, error) {
+	pooler, err := poolerRunning(ctx, r.i.Runner)
+	if err != nil || pooler {
+		return pooler, err
+	}
+	return r.cacheRunning(ctx)
+}
+
+// cacheRunning says whether Valkey runs with the cache module on. Without
+// the module, nothing is asked of Docker.
+func (r *run) cacheRunning(ctx context.Context) (bool, error) {
+	if !r.settings.Modules.On(modules.Cache) {
+		return false, nil
+	}
+	return containerRunning(ctx, r.i.Runner, cachesetup.Container)
+}
+
+// reloadValkey makes Valkey read the served certificate (cachesetup.Reload).
+func (r *run) reloadValkey(ctx context.Context) error {
+	r.detail("Valkey is reloading the new certificate")
+	return r.h.reloadCache(ctx, r.cfg.ValkeySocket, r.cfg.ValkeyAdminPassword, cachesetup.CertFile, cachesetup.KeyFile)
 }
 
 func certWriteError() *StepError {
@@ -571,6 +624,10 @@ func stepProvidedCert(ctx context.Context, r *run) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	valkey, err := r.cacheRunning(ctx)
+	if err != nil {
+		return "", err
+	}
 	// Reloaded even without a change: a run interrupted after the copy
 	// would otherwise leave PgBouncer on the old certificate.
 	if running {
@@ -582,6 +639,17 @@ func stepProvidedCert(ctx context.Context, r *run) (string, error) {
 			return "", &StepError{
 				Cause: system.Redact("The provided certificate is copied, but PgBouncer did not reload it: "+shortErr(err)+".", r.redact),
 				Fix:   "Run sudo basalith install again, or run sudo docker restart " + poolersetup.Container + ".",
+			}
+		}
+	}
+	if valkey {
+		if err := r.reloadValkey(ctx); err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", &StepError{
+				Cause: system.Redact("The provided certificate is copied, but "+MsgCacheNotReloaded+": "+shortErr(err)+".", r.redact),
+				Fix:   "Check that Valkey is running (sudo docker logs " + cachesetup.Container + "), then run sudo basalith install again.",
 			}
 		}
 	}
@@ -599,7 +667,12 @@ func stepProvidedCert(ctx context.Context, r *run) (string, error) {
 
 // poolerRunning says whether the PgBouncer container is running. Absent: false.
 func poolerRunning(ctx context.Context, r system.Runner) (bool, error) {
-	res, err := r.Run(ctx, system.Cmd{Name: "docker", Args: []string{"inspect", "-f", "{{.State.Status}}", poolersetup.Container}})
+	return containerRunning(ctx, r, poolersetup.Container)
+}
+
+// containerRunning says whether the container is running. Absent: false.
+func containerRunning(ctx context.Context, r system.Runner, name string) (bool, error) {
+	res, err := r.Run(ctx, system.Cmd{Name: "docker", Args: []string{"inspect", "-f", "{{.State.Status}}", name}})
 	if err != nil {
 		var ee *system.ExitError
 		if errors.As(err, &ee) {
@@ -1107,4 +1180,29 @@ var englishMonths = [...]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
 func englishDate(t time.Time) string {
 	t = t.UTC()
 	return englishMonths[t.Month()-1] + " " + strconv.Itoa(t.Day())
+}
+
+// Step 9: the shared Valkey cache (cache module, off by default). Without the
+// module, nothing is asked of Docker: "module disable cache" removes Valkey.
+// Its memory is BASALITH_CACHE_MAXMEMORY, or a tenth of the RAM.
+func stepCache(ctx context.Context, r *run) (string, error) {
+	if !r.settings.Modules.On(modules.Cache) {
+		return "skipped: module off", nil
+	}
+	mem := r.settings.CacheMaxMemory
+	if mem == 0 {
+		ram, err := r.i.ram()
+		if err != nil {
+			return "", fmt.Errorf("measuring the RAM: %w", err)
+		}
+		mem = config.CacheMaxMemoryFor(int64(ram))
+	}
+	c := cachesetup.Config{Port: r.settings.CachePort, MaxMemory: mem, MaxClients: r.settings.CacheMaxClients,
+		CertFile: cachesetup.CertFile, KeyFile: cachesetup.KeyFile}
+	changed, err := r.h.cache(ctx, r.i.Runner, r.i.Files, c, r.cfg.ValkeyAdminPassword)
+	if err != nil {
+		return "", err
+	}
+	r.unchanged = !changed
+	return fmt.Sprintf("Valkey on port %d (TLS) · %d MiB of memory · %d clients at most", c.Port, c.MaxMemory>>20, c.MaxClients), nil
 }

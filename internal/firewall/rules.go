@@ -41,6 +41,9 @@ type Spec struct {
 	ConsolePort  int `json:"console_port,omitempty"`
 	// ExtraPorts are the TCP ports opened in addition (firewall module).
 	ExtraPorts []int `json:"extra_ports,omitempty"`
+	// CachePort is the Valkey TLS port (cache module); zero: no cache. In
+	// nftables mode, new connections to it are limited per source address.
+	CachePort int `json:"cache_port,omitempty"`
 	// CloseHTTP closes port 80 (certificate module disabled). Zero keeps it
 	// open: a firewall.json from a previous version does not close it.
 	CloseHTTP bool `json:"close_http,omitempty"`
@@ -54,9 +57,12 @@ type Spec struct {
 const portHTTP = 80
 
 // OpenPorts returns the TCP ports that Basalith opens in addition to SSH: the pooler,
-// 80 unless CloseHTTP, and the list; sorted, without duplicates.
+// the cache if any, 80 unless CloseHTTP, and the list; sorted, without duplicates.
 func (s Spec) OpenPorts() []int {
 	ports := append([]int{s.PoolerPort}, s.ExtraPorts...)
+	if s.CachePort != 0 {
+		ports = append(ports, s.CachePort)
+	}
 	if !s.CloseHTTP {
 		ports = append(ports, portHTTP)
 	}
@@ -112,6 +118,9 @@ func (s Spec) Validate() error {
 			return &Error{Cause: fmt.Sprintf("The pooler port (%d) is also an SSH port.", p), Fix: fix}
 		}
 	}
+	if err := s.validateCache(pgPort, consolePort); err != nil {
+		return err
+	}
 	const extraFix = "Remove this port from " + config.KeyExtraPorts + " in /etc/basalith/basalith.conf, then run sudo basalith install again."
 	for _, p := range s.ExtraPorts {
 		switch {
@@ -125,6 +134,37 @@ func (s Spec) Validate() error {
 	}
 	return nil
 }
+
+// validateCache refuses a cache port that is invalid or taken by another
+// component. Zero: no cache.
+func (s Spec) validateCache(pgPort, consolePort int) error {
+	if s.CachePort == 0 {
+		return nil
+	}
+	const fix = "Choose another " + config.KeyCachePort + " in /etc/basalith/basalith.conf, then run sudo basalith install again."
+	p := s.CachePort
+	switch {
+	case p < 1 || p > 65535:
+		return &Error{Cause: fmt.Sprintf("The cache port %d is invalid: it must be between 1 and 65535.", p), Fix: fix}
+	case p == pgPort:
+		return &Error{Cause: fmt.Sprintf("The cache port cannot be %d: it is the Postgres one, which Basalith never opens.", p), Fix: fix}
+	case p == consolePort:
+		return &Error{Cause: fmt.Sprintf("The cache port cannot be %d: it is the console one, which Basalith never opens.", p), Fix: fix}
+	case p == portHTTPS:
+		return &Error{Cause: "The cache port cannot be 443: Basalith never opens it.", Fix: fix}
+	case p == s.PoolerPort:
+		return &Error{Cause: fmt.Sprintf("The cache port (%d) is also the pooler port.", p), Fix: fix}
+	}
+	for _, ssh := range s.SSHPorts {
+		if ssh == p {
+			return &Error{Cause: fmt.Sprintf("The cache port (%d) is also an SSH port.", p), Fix: fix}
+		}
+	}
+	return nil
+}
+
+// cacheLimit is the per-source limit of new connections to the cache port.
+const cacheLimit = "limit rate over 30/second burst 60 packets"
 
 func (s Spec) sshPorts() []int { return uniqueSorted(s.SSHPorts) }
 
@@ -157,6 +197,13 @@ func (s Spec) Nft() ([]byte, error) {
 	// lease is not renewed.
 	b.WriteString("\t\tip6 saddr fe80::/10 udp sport 547 udp dport 546 accept\n")
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.sshPorts()))
+	if s.CachePort != 0 {
+		// Before the accept: past 30 new connections per second (burst 60)
+		// from one address, the next ones are dropped. One meter per
+		// family, each with its own name.
+		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache4 { ip saddr %s } drop\n", s.CachePort, cacheLimit)
+		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache6 { ip6 saddr %s } drop\n", s.CachePort, cacheLimit)
+	}
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.OpenPorts()))
 	if s.Tailscale {
 		b.WriteString("\t\tiifname \"tailscale0\" accept\n")

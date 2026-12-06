@@ -18,6 +18,12 @@ const StatePath = "/var/lib/basalith/install-state.json"
 
 const stateVersion = 1
 
+// stepCount is the number of steps (len(steps), checked by a test).
+const stepCount = 9
+
+// legacySteps is the number of steps before the cache one (Basalith 0.1).
+const legacySteps = 8
+
 // StateInputs are the choices earlier versions read. This
 // version writes them, copied from basalith.conf, so that a rollback
 // (update rollback, --allow-downgrade) finds the domain and the
@@ -49,6 +55,9 @@ type State struct {
 	// cleared once track_utility was set to off. Absent from older states:
 	// false, so an existing installation clears them on its first update.
 	StatementsPurged bool `json:"statementsPurged,omitempty"`
+	// Steps is the number of steps the numbering of Done counts. Absent: a
+	// state from before the cache step (8 steps); Load migrates it.
+	Steps int `json:"steps,omitempty"`
 
 	files system.Files
 	path  string
@@ -59,6 +68,7 @@ func Load(f system.Files, path string) (State, error) {
 	s := State{Version: stateVersion, Done: map[string]string{}, files: f, path: path}
 	raw, err := f.Read(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		s.Steps = stepCount
 		return s, nil
 	}
 	if err != nil {
@@ -73,8 +83,34 @@ func Load(f system.Files, path string) (State, error) {
 	if s.Done == nil {
 		s.Done = map[string]string{}
 	}
+	s.migrate()
 	s.files, s.path = f, path
 	return s, nil
+}
+
+// migrate brings a state from before the cache step to the current
+// numbering. The new step comes last, so the numbers of the others do not
+// change. An installation that finished its 8 steps had no cache, and the
+// cache module stays off on an update: its step is marked done, with the
+// date of the last one, so that upgrade and module accept the installation.
+// A state stopped halfway is left as it is: the missing steps, the cache
+// one included, run in order. Written at the next Save; an earlier version
+// ignores the key.
+func (s *State) migrate() {
+	if s.Steps != 0 {
+		return
+	}
+	s.Steps = stepCount
+	for n := 1; n <= legacySteps; n++ {
+		if !s.IsDone(n) {
+			return
+		}
+	}
+	for n := legacySteps + 1; n <= stepCount; n++ {
+		if !s.IsDone(n) {
+			s.Done[strconv.Itoa(n)] = s.Done[strconv.Itoa(legacySteps)]
+		}
+	}
 }
 
 // IsDone says whether the step is done.

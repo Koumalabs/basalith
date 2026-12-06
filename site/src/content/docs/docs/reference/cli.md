@@ -177,6 +177,7 @@ basalith install [flags]
 | `--pooler-port <int>` | Pooler port open to the Internet (6432 by default). |
 | `--postgres-port <int>` | Postgres port, on 127.0.0.1 only (5432 by default). |
 | `--tailscale` | Also make the console reachable over Tailscale. |
+| `--with <strings>` | Module off by default to enable (repeatable): cache. |
 | `--without <strings>` | Module to disable (repeatable): certificate, firewall, protection, backups, cache, console, alerts, updates. |
 | `--yes` | No interface: text mode, password read from the first line of the standard input. |
 
@@ -202,7 +203,7 @@ basalith module disable <module> [flags]
 | --- | --- |
 | `--cert <string>` | Full certificate (chain included) to use without the certificate module. |
 | `--key <string>` | Key of the provided certificate. |
-| `--yes` | Do not ask for confirmation (disabling the firewall is still confirmed on a terminal). |
+| `--yes` | Do not ask for confirmation (disabling the firewall or the cache is still confirmed on a terminal). |
 
 ### basalith module enable
 
@@ -216,7 +217,7 @@ basalith module enable <module> [flags]
 
 | Option | Description |
 | --- | --- |
-| `--yes` | Do not ask for confirmation (disabling the firewall is still confirmed on a terminal). |
+| `--yes` | Do not ask for confirmation (disabling the firewall or the cache is still confirmed on a terminal). |
 
 ### basalith module list
 

@@ -319,6 +319,32 @@ docker-proxy is listening on …: port published by a Docker container, which th
 
 **What to do.** Nothing.
 
+### No limit per IP address on the cache port with UFW
+
+```text
+cache port 6380: no limit of new connections per IP address with UFW (only with the Basalith nftables rules)
+```
+
+**Why.** An information line, at the end of the firewall detail, when the `cache` module is on and UFW is active. In nftables mode, Basalith drops the new connections to the cache port past 30 per second (bursts of 60) from one address. With UFW, it only adds `ufw allow 6380/tcp comment basalith`.
+
+**What to do.** Nothing is required. To get the limit, use the Basalith nftables rules instead of UFW (disable UFW, then run `sudo basalith install` again).
+
+### The cache port is refused by the firewall
+
+```text
+Message: The cache port 0 is invalid: it must be between 1 and 65535.
+Message: The cache port cannot be 5432: it is the Postgres one, which Basalith never opens.
+Message: The cache port cannot be 7400: it is the console one, which Basalith never opens.
+Message: The cache port cannot be 443: Basalith never opens it.
+Message: The cache port (6432) is also the pooler port.
+Message: The cache port (22) is also an SSH port.
+Action: Choose another BASALITH_CACHE_PORT in /etc/basalith/basalith.conf, then run sudo basalith install again.
+```
+
+**Why.** `BASALITH_CACHE_PORT` names a port that another component, or SSH, already uses. Nothing was applied.
+
+**What to do.** Write a free port in `BASALITH_CACHE_PORT` (6380 by default), then run the installation again.
+
 ### Refused by your UFW rule
 
 ```text
@@ -505,6 +531,20 @@ Action: Check that PgBouncer is running (sudo docker logs basalith-pgbouncer), t
 **Why.** PgBouncer is probably not running.
 
 **What to do.** Check its log, then run the command again.
+
+### The certificate is in place, but the cache did not reload it
+
+```text
+Message: The self-signed certificate is in place, but the cache (Valkey) did not reload it: …
+Message: The Let's Encrypt certificate is in place, but the cache (Valkey) did not reload it: …
+Action: Check that Valkey is running (sudo docker logs basalith-valkey), then run the command again: the certificate will be reloaded.
+Message: The provided certificate is copied, but the cache (Valkey) did not reload it: …
+Action: Check that Valkey is running (sudo docker logs basalith-valkey), then run sudo basalith install again.
+```
+
+**Why.** With the `cache` module on, Valkey serves the same certificate as PgBouncer and must reload it too. Valkey runs, but did not answer the reload on its socket. Until it does, new cache connections get the old certificate; open connections are not cut.
+
+**What to do.** Read the container's log, then run the command again: Basalith redoes both reloads.
 
 ### Connecting to a server without a domain
 
@@ -730,3 +770,17 @@ Action: Check the disk space (df -h /etc) and the permissions of …
 **Why.** Usually a full disk, or wrong permissions.
 
 **What to do.** Check the disk space and the permissions the action names.
+
+## Step 9: Cache
+
+This step runs only if the `cache` module is on (`--with cache`, or `sudo basalith module enable cache`); otherwise its line says `skipped: module off` and Docker is not asked anything. It starts Valkey (container `basalith-valkey`), over TLS with the pooler's certificate, with its memory limit and its maximum number of clients.
+
+### Measuring the RAM failed
+
+```text
+Message: measuring the RAM: …
+```
+
+**Why.** Without `BASALITH_CACHE_MAXMEMORY`, the memory of the cache is a tenth of the RAM (64 MiB at least), and the RAM could not be read.
+
+**What to do.** Run the installation again. If it fails again, write a size in bytes in `BASALITH_CACHE_MAXMEMORY` in `/etc/basalith/basalith.conf` (for example `268435456` for 256 MiB).

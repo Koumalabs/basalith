@@ -676,3 +676,23 @@ func TestInstallFlags_IP(t *testing.T) {
 		assert.Equal(t, "203.0.113.7", f.gotRun.IP)
 	})
 }
+
+func TestInstall_WithCache(t *testing.T) {
+	f := &fakeInstall{checks: okChecks(), runEvs: allSteps()}
+	r := runInstall(t, f, "solid-password\n", true, "--domain", "db.example.com", "--email", "you@example.com", "--yes",
+		"--with", "cache")
+	require.Equal(t, 0, r.code, r.out+r.err)
+	require.NotNil(t, f.gotRun)
+	assert.Equal(t, []modules.Name{modules.Cache}, f.gotRun.With)
+}
+
+func TestInstall_WithOnlyOptIn(t *testing.T) {
+	for _, m := range []string{"firewall", "alerts", "nginx"} {
+		f := &fakeInstall{checks: okChecks()}
+		r := runInstall(t, f, "solid-password\n", true, "--domain", "db.example.com", "--email", "you@example.com", "--yes",
+			"--with", m)
+		assert.Equal(t, 1, r.code, m)
+		assert.Contains(t, r.err, "--with", m)
+		assert.Nil(t, f.gotRun, m)
+	}
+}

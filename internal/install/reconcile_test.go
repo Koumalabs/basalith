@@ -356,7 +356,7 @@ func TestReconcile_KeepsAdminAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, fx.adminCreated)
 	evs := fx.drain()
-	assert.Len(t, ofKind(evs, StepDone), 8, "all the steps are redone, none \"already done\"")
+	assert.Len(t, ofKind(evs, StepDone), 9, "all the steps are redone, none \"already done\"")
 	for _, e := range ofKind(evs, StepDone) {
 		assert.NotEqual(t, DetailAlreadyDone, e.Detail)
 	}

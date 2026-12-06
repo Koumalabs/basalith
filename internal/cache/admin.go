@@ -234,6 +234,16 @@ func (a *Admin) userFlags(ctx context.Context, user string) (map[string]bool, er
 	return set, nil
 }
 
+// ReloadTLS makes Valkey read its certificate and key files again. Setting
+// the same paths reloads them: open connections keep the certificate they
+// started with, new ones get the new one.
+func (a *Admin) ReloadTLS(ctx context.Context, certFile, keyFile string) error {
+	if err := a.do(ctx, "CONFIG", "SET", "tls-cert-file", certFile, "tls-key-file", keyFile).Error(); err != nil {
+		return fmt.Errorf("reload the Valkey TLS certificate: %w", err)
+	}
+	return nil
+}
+
 // Setting returns a Valkey setting as CONFIG GET reports it.
 func (a *Admin) Setting(ctx context.Context, key string) (string, error) {
 	return a.config(ctx, key)

@@ -107,8 +107,8 @@ type ReloadResult struct {
 
 // ReloadCert is "basalith cert reload": without the certificate module, it
 // checks the provided certificate (certfile.Check), copies it where PgBouncer
-// reads it, then makes it reload (RELOAD, without cutting connections). A
-// failing check keeps the old copy, returns a *StepError and writes it,
+// reads it, then makes it reload (RELOAD, without cutting connections), and
+// Valkey too when the cache module is on and Valkey runs. A failing check keeps the old copy, returns a *StepError and writes it,
 // timestamped, to d.Log. An identical copy reloads nothing.
 func ReloadCert(ctx context.Context, d RenewDeps) (ReloadResult, error) {
 	now := time.Now
@@ -125,7 +125,7 @@ func ReloadCert(ctx context.Context, d RenewDeps) (ReloadResult, error) {
 			Fix:   "To renew it: sudo basalith cert renew --force.",
 		}
 	}
-	secrets := []string{d.Config.PostgresPassword, d.Config.AuthPassword, d.Config.PoolerAdminPassword, d.Config.ExplorerPassword}
+	secrets := d.secrets()
 
 	refused := func(cause string) {
 		if d.Log != nil {
@@ -160,6 +160,17 @@ func ReloadCert(ctx context.Context, d RenewDeps) (ReloadResult, error) {
 		return ReloadResult{}, &StepError{
 			Cause: system.Redact("The provided certificate is copied, but PgBouncer did not reload it: "+shortErr(err)+".", secrets),
 			Fix:   "Run sudo basalith cert reload again, or run sudo docker restart " + poolersetup.Container + ": it will read the new certificate.",
+		}
+	}
+	// The marker stays SourcePending until Valkey reloaded too: the next
+	// cert reload redoes both.
+	if err := d.reloadCache(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ReloadResult{}, ctx.Err()
+		}
+		return ReloadResult{}, &StepError{
+			Cause: system.Redact("The provided certificate is copied, but "+MsgCacheNotReloaded+": "+shortErr(err)+".", secrets),
+			Fix:   "Run sudo basalith cert reload again: it reloads the certificate without cutting connections.",
 		}
 	}
 	if err := writeSource(d.Files, SourceProvided); err != nil {

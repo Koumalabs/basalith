@@ -48,7 +48,7 @@ func Collect(ctx context.Context, d Deps) Snapshot {
 func Secrets(c config.Config) []string {
 	out := []string{
 		c.AdminDSN, c.AuthPassword, c.ExplorerPassword, c.PoolerAdminDSN,
-		c.PostgresPassword, c.PoolerAdminPassword, c.S3.AccessKey, c.S3.SecretKey,
+		c.PostgresPassword, c.PoolerAdminPassword, c.ValkeyAdminPassword, c.S3.AccessKey, c.S3.SecretKey,
 	}
 	for _, dsn := range []string{c.AdminDSN, c.PoolerAdminDSN} {
 		if u, err := url.Parse(dsn); err == nil && u.User != nil {

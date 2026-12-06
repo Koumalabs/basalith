@@ -416,8 +416,8 @@ func (u *upgrader) checkIPMode(cand candidate) error {
 
 // checkModules refuses, before any change, to move to a binary that
 // does not know the modules when one of them is disabled: that binary
-// would turn everything back on. The alerts and the automatic updates do not count:
-// such a binary does not have them.
+// would turn everything back on. The alerts, the automatic updates and the
+// cache do not count: such a binary does not have them.
 // Only a disabled module makes the candidate be queried before it is put in
 // place, on a private copy ("module list --help", no effect); otherwise,
 // replace only queries it once it is in place.
@@ -429,7 +429,7 @@ func (u *upgrader) checkModules(ctx context.Context, cand candidate) error {
 		var names []modules.Name
 		names, offErr = u.d.ModulesOff()
 		for _, n := range names {
-			if n != modules.Alerts && n != modules.Updates {
+			if n != modules.Alerts && n != modules.Updates && n != modules.Cache {
 				off = append(off, string(n))
 			}
 		}

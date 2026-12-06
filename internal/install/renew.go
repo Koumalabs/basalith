@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/basalith/basalith/internal/acme"
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolersetup"
@@ -27,6 +28,9 @@ type RenewDeps struct {
 	// Obtain is acme.Obtain, Reload is poolersetup.Reload.
 	Obtain func(ctx context.Context, o acme.Options, domain string) (certPEM, keyPEM []byte, notAfter time.Time, err error)
 	Reload func(ctx context.Context, adminDSN string) error
+	// ReloadCache is cachesetup.Reload: Valkey (cache module) reads the
+	// certificate again.
+	ReloadCache func(ctx context.Context, socket, adminPassword, certFile, keyFile string) error
 	// Directory and CACertPEM set the ACME authority (tests); empty: Let's Encrypt.
 	Directory string
 	CACertPEM []byte
@@ -37,8 +41,8 @@ type RenewDeps struct {
 // RenewResult says what RenewCert did.
 type RenewResult struct {
 	Renewed bool
-	// Reloaded: without a renewal, PgBouncer reloaded a certificate
-	// renewed earlier whose RELOAD had failed (SourceACMEPending).
+	// Reloaded: without a renewal, PgBouncer (and Valkey) reloaded a
+	// certificate renewed earlier whose reload had failed (SourceACMEPending).
 	Reloaded bool
 	NotAfter time.Time // end of validity of the certificate now in place
 	// SelfSigned: the certificate is the one Basalith made for the IP
@@ -72,7 +76,7 @@ func RenewCert(ctx context.Context, d RenewDeps, force bool) (RenewResult, error
 			Fix:   "After it is renewed, run sudo basalith cert reload.",
 		}
 	}
-	secrets := []string{d.Config.PostgresPassword, d.Config.AuthPassword, d.Config.PoolerAdminPassword, d.Config.ExplorerPassword}
+	secrets := d.secrets()
 	src := servedSource(d.Files)
 	selfSignedSrc := src == SourceSelfSigned || src == SourceSelfSignedPending
 	// Never Let's Encrypt in IP mode, decided by the configuration (not by the
@@ -162,9 +166,10 @@ func markError() *StepError {
 // connections.
 const ReloadRenewedFix = "Run sudo basalith cert renew: it redoes the reload without cutting connections."
 
-// reloadRenewed makes PgBouncer reload the installed certificate, then
-// writes SourceACME; if it fails, the marker stays SourceACMEPending and the next
-// run redoes it.
+// reloadRenewed makes PgBouncer, then Valkey (cache module, if it runs),
+// reload the installed certificate, then writes done; if one fails, the
+// marker stays pending (SourceACMEPending, SourceSelfSignedPending) and the
+// next run redoes both.
 func reloadRenewed(ctx context.Context, d RenewDeps, reload func(context.Context, string) error, secrets []string, done string) error {
 	if err := reload(ctx, d.adminDSN(ctx)); err != nil {
 		if ctx.Err() != nil {
@@ -175,19 +180,55 @@ func reloadRenewed(ctx context.Context, d RenewDeps, reload func(context.Context
 			Fix:   ReloadRenewedFix,
 		}
 	}
+	if err := d.reloadCache(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &StepError{
+			Cause: system.Redact("The certificate is renewed, but "+MsgCacheNotReloaded+": "+shortErr(err)+".", secrets),
+			Fix:   ReloadRenewedFix,
+		}
+	}
 	if err := writeSource(d.Files, done); err != nil {
 		return markError()
 	}
 	return nil
 }
 
+// secrets are the passwords masked in the errors.
+func (d RenewDeps) secrets() []string {
+	c := d.Config
+	return []string{c.PostgresPassword, c.AuthPassword, c.PoolerAdminPassword, c.ExplorerPassword, c.ValkeyAdminPassword}
+}
+
+// reloadCache makes Valkey read the served certificate again, if the cache
+// module is on and Valkey runs; stopped, it reads the files when it starts.
+// Without the module, nothing is asked of Docker.
+func (d RenewDeps) reloadCache(ctx context.Context) error {
+	if !d.Config.Modules.On(modules.Cache) {
+		return nil
+	}
+	running, err := containerRunning(ctx, d.runner(), cachesetup.Container)
+	if err != nil || !running {
+		return err
+	}
+	reload := d.ReloadCache
+	if reload == nil {
+		reload = cachesetup.Reload
+	}
+	return reload(ctx, d.Config.ValkeySocket, d.Config.ValkeyAdminPassword, cachesetup.CertFile, cachesetup.KeyFile)
+}
+
+func (d RenewDeps) runner() system.Runner {
+	if d.Runner == nil {
+		return system.NewExecRunner(nil)
+	}
+	return d.Runner
+}
+
 // adminDSN is BASALITH_POOLER_ADMIN_DSN with the port PgBouncer
 // really listens on: this DSN is rewritten at step 1, before step 5
 // restarts PgBouncer on a new port.
 func (d RenewDeps) adminDSN(ctx context.Context) string {
-	r := d.Runner
-	if r == nil {
-		r = system.NewExecRunner(nil)
-	}
-	return poolersetup.RunningAdminDSN(ctx, r, d.Config.PoolerAdminDSN)
+	return poolersetup.RunningAdminDSN(ctx, d.runner(), d.Config.PoolerAdminDSN)
 }

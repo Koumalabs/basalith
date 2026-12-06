@@ -111,7 +111,7 @@ func (i *Installer) AddDomain(ctx context.Context, domain string, o DomainOption
 		return nil, &StepError{Cause: capitalize(err.Error()) + ".", Fix: invalidConfFix}
 	}
 	r := &run{i: i, h: i.hooks.withDefaults(), ctx: ctx, cfg: cfg, settings: cur, title: "Domain", progress: o.Progress,
-		redact: []string{cfg.PostgresPassword, cfg.AuthPassword, cfg.PoolerAdminPassword, cfg.ExplorerPassword}}
+		redact: []string{cfg.PostgresPassword, cfg.AuthPassword, cfg.PoolerAdminPassword, cfg.ExplorerPassword, cfg.ValkeyAdminPassword}}
 	i.logf("== %s · domain %s", i.now().UTC().Format(time.RFC3339), domain)
 
 	// Already done (command run again): only what may be left over.
@@ -282,7 +282,7 @@ func (r *run) domainCert(ctx context.Context, domain string, o DomainOptions, ke
 		keepObtained(i, certPEM, keyPEM)
 	}
 
-	running, err := poolerRunning(ctx, i.Runner)
+	running, err := r.tlsServed(ctx)
 	if ctx.Err() != nil {
 		return untouched(ctx)
 	}

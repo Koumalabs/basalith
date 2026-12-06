@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/acme"
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/certfile"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
@@ -877,4 +878,81 @@ func TestModuleChange_UpdatesHour(t *testing.T) {
 	require.ErrorAs(t, err, &se)
 	assert.Contains(t, se.Cause, "BASALITH_UPDATES_TIME falls during the nightly backup")
 	fx.drain()
+}
+
+func TestApplyModule_CacheEnableDisable(t *testing.T) {
+	fx := newFixture(t)
+	calls := fx.fakeCache()
+	fx.installed()
+	require.Empty(t, calls.ensure)
+
+	p, err := fx.inst.PlanModule(context.Background(), modules.Cache, true, ModuleOptions{})
+	require.NoError(t, err)
+	assert.False(t, p.StrongConfirm)
+	lines, err := fx.inst.ApplyModule(context.Background(), p)
+	require.NoError(t, err)
+	assert.Equal(t, "on", fx.conf()[modules.Cache.Key()])
+	require.Len(t, calls.ensure, 1)
+	assert.Equal(t, 6380, calls.ensure[0].Port)
+	assert.Contains(t, fx.read(firewall.NftPath), "meter basalith_cache4")
+	assert.Contains(t, fx.read(firewall.NftPath), "tcp dport { 80, 6380, 6432 } accept")
+	assert.True(t, fx.view().Modules[modules.Cache])
+	assert.Equal(t, fx.confSettings().Digest(), fx.state().SettingsDigest)
+	assert.Contains(t, strings.Join(lines, "\n"), "Valkey on port 6380")
+
+	// The ACL folder holds the cache users.
+	require.NoError(t, fx.inst.Files.MkdirAll(cachesetup.ACLDir, 0o700, "", ""))
+	require.NoError(t, fx.inst.Files.Write(cachesetup.ACLFile, []byte("user myapp on\n"), 0o600, "", ""))
+
+	p, err = fx.inst.PlanModule(context.Background(), modules.Cache, false, ModuleOptions{})
+	require.NoError(t, err)
+	assert.True(t, p.StrongConfirm)
+	assert.Equal(t, CacheRemovePhrase, p.ConfirmPhrase)
+	assert.Equal(t, "remove cache", CacheRemovePhrase)
+
+	// Without the typed confirmation: refused, nothing changes.
+	_, err = fx.inst.ApplyModule(context.Background(), p)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Fix, "remove cache")
+	assert.Zero(t, calls.removed)
+	assert.Equal(t, "on", fx.conf()[modules.Cache.Key()])
+	_, err = os.Stat(filepath.Join(fx.root, cachesetup.ACLFile))
+	require.NoError(t, err)
+
+	p.Confirmation = CacheRemovePhrase
+	_, err = fx.inst.ApplyModule(context.Background(), p)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls.removed)
+	_, err = os.Stat(filepath.Join(fx.root, cachesetup.ACLDir))
+	assert.True(t, errors.Is(err, fs.ErrNotExist), "the ACL folder is removed")
+	assert.NotContains(t, fx.read(firewall.NftPath), "6380")
+	assert.Empty(t, fx.conf()[modules.Cache.Key()], "off is the default: not written")
+	assert.False(t, fx.view().Modules[modules.Cache])
+	assert.Equal(t, fx.confSettings().Digest(), fx.state().SettingsDigest)
+}
+
+func TestPlanModule_EnableCache_PortBusy(t *testing.T) {
+	fx := newFixture(t)
+	fx.fakeCache()
+	fx.installed()
+	fx.fake.On("ss -ltnpH", out(`LISTEN 0 511 0.0.0.0:6380 0.0.0.0:* users:(("redis-server",pid=1234,fd=6))`+"\n"), nil)
+	_, err := fx.inst.PlanModule(context.Background(), modules.Cache, true, ModuleOptions{})
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "redis-server is listening on 6380")
+	assert.Contains(t, se.Fix, config.KeyCachePort)
+}
+
+// The plan says which port opens, with its limit (nftables), and what to
+// open at the hosting provider.
+func TestPlanModule_EnableCache_Actions(t *testing.T) {
+	fx := newFixture(t)
+	fx.fakeCache()
+	fx.installed()
+	p, err := fx.inst.PlanModule(context.Background(), modules.Cache, true, ModuleOptions{})
+	require.NoError(t, err)
+	all := strings.Join(append(p.Actions, p.Expect...), "\n")
+	assert.Contains(t, all, "6380")
+	assert.Contains(t, all, "30 new connections per second")
 }

@@ -9,5 +9,6 @@ basalith · install                                            step 2/3 · insta
   ○ Protection against password guessing
   ○ Nightly backups and monitoring
   ○ Console + administrator account
+  ○ Cache (Valkey, if the module is on)
 
-  ███████████████░░░░░░░░░░░░░░░  4/8   [l] show the detailed log
+  █████████████░░░░░░░░░░░░░░░░░  4/9   [l] show the detailed log

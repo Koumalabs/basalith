@@ -106,7 +106,8 @@ Basalith lives alongside your other services: a program listening on another por
 
 - Postgres (5432) and the pooler (6432), always;
 - the console (7400), if the `console` module is on;
-- port 80, if the `certificate` module is on.
+- port 80, if the `certificate` module is on;
+- the cache port (6380), if the `cache` module is on.
 
 One message can gather several conflicts, separated by `; `. To find which program holds a port: `sudo ss -ltnp`.
 
@@ -133,6 +134,17 @@ The same message exists for `the pooler` and `the console`.
 **Why.** Another program holds a port that a Basalith component needs. The message names it ("a program" when it is unknown).
 
 **What to do.** Stop the program, or give that component another port: `--postgres-port`, `--pooler-port` or `--console-port`.
+
+### A program is listening on the cache port
+
+```text
+Detail: … is listening on 6380, wanted by the cache (cache module)
+Action: …, or choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf).
+```
+
+**Why.** You enabled the `cache` module (`--with cache`, or the box checked in the interface), and another program, often a Redis or a Valkey of your own, holds its port.
+
+**What to do.** Stop the program, or write another port in `BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`, then run the installation again.
 
 ### Postgres is already installed
 
@@ -483,6 +495,17 @@ Action: Provide the key of this certificate (privkey.pem in the same folder), th
 ## Pooler port
 
 This line appears once the other checks pass. The installer listens on the pooler port (6432 by default) for 2 minutes and waits for a connection from your computer: it proves that your hosting provider's firewall lets it through. It never blocks the installation.
+
+### The cache port, when the cache module is on
+
+```text
+Detail: from your computer, run: nc -vz … 6432; for the cache: nc -vz … 6380
+Action: Open 6432/tcp and 6380/tcp in your hosting provider's firewall (non blocking check).
+```
+
+**Why.** With the `cache` module, your applications also connect to the cache port. The installer only listens on the pooler port: the cache port is not tested for you.
+
+**What to do.** Open both ports at your hosting provider. Once the installation is finished, run the second `nc` command from your computer: it must say that the connection succeeded.
 
 ### Waiting for a connection
 

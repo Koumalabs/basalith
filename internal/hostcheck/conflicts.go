@@ -24,6 +24,7 @@ const (
 	WhatPooler      = "the pooler"
 	WhatConsole     = "the console"
 	WhatLetsEncrypt = "Let's Encrypt (certificate module)"
+	WhatCache       = "the cache (cache module)"
 )
 
 // portOption is the install option that changes the port of each component.
@@ -99,6 +100,9 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		fix := stop + ", or install without the certificate module (--without certificate) with your own certificate (--cert, --key)."
 		if opt, ok := portOption[use.What]; ok {
 			fix = fmt.Sprintf("%s, or choose another port for %s (%s).", stop, use.What, opt)
+		}
+		if use.What == WhatCache {
+			fix = stop + ", or choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf)."
 		}
 		add(fmt.Sprintf("%s is listening on %d, wanted by %s", who, s.port, use.What), fix)
 	}

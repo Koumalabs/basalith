@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/certfile"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
@@ -33,8 +34,14 @@ type ModulePlan struct {
 	// Noop: the module is already in the wanted state, nothing to do.
 	Noop bool
 	// StrongConfirm: the confirmation is typed in full (disabling the
-	// firewall: SSH is no longer protected by Basalith).
+	// firewall: SSH is no longer protected by Basalith; disabling the cache:
+	// its users are deleted). ConfirmPhrase is what to type; empty: the
+	// module name.
 	StrongConfirm bool
+	ConfirmPhrase string
+	// Confirmation is what the user typed, filled by the caller. Disabling
+	// the cache is refused unless it is CacheRemovePhrase.
+	Confirmation string
 	// Actions: what Basalith will do; Expect: what the user
 	// takes care of afterwards.
 	Actions, Expect []string
@@ -53,6 +60,10 @@ type ModulePlan struct {
 	// fills it: a plan built another way uses Let's Encrypt.
 	acme ModuleOptions
 }
+
+// CacheRemovePhrase is typed to disable the cache module: Valkey and every
+// cache user are deleted.
+const CacheRemovePhrase = "remove cache"
 
 // errPendingEdit: basalith.conf changed since the last installation;
 // replaying the steps of a single module would apply the rest halfway.
@@ -211,6 +222,36 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		if err := i.ufwKeepsOpen(ctx, cur, "sudo basalith module disable firewall"); err != nil {
 			return p, err
 		}
+	case name == modules.Cache && enable:
+		port := strconv.Itoa(next.CachePort)
+		program, busy, err := i.Host.Holder(ctx, next.CachePort)
+		if err != nil {
+			return p, &StepError{Cause: "Cannot list the listening ports (ss): " + shortErr(err) + ".",
+				Fix: "Install iproute2 (sudo apt-get install iproute2), then run again."}
+		}
+		if busy && program != cacheProgram {
+			return p, &StepError{Cause: program + " is listening on " + port + ": the cache needs this port.",
+				Fix: "Stop that program, or choose another " + config.KeyCachePort + " in " + config.DefaultFile + " and apply it with sudo basalith install, then run sudo basalith module enable cache again."}
+		}
+		p.Actions = append(p.Actions, "Valkey starts on port "+port+", over TLS with the pooler's certificate.")
+		if cur.Modules.On(modules.Firewall) {
+			ufw, err := i.ufwActive(ctx)
+			if err != nil {
+				return p, err
+			}
+			if ufw {
+				p.Actions = append(p.Actions, "Port "+port+" is opened in UFW: "+UFWCacheNotice(next.CachePort)+".")
+			} else {
+				p.Actions = append(p.Actions, "Port "+port+" is opened, with at most 30 new connections per second per IP address (burst of 60).")
+			}
+		}
+		p.Expect = append(p.Expect, "Open "+port+"/tcp in your hosting provider's firewall, then check it from your computer: nc -vz "+next.PublicHost+" "+port+".")
+	case name == modules.Cache && !enable:
+		p.StrongConfirm, p.ConfirmPhrase = true, CacheRemovePhrase
+		p.Actions = append(p.Actions, "The Valkey container is removed and every cache user is deleted ("+cachesetup.ACLDir+"): the applications lose their cache and their REDIS_URL stops working.")
+		if cur.Modules.On(modules.Firewall) {
+			p.Actions = append(p.Actions, "Port "+strconv.Itoa(cur.CachePort)+" is closed.")
+		}
 	case name == modules.Alerts && enable:
 		if len(i.alertChannels()) == 0 {
 			return p, &StepError{Cause: "No alert channel is configured.",
@@ -237,7 +278,7 @@ func (i *Installer) ufwKeepsOpen(ctx context.Context, s config.Settings, again s
 		return err
 	}
 	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts,
-		CloseHTTP: !s.Modules.On(modules.Certificate)}
+		CloseHTTP: !s.Modules.On(modules.Certificate), CachePort: cachePort(s)}
 	ports, err := firewall.UFWUncovered(ctx, i.Runner, i.Files, spec)
 	if err != nil || len(ports) == 0 {
 		return err
@@ -278,6 +319,10 @@ func (i *Installer) ApplyModule(ctx context.Context, p ModulePlan) ([]string, er
 	}
 	if _, err := moduleSettings(b, cur, p); err != nil {
 		return nil, err
+	}
+	if p.Module == modules.Cache && !p.Enable && p.Confirmation != CacheRemovePhrase {
+		return nil, &StepError{Cause: "Disabling the cache deletes Valkey and every cache user: it must be confirmed.",
+			Fix: "Run sudo basalith module disable cache again and type \"" + CacheRemovePhrase + "\" when asked."}
 	}
 	if p.Module == modules.Firewall && !p.Enable {
 		// Redone under the lock: a UFW rule may have been removed since the plan.
@@ -381,7 +426,48 @@ func (r *run) applyModule(p ModulePlan, old string) error {
 		}
 	case modules.Alerts, modules.Updates:
 		return r.replay(7)
+	case modules.Cache:
+		if !p.Enable {
+			if err := r.removeCache(); err != nil {
+				return err
+			}
+		}
+		// The cache port follows the module.
+		if firewallOn {
+			if err := r.replay(2); err != nil {
+				return err
+			}
+		}
+		if p.Enable {
+			return r.replay(cacheStep)
+		}
 	}
+	return nil
+}
+
+// cacheStep is the step of the cache.
+const cacheStep = 9
+
+// cacheProgram is the name ss gives to Valkey.
+const cacheProgram = "valkey-server"
+
+// removeCache deletes the Valkey container, then its ACL folder: the cache
+// users go with it, and with them the cache settings of the databases.
+func (r *run) removeCache() error {
+	if err := r.h.removeCache(r.ctx, r.i.Runner); err != nil {
+		if r.ctx.Err() != nil {
+			return r.ctx.Err()
+		}
+		return &StepError{Cause: system.Redact("The Valkey container could not be removed: "+shortErr(err)+".", r.redact),
+			Fix: "Run \"sudo docker rm -f " + cachesetup.Container + "\", then run sudo basalith install again."}
+	}
+	if err := r.i.Files.RemoveAll(cachesetup.ACLDir); err != nil {
+		return &StepError{Cause: "Valkey is removed, but its users could not be deleted (" + cachesetup.ACLDir + "): " + shortErr(err) + ".",
+			Fix: "Run \"sudo rm -rf " + cachesetup.ACLDir + "\", then run sudo basalith install again."}
+	}
+	line := "Cache: Valkey removed, its users deleted"
+	r.i.logf("   %s", line)
+	r.lines = append(r.lines, line)
 	return nil
 }
 
@@ -405,7 +491,7 @@ func (r *run) replay(n int) error {
 	s := steps[n-1]
 	r.step, r.title = n, s.title
 	r.unchanged, r.redoing = false, true
-	r.i.logf("== Step %d/8: %s", n, s.title)
+	r.i.logf("== Step %d/%d: %s", n, len(steps), s.title)
 	r.i.emit(r.ctx, Event{Kind: StepStarted, Step: n, Title: s.title})
 	t0 := r.i.now()
 	detail, err := s.run(r.ctx, r)
