@@ -170,7 +170,16 @@ ACL SETUSER <nom> reset on #<sha256 du mot de passe>
     -@dangerous -@admin -@pubsub
     -keys -scan -randomkey -dbsize -select -swapdb -move -flushdb -flushall
     -script|flush -script|kill -function -wait -waitaof -object -migrate
+    -client|tracking
 ```
+
+`-client|tracking` : en mode `BCAST`, le suivi côté client enverrait à une
+base le nom de toutes les clés que les autres modifient (fuite prouvée par un
+test). Conséquence : pas de cache côté client (`clientSideCache` de
+node-redis), désactivé par défaut dans ioredis et node-redis. `INFO` reste
+refusé (il donne le total des clés et les compteurs de tout le serveur) ;
+`SCRIPT EXISTS` reste ouvert (il ne révèle qu'un script dont on connaît déjà
+le texte exact).
 
 - Le mot de passe n'est **jamais** stocké en clair : Valkey ne garde que son
   SHA-256 (`#…`). Comme pour Postgres, il n'existe dans la console qu'au retour
