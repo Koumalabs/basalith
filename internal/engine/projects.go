@@ -31,11 +31,6 @@ type ProjectInfo struct {
 	Connections   int
 	Tables        int
 	TablesUnknown bool
-	// Cache: the database has a cache user (cache module). CacheUnknown:
-	// Valkey did not answer, Cache is then false. Both false with the
-	// module off.
-	Cache        bool
-	CacheUnknown bool
 }
 
 // opTimeout bounds a creation once it has started. The statements do not follow
@@ -47,21 +42,9 @@ const opTimeout = 2 * time.Minute
 // Create creates the role, the database and the migration alias of project name, and
 // returns its credentials. On failure or cancellation, nothing remains.
 // The cancellation of ctx is taken into account between the steps, never in the middle.
-//
-// With opts.Cache, the cache user comes last, once the database exists. Its
-// failure is not an error: the credentials come back with Warning set and
-// without Cache, the database kept.
-func (e *Engine) Create(ctx context.Context, name string, opts CreateOptions) (_ Credentials, err error) {
+func (e *Engine) Create(ctx context.Context, name string) (_ Credentials, err error) {
 	if err := ValidateProjectName(name); err != nil {
 		return Credentials{}, err
-	}
-	if opts.Cache {
-		if err := e.cacheCheck(name); err != nil {
-			return Credentials{}, err
-		}
-	}
-	if e.settings.Cache != nil {
-		defer e.afterCache(ctx) // after unlock: the retry takes the lock
 	}
 	defer e.tables.invalidate(name)
 	conn, unlock, err := e.lock(ctx)
@@ -236,13 +219,7 @@ func (e *Engine) Create(ctx context.Context, name string, opts CreateOptions) (_
 	if err := ctx.Err(); err != nil {
 		return Credentials{}, fmt.Errorf("create project %s: canceled after adding the alias: %w", name, err)
 	}
-	creds := BuildCredentials(e.settings, name, password)
-	if opts.Cache {
-		e.createCache(opCtx, name, &creds)
-	} else if e.settings.Cache != nil {
-		e.dropPendingCache(opCtx, name)
-	}
-	return creds, nil
+	return BuildCredentials(e.settings, name, password), nil
 }
 
 // Steps of Create, named in the errors and for the test hook.
@@ -437,14 +414,9 @@ func (e *Engine) List(ctx context.Context) ([]ProjectInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	users, cacheKnown := e.cacheFlags(ctx)
-	if e.settings.Cache != nil {
-		defer e.afterCache(ctx)
-	}
 	out := make([]ProjectInfo, 0, len(stats))
 	for _, p := range stats {
-		out = append(out, ProjectInfo{Name: p.Name, SizeBytes: p.SizeBytes, Connections: p.Connections,
-			Cache: users[p.Name], CacheUnknown: !cacheKnown})
+		out = append(out, ProjectInfo{Name: p.Name, SizeBytes: p.SizeBytes, Connections: p.Connections})
 	}
 
 	kept := out[:0]
@@ -665,18 +637,10 @@ func (e *Engine) step(ctx context.Context, label string) error {
 // another project keeps one of the roles locked beyond tenantLockTimeout,
 // Delete fails with an error that invites a retry; the next
 // deletion resumes at the roles (deletePending).
-//
-// With the cache module on, the cache user of the database goes last (see
-// deleteCache). If Valkey does not answer, the database is still deleted and
-// Delete returns ErrCacheDeletePending: the cache goes as soon as Valkey
-// answers again.
 func (e *Engine) Delete(ctx context.Context, name string) (err error) {
 	wrap := func(err error) error { return fmt.Errorf("delete project %s: %w", name, err) }
 	if err := checkName(name); err != nil {
 		return err
-	}
-	if e.settings.Cache != nil {
-		defer e.afterCache(ctx) // after unlock: the retry takes the lock
 	}
 	defer e.tables.invalidate(name)
 	conn, unlock, err := e.lock(ctx)
@@ -694,7 +658,7 @@ func (e *Engine) Delete(ctx context.Context, name string) (err error) {
 	if pending {
 		// Previous deletion stopped after DROP DATABASE: the roles
 		// and the alias remain.
-		return e.finishDelete(opCtx, conn, wrap, name)
+		return e.deleteRoles(opCtx, conn, wrap, name)
 	}
 	if err := checkProject(opCtx, conn, name); err != nil {
 		// Neither database nor role: a stale alias line (previous deletion
@@ -776,21 +740,7 @@ func (e *Engine) Delete(ctx context.Context, name string) (err error) {
 	// rights in its database stays, neutralized: the deletion goes all the way.
 	// An explorer role left that way is taken over by Create; the
 	// project's role, on the other hand, keeps the name taken (ErrProjectExists).
-	return e.finishDelete(opCtx, conn, wrap, name)
-}
-
-// finishDelete: the roles and the alias (deleteRoles), then the cache.
-func (e *Engine) finishDelete(ctx context.Context, conn *pgxpool.Conn, wrap func(error) error, name string) error {
-	if err := e.deleteRoles(ctx, conn, wrap, name); err != nil {
-		return err
-	}
-	if e.settings.Cache == nil {
-		return nil
-	}
-	if err := e.deleteCache(ctx, name); err != nil {
-		return wrap(err)
-	}
-	return nil
+	return e.deleteRoles(opCtx, conn, wrap, name)
 }
 
 // deleteRoles finishes Delete, once the database is dropped: accounts of the database

@@ -78,7 +78,7 @@ func TestExplorerRoleName(t *testing.T) {
 
 func TestCreate_ExplorerRole(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	x := ExplorerRole("app")
 
@@ -101,7 +101,7 @@ SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbyp
 func TestBootstrap_ResetsExplorerRoles(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	for _, p := range []string{"a", "b"} {
-		_, err := e.Create(ctx, p, CreateOptions{})
+		_, err := e.Create(ctx, p)
 		require.NoError(t, err)
 	}
 	xa := ExplorerRole("a")
@@ -170,7 +170,7 @@ func TestBootstrap_BackfillsAndDropsLegacy(t *testing.T) {
 // ROLE: the bootstrap goes through anyway and neutralizes the role.
 func TestBootstrap_OrphanBlockedByForeignGrant(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	b, err := e.Create(ctx, "b", CreateOptions{})
+	b, err := e.Create(ctx, "b")
 	require.NoError(t, err)
 	for _, q := range []string{
 		`CREATE ROLE gone`,
@@ -216,7 +216,7 @@ func TestBootstrap_GetAuthExcludesInternalRoles(t *testing.T) {
 // PgBouncer never lets the explorer role through, even to its database.
 func TestPooler_RefusesExplorerRole(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "foo", CreateOptions{})
+	_, err := e.Create(ctx, "foo")
 	require.NoError(t, err)
 	x := ExplorerRole("foo")
 	// Control: directly, the password is the right one.
@@ -229,7 +229,7 @@ func TestPooler_RefusesExplorerRole(t *testing.T) {
 
 func TestDelete_DropsExplorerRole(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	require.NoError(t, e.Delete(ctx, "app"))
 	roles, dbs := roleAndDBCount(t, ctx, e.admin, "app")
@@ -237,7 +237,7 @@ func TestDelete_DropsExplorerRole(t *testing.T) {
 	require.Zero(t, dbs)
 	require.False(t, roleExists(t, ctx, e.admin, ExplorerRole("app")))
 	// The name is free again.
-	_, err = e.Create(ctx, "app", CreateOptions{})
+	_, err = e.Create(ctx, "app")
 	require.NoError(t, err)
 }
 
@@ -246,7 +246,7 @@ func TestCreate_RollbackDropsExplorerRole(t *testing.T) {
 	e, ctx := openEngine(t, fp)
 	var during bool
 	fp.onAdd = func() { during = roleExists(t, ctx, e.admin, ExplorerRole("app")) }
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.Error(t, err)
 	require.True(t, during, "role created before the alias")
 	roles, dbs := roleAndDBCount(t, ctx, e.admin, "app")
@@ -264,7 +264,7 @@ func TestCreate_CancelAtExplorerStepLeavesNothing(t *testing.T) {
 			cancel()
 		}
 	}
-	_, err := e.Create(cctx, "app", CreateOptions{})
+	_, err := e.Create(cctx, "app")
 	require.ErrorIs(t, err, context.Canceled)
 	e.beforeStep = nil
 	require.False(t, roleExists(t, ctx, e.admin, "app"))
@@ -273,7 +273,7 @@ func TestCreate_CancelAtExplorerStepLeavesNothing(t *testing.T) {
 
 func TestReplace_KeepsExplorerAccess(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	require.NoError(t, e.replace(ctx, "app", func(ctx context.Context, tmp string) error { return nil }))
 	c, err := e.ConnectProject(ctx, "app", 5*time.Second)
@@ -286,7 +286,7 @@ func TestReplace_KeepsExplorerAccess(t *testing.T) {
 
 func TestConnectProject_LogsInAsExplorer(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	c, err := e.ConnectProject(ctx, "app", 5*time.Second)
 	require.NoError(t, err)
@@ -301,9 +301,9 @@ func TestConnectProject_LogsInAsExplorer(t *testing.T) {
 func twoProjects(t *testing.T, body string) (*testEngine, context.Context) {
 	t.Helper()
 	e, ctx := openEngine(t, nil)
-	a, err := e.Create(ctx, "a", CreateOptions{})
+	a, err := e.Create(ctx, "a")
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "b", CreateOptions{})
+	_, err = e.Create(ctx, "b")
 	require.NoError(t, err)
 	owner := connect(t, ctx, a.DirectURL)
 	for _, q := range []string{
@@ -394,9 +394,9 @@ func TestConnectProject_CannotPivotToAnotherProject(t *testing.T) {
 // tables, nor on another project's database.
 func TestConnectProject_AfterResetRoleNoRights(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	a, err := e.Create(ctx, "a", CreateOptions{})
+	a, err := e.Create(ctx, "a")
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "b", CreateOptions{})
+	_, err = e.Create(ctx, "b")
 	require.NoError(t, err)
 	_, err = connect(t, ctx, a.DirectURL).Exec(ctx, `CREATE TABLE public.secret (v text); INSERT INTO public.secret VALUES ('x')`)
 	require.NoError(t, err)
@@ -420,7 +420,7 @@ func TestConnectProject_AfterResetRoleNoRights(t *testing.T) {
 // The project's connection keeps the default search_path of its database.
 func TestConnectProject_DefaultSearchPath(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "app", CreateOptions{})
+	cr, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	_, err = connect(t, ctx, cr.DirectURL).Exec(ctx, `ALTER DATABASE app SET search_path = public, pg_catalog`)
 	require.NoError(t, err)
@@ -496,7 +496,7 @@ func TestCreate_RefusesExplorerRoleOfLegacyProject(t *testing.T) {
 	require.NoError(t, err)
 	legacyProject(t, ctx, e.admin, "basalith_x_foo", "pw-foo")
 	before := storedVerifier(t, ctx, e.admin, "basalith_x_foo")
-	_, err = e.Create(ctx, "foo", CreateOptions{})
+	_, err = e.Create(ctx, "foo")
 	require.ErrorIs(t, err, ErrProjectExists)
 	require.Equal(t, before, storedVerifier(t, ctx, e.admin, "basalith_x_foo"))
 	require.Equal(t, []membership{{role: "keep_me", inherit: true, set: true}}, memberships(t, ctx, e.admin, "basalith_x_foo"))
@@ -505,7 +505,7 @@ func TestCreate_RefusesExplorerRoleOfLegacyProject(t *testing.T) {
 
 func TestExplorerRole_ConnectionLimit(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	limit := func() (n int) {
 		require.NoError(t, e.admin.QueryRow(ctx, `SELECT rolconnlimit FROM pg_roles WHERE rolname='basalith_x_app'`).Scan(&n))
@@ -522,7 +522,7 @@ func TestExplorerRole_ConnectionLimit(t *testing.T) {
 
 func TestConnectProject_RoleLimitIsErrExplorerBusy(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	for i := 0; i < ExplorerConnLimit; i++ {
 		c, err := e.ConnectProject(ctx, "app", 30*time.Second)

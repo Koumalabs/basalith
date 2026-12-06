@@ -864,7 +864,7 @@ Interrupted: the served certificate may not have been reloaded; run "sudo basali
 
 ### The cache of a database
 
-These messages come from the console, from `sudo basalith project cache add|remove|reset-password <name>` and from `sudo basalith project create <name> --cache`.
+These messages come from the console.
 
 #### The cache module is off
 
@@ -889,11 +889,9 @@ The cache module is off. Turn it on first: sudo basalith module enable cache
 #### The cache already exists, or does not exist
 
 ```text
-Database <name> already has a cache. To change its password: sudo basalith project cache reset-password <name>
-Database <name> has no cache. To add one: sudo basalith project cache add <name>
+Database <name> already has a cache.
+Database <name> has no cache.
 ```
-
-In the console, the messages stop after the first sentence.
 
 **Why.** You added a cache that is already there, or removed or reset one that is not.
 
@@ -928,7 +926,7 @@ Database <name> created, but its cache could not be added: …
 
 **Why.** The database exists, but Valkey did not answer while the cache user was created. A failed cache never undoes the database.
 
-**What to do.** In the console, click **Retry** on the creation page, or run `sudo basalith project cache add <name>`.
+**What to do.** In the console, click **Retry** on the creation page.
 
 #### The database is deleted, but its cache is not removed yet
 

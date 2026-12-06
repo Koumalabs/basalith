@@ -29,8 +29,6 @@ const (
 
 	codeCacheOff          = "cache_off"
 	codeCacheNameReserved = "cache_name_reserved"
-	codeCacheExists       = "cache_exists"
-	codeCacheNotFound     = "cache_not_found"
 	codeCacheUnavailable  = "cache_unavailable"
 )
 

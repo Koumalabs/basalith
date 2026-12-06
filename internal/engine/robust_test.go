@@ -52,9 +52,9 @@ func canLogin(t *testing.T, ctx context.Context, e *testEngine, role string) boo
 func twoPlainProjects(t *testing.T) (*testEngine, context.Context, Credentials, Credentials) {
 	t.Helper()
 	e, ctx := openEngine(t, nil)
-	a, err := e.Create(ctx, "a", CreateOptions{})
+	a, err := e.Create(ctx, "a")
 	require.NoError(t, err)
-	b, err := e.Create(ctx, "b", CreateOptions{})
+	b, err := e.Create(ctx, "b")
 	require.NoError(t, err)
 	return e, ctx, a, b
 }
@@ -202,7 +202,7 @@ func TestDelete_ForeignGrantsDoNotStop(t *testing.T) {
 		require.False(t, canLogin(t, ctx, e, r), r)
 		require.Empty(t, memberships(t, ctx, e.admin, r), r)
 	}
-	_, err := e.Create(ctx, "a", CreateOptions{})
+	_, err := e.Create(ctx, "a")
 	require.ErrorIs(t, err, ErrProjectExists, "role a stays")
 }
 
@@ -217,7 +217,7 @@ func TestDelete_ForeignGrantToExplorerOnly_CreateTakesOver(t *testing.T) {
 	require.Zero(t, roles+dbs)
 	require.False(t, canLogin(t, ctx, e, ExplorerRole("a")))
 
-	_, err := e.Create(ctx, "a", CreateOptions{})
+	_, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	require.True(t, canLogin(t, ctx, e, ExplorerRole("a")))
 	require.Equal(t, []membership{{role: "a", set: true}}, memberships(t, ctx, e.admin, ExplorerRole("a")))
@@ -242,7 +242,7 @@ func TestCreate_RollbackWithForeignGrant(t *testing.T) {
 		c := connect(t, ctx, otherDSN)
 		exec(t, ctx, c, `CREATE TABLE IF NOT EXISTS public.t ()`, `GRANT SELECT ON public.t TO basalith_x_app`)
 	}
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "incomplete rollback")
 	roles, dbs := roleAndDBCount(t, ctx, e.admin, "app")
@@ -266,7 +266,7 @@ func TestList_ToleratesBrokenProject(t *testing.T) {
 // about BASALITH_EXPLORER_PASSWORD.
 func TestConnectProject_ExplorerRoleGone(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 
 	t.Run("project deleted between the check and the connection", func(t *testing.T) {
@@ -278,7 +278,7 @@ func TestConnectProject_ExplorerRoleGone(t *testing.T) {
 		require.ErrorIs(t, err, ErrProjectNotFound)
 		require.NotContains(t, err.Error(), "BASALITH_EXPLORER_PASSWORD")
 	})
-	_, err = e.Create(ctx, "app", CreateOptions{})
+	_, err = e.Create(ctx, "app")
 	require.NoError(t, err)
 	t.Run("role missing", func(t *testing.T) {
 		exec(t, ctx, e.admin, `DROP OWNED BY basalith_x_app`, `DROP ROLE basalith_x_app`)
@@ -292,7 +292,7 @@ func TestConnectProject_ExplorerRoleGone(t *testing.T) {
 // ResetPassword also cuts the sessions of the project's explorer.
 func TestResetPassword_TerminatesExplorerSessions(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	c, err := e.ConnectProject(ctx, "app", 5*time.Second)
 	require.NoError(t, err)
@@ -305,7 +305,7 @@ func TestResetPassword_TerminatesExplorerSessions(t *testing.T) {
 
 func TestTerminateBackend_OnlyExplorerSessions(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "a", CreateOptions{})
+	_, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	c, err := e.ConnectProject(ctx, "a", 5*time.Second)
 	require.NoError(t, err)
@@ -328,7 +328,7 @@ func TestTerminateBackend_OnlyExplorerSessions(t *testing.T) {
 // restores it and connects.
 func TestConnectProject_RepairsChangedPassword(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "a", CreateOptions{})
+	_, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	c := asExplorer(t, ctx, e, "a")
 	exec(t, ctx, c, `ALTER ROLE basalith_x_a PASSWORD 'x'`)
@@ -341,7 +341,7 @@ func TestConnectProject_RepairsChangedPassword(t *testing.T) {
 func TestTerminateBackend_OnlyNamedProject(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	for _, p := range []string{"a", "b"} {
-		_, err := e.Create(ctx, p, CreateOptions{})
+		_, err := e.Create(ctx, p)
 		require.NoError(t, err)
 	}
 	c, err := e.ConnectProject(ctx, "a", 5*time.Second)

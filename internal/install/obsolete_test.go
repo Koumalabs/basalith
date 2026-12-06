@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/system"
+	"github.com/basalith/basalith/internal/units"
 )
 
 // Only the English announcement counts: the old French file is ignored.
@@ -42,4 +44,29 @@ func TestServedSource_FrenchValuesNotConverted(t *testing.T) {
 		require.NoError(t, f.Write(CertSourcePath, []byte(fr+"\n"), 0o644, "", ""))
 		assert.Equal(t, fr, servedSource(f), fr)
 	}
+}
+
+// The pending cache deletes of the database caches are gone: an install (or
+// an upgrade, which redoes step 1) removes their folder, markers included,
+// and lays down the cache lock instead.
+func TestInstall_RemovesPendingDeleteDir(t *testing.T) {
+	fx := newFixture(t)
+	dir := filepath.Join(fx.root, "/var/lib/basalith/cache-pending-delete")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "myapp"), nil, 0o640))
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	_, err = os.Lstat(dir)
+	assert.True(t, os.IsNotExist(err), "the folder is removed")
+	st, err := os.Stat(filepath.Join(fx.root, units.CacheLockPath))
+	require.NoError(t, err)
+	assert.True(t, st.Mode().IsRegular())
+}
+
+// Nothing to remove: no error, nothing created.
+func TestRemoveCachePendingDir_Absent(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	require.NoError(t, removeCachePendingDir(f))
+	_, err := f.Lstat(units.ObsoleteCachePendingDir)
+	assert.True(t, os.IsNotExist(err))
 }

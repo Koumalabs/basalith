@@ -62,9 +62,9 @@ func mutePooler(t *testing.T) *PgBouncerPooler {
 
 func TestPool_RealStack(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	app1, err := e.Create(ctx, "app1", CreateOptions{})
+	app1, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "app2", CreateOptions{})
+	_, err = e.Create(ctx, "app2")
 	require.NoError(t, err)
 	creds, err := e.CreateAccount(ctx, "app1", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)

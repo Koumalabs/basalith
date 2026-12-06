@@ -26,14 +26,10 @@ type SessionStore interface {
 
 // ProjectService: operations on projects (internal/engine).
 type ProjectService interface {
-	Create(ctx context.Context, name string, opts engine.CreateOptions) (engine.Credentials, error)
+	Create(ctx context.Context, name string) (engine.Credentials, error)
 	List(ctx context.Context) ([]engine.ProjectInfo, error)
 	ResetPassword(ctx context.Context, name string) (engine.Credentials, error)
 	Delete(ctx context.Context, name string) error
-	// The cache of a database (cache module).
-	AddCache(ctx context.Context, name string) (engine.CacheCredentials, error)
-	RemoveCache(ctx context.Context, name string) error
-	ResetCachePassword(ctx context.Context, name string) (engine.CacheCredentials, error)
 }
 
 // ServerService: state of the Postgres server and of the machine.
@@ -169,9 +165,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/projects/{name}/backups", s.projectBackups)
 	mux.HandleFunc("POST /api/v1/projects/{name}/reset-password", s.resetPassword)
 	mux.HandleFunc("DELETE /api/v1/projects/{name}", s.deleteProject)
-	mux.HandleFunc("POST /api/v1/projects/{name}/cache", s.addCache)
-	mux.HandleFunc("DELETE /api/v1/projects/{name}/cache", s.removeCache)
-	mux.HandleFunc("POST /api/v1/projects/{name}/cache/reset-password", s.resetCachePassword)
 	s.registerExplorer(mux)
 	s.registerAccounts(mux)
 	s.registerPool(mux)

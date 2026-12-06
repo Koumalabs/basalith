@@ -39,7 +39,7 @@ func reappliedNames(r AccountsReapplied) []string {
 
 func TestReplace_ReappliesAccounts_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t1 (id serial PRIMARY KEY, v text)`,
@@ -115,7 +115,7 @@ func TestReplace_ReappliesAccounts_Integration(t *testing.T) {
 // restored, the other accounts are reapplied, the error names the account.
 func TestReplace_ReapplyFailureKeepsSwap_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t1 (id int)`)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
@@ -147,7 +147,7 @@ func TestReplace_ReapplyFailureKeepsSwap_Integration(t *testing.T) {
 // Without an account, Replace reports nothing.
 func TestReplace_NoAccounts_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	rep, err := te.Replace(ctx, "monapp", func(context.Context, string) error { return nil })
 	require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestReplace_NoAccounts_Integration(t *testing.T) {
 // default privileges.
 func TestReplace_ModifiedAccountKeepsRealRights_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t1 (id int)`, `CREATE TABLE public.secrets (id int)`)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "curious", Preset: PresetRead, ConnLimit: 2})
@@ -195,7 +195,7 @@ WHERE x.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'monapp.c
 // are named from the shared catalog.
 func TestReplace_AccountsUnreadableKeepsOldCopy_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	reader, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestReplace_OpenTransactionWaitedOnce_Integration(t *testing.T) {
 	tenantLockTimeout = 3 * time.Second
 	t.Cleanup(func() { tenantLockTimeout = old })
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	for _, n := range []string{"a1", "a2", "a3"} {
 		_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: n, Preset: PresetRead, ConnLimit: 2})
@@ -329,7 +329,7 @@ func requireOldCopyLocked(t *testing.T, ctx context.Context, te *testEngine, ope
 // Old copy left because its deletion failed: locked the same way.
 func TestReplace_OldCopyLeftIsLocked_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	reader, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -361,7 +361,7 @@ func TestReplace_OldCopyLeftIsLocked_Integration(t *testing.T) {
 // USAGE removed on a schema, or "insert" without the attached sequence.
 func TestReplace_ModifiedAccountRegainsNothing_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	schema := []string{`CREATE SCHEMA stats`, `CREATE TABLE stats.jours (id int)`, `CREATE TABLE public.t1 (id serial PRIMARY KEY, v text)`}
 	ownerExec(t, ctx, te.Engine, "monapp", schema...)
@@ -406,7 +406,7 @@ func TestReplace_ModifiedAccountRegainsNothing_Integration(t *testing.T) {
 // login back.
 func TestReplace_LoginRemovedNotReapplied_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t1 (id int)`)
 	creds := map[string]AccountCredentials{}
@@ -453,7 +453,7 @@ func TestReplace_LoginRemovedNotReapplied_Integration(t *testing.T) {
 // attached sequence, checked separately.
 func TestReplace_SequenceUsageOnlyDropsInsert_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	schema := `CREATE TABLE public.t1 (id serial PRIMARY KEY, v text)`
 	ownerExec(t, ctx, te.Engine, "monapp", schema)
@@ -479,7 +479,7 @@ func TestReplace_SequenceUsageOnlyDropsInsert_Integration(t *testing.T) {
 // comes back at the console's ceiling (20), so with less than before.
 func TestReplace_ConnLimitZeroAndFutureExpiryNotReapplied_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t1 (id int)`)
 	creds := map[string]AccountCredentials{}
@@ -531,7 +531,7 @@ func TestReplace_ConnLimitZeroAndFutureExpiryNotReapplied_Integration(t *testing
 // its sessions; the error is returned.
 func TestReplace_OldCopyRevokeFailureStillCutsSessions_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	reader, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)

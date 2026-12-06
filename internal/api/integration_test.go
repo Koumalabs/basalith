@@ -165,7 +165,7 @@ func TestExplorerAPI_RealPostgres(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer eng.Close()
-	_, err = eng.Create(ctx, "app", engine.CreateOptions{})
+	_, err = eng.Create(ctx, "app")
 	require.NoError(t, err)
 
 	ts := httptest.NewUnstartedServer(nil)

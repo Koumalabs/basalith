@@ -38,11 +38,6 @@ type projectBody struct {
 	StatusCause string `json:"statusCause"`
 	// LastBackupAt: RFC 3339 UTC, or null if there is no backup.
 	LastBackupAt *string `json:"lastBackupAt"`
-	// Cache: the database has a cache user (always false with the cache
-	// module off). CacheUnknown: Valkey did not answer, cache is then false;
-	// absent otherwise.
-	Cache        bool `json:"cache"`
-	CacheUnknown bool `json:"cacheUnknown,omitempty"`
 }
 
 type connectionBody struct {
@@ -53,9 +48,6 @@ type connectionBody struct {
 	// Mode: pool mode behind DATABASE_URL (transaction or session); empty:
 	// unknown.
 	Mode string `json:"mode,omitempty"`
-	// Cache: the cache of the database, absent without one (or with the
-	// cache module off).
-	Cache *cacheConnection `json:"cache,omitempty"`
 }
 
 // latestBackup returns the date of the latest backup, or nil if there is
@@ -147,7 +139,6 @@ func (s *server) toProjectBodies(ctx context.Context, infos []engine.ProjectInfo
 		b := projectBody{
 			Name: p.Name, SizeBytes: p.SizeBytes, Connections: p.Connections,
 			Tables: p.Tables, TablesUnknown: p.TablesUnknown,
-			Cache: p.Cache, CacheUnknown: p.CacheUnknown,
 			Status: levelLabel(x.verdict.Level), StatusReason: x.verdict.Reason, StatusCause: x.verdict.ReasonCode,
 		}
 		if x.last != nil {
@@ -194,18 +185,6 @@ func findProject(list []projectBody, name string) (projectBody, bool) {
 // writeEngineError translates an engine error; unknown errors become a 500.
 func (s *server) writeEngineError(w http.ResponseWriter, r *http.Request, err error, name string) {
 	switch {
-	case errors.Is(err, engine.ErrCacheNameReserved): // also ErrInvalidName: first
-		writeError(w, http.StatusUnprocessableEntity, codeCacheNameReserved, fmt.Sprintf(msgCacheNameReserved, name))
-	case errors.Is(err, engine.ErrCacheOff):
-		writeError(w, http.StatusConflict, codeCacheOff, msgCacheOff)
-	case errors.Is(err, engine.ErrCacheExists):
-		writeError(w, http.StatusConflict, codeCacheExists, fmt.Sprintf("Database %s already has a cache.", name))
-	case errors.Is(err, engine.ErrCacheNotFound):
-		writeError(w, http.StatusNotFound, codeCacheNotFound, fmt.Sprintf("Database %s has no cache.", name))
-	case errors.Is(err, engine.ErrCacheUnavailable):
-		// Not Valkey's text: the step is enough.
-		s.log.Warn("cache unavailable", "method", r.Method, "path", r.URL.Path, "step", "cache")
-		writeError(w, http.StatusServiceUnavailable, codeCacheUnavailable, msgCacheUnavailable)
 	case errors.Is(err, engine.ErrInvalidName):
 		writeError(w, http.StatusBadRequest, codeInvalidName, err.Error())
 	case errors.Is(err, engine.ErrProjectExists):
@@ -234,14 +213,10 @@ func (s *server) pathName(w http.ResponseWriter, r *http.Request) (string, bool)
 	return name, true
 }
 
-func (s *server) credsBody(ctx context.Context, c engine.Credentials) connectionBody {
-	b := connectionBody{DatabaseURL: c.DatabaseURL, DirectURL: c.DirectURL, PasswordShown: true, Warning: c.Warning}
+func (s *server) credsBody(c engine.Credentials) connectionBody {
+	b := connectionBody{DatabaseURL: c.DatabaseURL, DirectURL: c.DirectURL, PasswordShown: true}
 	if s.d.PoolMode != nil {
 		b.Mode = s.d.PoolMode()
-	}
-	if c.Cache != nil {
-		cc := s.cacheBody(ctx, *c.Cache, true)
-		b.Cache = &cc
 	}
 	return b
 }
@@ -257,8 +232,7 @@ func (s *server) listProjects(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name  string `json:"name"`
-		Cache bool   `json:"cache"`
+		Name string `json:"name"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, codeBadRequest, "Invalid request.")
@@ -268,11 +242,7 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 		s.writeEngineError(w, r, err, in.Name)
 		return
 	}
-	if in.Cache && s.d.Cache == nil {
-		writeError(w, http.StatusConflict, codeCacheOff, msgCacheOff)
-		return
-	}
-	creds, err := s.d.Projects.Create(r.Context(), in.Name, engine.CreateOptions{Cache: in.Cache})
+	creds, err := s.d.Projects.Create(r.Context(), in.Name)
 	if err != nil {
 		s.writeEngineError(w, r, err, in.Name)
 		return
@@ -285,10 +255,7 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	} else if found, ok := findProject(list, in.Name); ok {
 		p = found
 	}
-	if creds.Warning != "" {
-		s.log.Warn("database created without its cache", "project", in.Name, "step", "create_cache")
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"project": p, "connection": s.credsBody(r.Context(), creds)})
+	writeJSON(w, http.StatusCreated, map[string]any{"project": p, "connection": s.credsBody(creds)})
 }
 
 func (s *server) getProject(w http.ResponseWriter, r *http.Request) {
@@ -324,13 +291,8 @@ func (s *server) projectConnection(w http.ResponseWriter, r *http.Request) {
 		s.writeEngineError(w, r, engine.ErrProjectNotFound, name)
 		return
 	}
-	c2 := s.credsBody(r.Context(), engine.BuildCredentials(s.d.Server.Settings(), name, passwordPlaceholder))
+	c2 := s.credsBody(engine.BuildCredentials(s.d.Server.Settings(), name, passwordPlaceholder))
 	c2.PasswordShown = false
-	// Valkey unreachable (CacheUnknown): no cache shown, the database URLs stay.
-	if infos[i].Cache && s.d.Cache != nil {
-		cc := s.cacheBody(r.Context(), engine.BuildCacheCredentials(s.cacheSettings(), name, passwordPlaceholder), false)
-		c2.Cache = &cc
-	}
 	writeJSON(w, http.StatusOK, c2)
 }
 
@@ -342,7 +304,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	creds, err := s.d.Projects.ResetPassword(r.Context(), name)
 	if creds.DatabaseURL != "" {
 		// The password changed: the valid credentials are always returned.
-		body := s.credsBody(r.Context(), creds)
+		body := s.credsBody(creds)
 		if err != nil {
 			body.Warning = redact(err.Error())
 			s.log.Warn("partial regeneration", "project", name, "err", body.Warning)
@@ -376,13 +338,8 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	var warnings []string
 	if err := s.d.Projects.Delete(r.Context(), name); err != nil {
-		if !errors.Is(err, engine.ErrCacheDeletePending) {
-			s.writeEngineError(w, r, err, name)
-			return
-		}
-		// The database is deleted; its cache follows when Valkey answers.
-		s.log.Warn("database deleted, cache removal pending", "project", name, "step", "delete_cache")
-		warnings = append(warnings, msgCacheDeletePending)
+		s.writeEngineError(w, r, err, name)
+		return
 	}
 	// Backups are only touched after a successful deletion.
 	if in.KeepBackups != nil && !*in.KeepBackups && s.d.Backups != nil {

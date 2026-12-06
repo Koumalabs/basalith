@@ -85,13 +85,11 @@ func openProjects(ctx context.Context) (cli.ProjectService, func(), error) {
 		BackendHost: cfg.BackendHost,
 		BackendPort: cfg.BackendPort,
 	}
-	closeCache := console.WithCache(cfg, &es)
 	e, err := engine.Open(ctx, cfg.AdminDSN, engine.Secrets{AuthPassword: cfg.AuthPassword, ExplorerPassword: cfg.ExplorerPassword}, pooler, es)
 	if err != nil {
-		closeCache()
 		return nil, nil, err
 	}
-	return e, func() { e.Close(); closeCache() }, nil
+	return e, e.Close, nil
 }
 
 // openAdmins opens the console store on demand, when an `admin` command runs.

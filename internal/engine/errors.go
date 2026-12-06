@@ -87,23 +87,4 @@ var (
 	// ErrWarningNotFound: RestrictPublic targets an object that is not (or no
 	// longer) reported by AccountWarnings; nothing changed. Read the list again.
 	ErrWarningNotFound = errors.New("detour path not found: already restricted or never reported")
-
-	// Cache of a database (cache module).
-	// ErrCacheOff: the cache module is off; nothing was touched.
-	ErrCacheOff = errors.New("the cache module is off")
-	// ErrCacheNameReserved: Valkey keeps this name for itself (default, or a
-	// name starting with basalith); the database cannot have a cache.
-	ErrCacheNameReserved = errors.New("name reserved by the cache")
-	// ErrCacheUnavailable: Valkey did not answer, or refused the change.
-	ErrCacheUnavailable = errors.New("the cache did not answer")
-	// ErrCacheUserSet: Valkey took the new user or password (ACL SETUSER),
-	// then a follow-up step failed (ACL SAVE, CLIENT KILL). The new password
-	// is the one that works: the caller still returns it.
-	ErrCacheUserSet  = errors.New("the cache user is set, but a follow-up step failed")
-	ErrCacheExists   = errors.New("the database already has a cache")
-	ErrCacheNotFound = errors.New("the database has no cache")
-	// ErrCacheDeletePending: the database is deleted, but its cache user and
-	// keys are not removed yet. A marker stays in the pending-delete folder:
-	// the engine removes them as soon as Valkey answers again.
-	ErrCacheDeletePending = errors.New("the database is deleted, but its cache is not removed yet")
 )

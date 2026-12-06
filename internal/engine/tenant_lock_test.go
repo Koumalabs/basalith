@@ -64,10 +64,10 @@ func TestBootstrap_TenantConcurrentUpdate(t *testing.T) {
 // touch them, does not wait, and the explorers of b and c stay open.
 func TestBootstrap_ForeignTenantLockDoesNotHurtOthers(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	a, err := e.Create(ctx, "a", CreateOptions{})
+	a, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	for _, p := range []string{"b", "c"} {
-		_, err := e.Create(ctx, p, CreateOptions{})
+		_, err := e.Create(ctx, p)
 		require.NoError(t, err)
 	}
 	tenant := connect(t, ctx, a.DirectURL)
@@ -113,7 +113,7 @@ func TestDelete_LockedRoleThenRetry(t *testing.T) {
 	for _, r := range []string{"a", ExplorerRole("a")} {
 		require.False(t, roleExists(t, ctx, e.admin, r), r)
 	}
-	_, err = e.Create(ctx, "a", CreateOptions{})
+	_, err = e.Create(ctx, "a")
 	require.NoError(t, err)
 	explorerWorks(t, ctx, e, "a")
 }
@@ -129,7 +129,7 @@ func TestCreate_RollbackRolesIndependently(t *testing.T) {
 	holder := connect(t, ctx, directDSN(t, e.stack, "other", "other-pw", "other"))
 	fp.onAdd = func() { exec(t, ctx, holder, `BEGIN`, `GRANT CONNECT ON DATABASE other TO basalith_x_app`) }
 
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.ErrorContains(t, err, "incomplete rollback")
 	roles, dbs := roleAndDBCount(t, ctx, e.admin, "app")
 	require.Zero(t, roles+dbs, "project role deleted despite the failure on the explorer")
@@ -151,7 +151,7 @@ func TestCreate_TakeoverLockTimeout(t *testing.T) {
 	exec(t, ctx, orphan, `BEGIN`, `ALTER ROLE basalith_x_app PASSWORD 'tenant-pw'`)
 
 	start := time.Now()
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.ErrorContains(t, err, "lock timeout")
 	require.Less(t, time.Since(start), 30*time.Second)
 	_, dbs := roleAndDBCount(t, ctx, e.admin, "app")
@@ -162,7 +162,7 @@ func TestCreate_TakeoverLockTimeout(t *testing.T) {
 // the configured user.
 func TestCheckSessionUser_ComparesConfiguredUser(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app", CreateOptions{})
+	_, err := e.Create(ctx, "app")
 	require.NoError(t, err)
 	c, err := e.connectDB(ctx, "app")
 	require.NoError(t, err)

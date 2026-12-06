@@ -84,7 +84,7 @@ func startProbe(t *testing.T) *probeStack {
 	t.Cleanup(admin.Close)
 	te.admin = admin
 
-	cr, err := e.Create(ctx, probeBase, CreateOptions{})
+	cr, err := e.Create(ctx, probeBase)
 	require.NoError(t, err)
 
 	role := pgx.Identifier{probeAccount}.Sanitize()

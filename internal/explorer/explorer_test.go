@@ -41,7 +41,7 @@ func setupStack(t *testing.T) (*engine.Engine, *Explorer, context.Context, *test
 	})
 	require.NoError(t, err)
 	t.Cleanup(e.Close)
-	_, err = e.Create(ctx, "app", engine.CreateOptions{})
+	_, err = e.Create(ctx, "app")
 	require.NoError(t, err)
 	return e, New(e), ctx, s
 }

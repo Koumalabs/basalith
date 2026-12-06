@@ -32,9 +32,6 @@ type Engine struct {
 	outageOnce sync.Once
 	outage     *OutageLog
 
-	// What the engine knows of Valkey (cache module), see cache.go.
-	cache cacheState
-
 	// Replaceable in tests.
 	now         func() time.Time // clock of the count cache; nil means time.Now
 	newPassword func() (string, error)
@@ -93,17 +90,8 @@ func Open(ctx context.Context, adminDSN string, secrets Secrets, pooler Pooler, 
 		explorerPassword: secrets.ExplorerPassword,
 		log:              log,
 	}
-	// The cache of databases deleted while Valkey did not answer. Bounded:
-	// a cache outage never holds the console startup for long, and only
-	// a pending delete makes it reach Valkey here.
-	rctx, cancel := context.WithTimeout(ctx, startupCacheTimeout)
-	defer cancel()
-	e.retryCacheDeletes(rctx)
 	return e, nil
 }
-
-// startupCacheTimeout bounds the pending cache deletes at Open.
-const startupCacheTimeout = 5 * time.Second
 
 // Close closes the admin connections.
 func (e *Engine) Close() {

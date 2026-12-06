@@ -31,10 +31,6 @@ type fakeProjects struct {
 	reset    func(string) (engine.Credentials, error)
 	del      func(string) error
 	listErr  error
-	// cache operations; nil: success
-	addCache    func(string) (engine.CacheCredentials, error)
-	removeCache func(string) error
-	resetCache  func(string) (engine.CacheCredentials, error)
 }
 
 func (f *fakeProjects) record(s string) {
@@ -49,50 +45,13 @@ func (f *fakeProjects) called() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeProjects) Create(_ context.Context, name string, opts engine.CreateOptions) (engine.Credentials, error) {
-	if opts.Cache {
-		f.record("create " + name + " with cache")
-	} else {
-		f.record("create " + name)
-	}
+func (f *fakeProjects) Create(_ context.Context, name string) (engine.Credentials, error) {
+	f.record("create " + name)
 	if f.create != nil {
 		return f.create(name)
 	}
-	f.projects = append(f.projects, engine.ProjectInfo{Name: name, Cache: opts.Cache})
-	c := fakeCreds(name, "S3cret")
-	if opts.Cache {
-		cc := fakeCacheCreds(name, "C4chePw")
-		c.Cache = &cc
-	}
-	return c, nil
-}
-
-func (f *fakeProjects) AddCache(_ context.Context, name string) (engine.CacheCredentials, error) {
-	f.record("add-cache " + name)
-	if f.addCache != nil {
-		return f.addCache(name)
-	}
-	return fakeCacheCreds(name, "C4chePw"), nil
-}
-
-func (f *fakeProjects) RemoveCache(_ context.Context, name string) error {
-	f.record("remove-cache " + name)
-	if f.removeCache != nil {
-		return f.removeCache(name)
-	}
-	return nil
-}
-
-func (f *fakeProjects) ResetCachePassword(_ context.Context, name string) (engine.CacheCredentials, error) {
-	f.record("reset-cache " + name)
-	if f.resetCache != nil {
-		return f.resetCache(name)
-	}
-	return fakeCacheCreds(name, "N3wC4che"), nil
-}
-
-func fakeCacheCreds(name, pw string) engine.CacheCredentials {
-	return engine.BuildCacheCredentials(engine.CacheSettings{PublicHost: "db.example.com", Port: 6380}, name, pw)
+	f.projects = append(f.projects, engine.ProjectInfo{Name: name})
+	return fakeCreds(name, "S3cret"), nil
 }
 
 func (f *fakeProjects) List(context.Context) ([]engine.ProjectInfo, error) {
@@ -326,7 +285,7 @@ func TestList_TablesUnknown(t *testing.T) {
 	e.p.projects = []engine.ProjectInfo{{Name: "app", SizeBytes: 5, Connections: 1, TablesUnknown: true}}
 	w := e.call("GET", "/api/v1/projects", "")
 	require.Equal(t, 200, w.Code)
-	assert.JSONEq(t, `{"projects":[{"name":"app","sizeBytes":5,"connections":1,"tables":0,"tablesUnknown":true,"status":"healthy","statusCause":"","statusReason":"","lastBackupAt":null,"cache":false}]}`, w.Body.String())
+	assert.JSONEq(t, `{"projects":[{"name":"app","sizeBytes":5,"connections":1,"tables":0,"tablesUnknown":true,"status":"healthy","statusCause":"","statusReason":"","lastBackupAt":null}]}`, w.Body.String())
 }
 
 func TestListAndServer(t *testing.T) {
@@ -337,7 +296,7 @@ func TestListAndServer(t *testing.T) {
 	e.p.projects = []engine.ProjectInfo{{Name: "app", SizeBytes: 5, Connections: 1, Tables: 2}}
 	w := e.call("GET", "/api/v1/projects", "")
 	require.Equal(t, 200, w.Code)
-	assert.JSONEq(t, `{"projects":[{"name":"app","sizeBytes":5,"connections":1,"tables":2,"status":"healthy","statusCause":"","statusReason":"","lastBackupAt":null,"cache":false}]}`, w.Body.String())
+	assert.JSONEq(t, `{"projects":[{"name":"app","sizeBytes":5,"connections":1,"tables":2,"status":"healthy","statusCause":"","statusReason":"","lastBackupAt":null}]}`, w.Body.String())
 
 	w = e.call("GET", "/api/v1/server", "")
 	require.Equal(t, 200, w.Code)

@@ -143,6 +143,10 @@ func stepDocker(ctx context.Context, r *run) (string, error) {
 	if err := units.EnsureLayout(ctx, r.i.Files); err != nil {
 		return "", err
 	}
+	if err := removeCachePendingDir(r.i.Files); err != nil {
+		// A leftover that nothing reads any more: noted, never fatal.
+		r.i.logf("   cannot remove %s: %s", units.ObsoleteCachePendingDir, shortErr(err))
+	}
 	// The folder of the console requests (tmpfs): before the .path unit
 	// (step 7) and the console (step 8), which would not start without it.
 	if err := units.EnsureSpool(ctx, r.i.Runner, r.i.Files); err != nil {
@@ -153,6 +157,13 @@ func stepDocker(ctx context.Context, r *run) (string, error) {
 		return "", err
 	}
 	return detail, nil
+}
+
+// removeCachePendingDir removes the folder of the pending cache deletes, which
+// the database caches used (units.ObsoleteCachePendingDir), markers included;
+// absent, nothing to do.
+func removeCachePendingDir(f system.Files) error {
+	return f.RemoveAll(units.ObsoleteCachePendingDir)
 }
 
 // installBinary writes the binary, atomically, as 0755 root:root.

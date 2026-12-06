@@ -31,7 +31,6 @@ The installer shows this command and waits for the connection. The console canno
 
 - **At creation**: on the **Name** step of **New database**, tick **Add a Valkey cache**. If the database is created but the cache fails, the page says so and offers **Retry**.
 - **On an existing database**: open the database's **Settings**, and click **Add a cache**. The same card has **Remove the cache** and **Regenerate cache password**.
-- **From the command line**: `sudo basalith project create myapp --cache`, or `sudo basalith project cache add myapp`.
 
 The password is shown once, like the Postgres one. A cache password is separate from the Postgres password: regenerating one does not change the other. Regenerating cuts the connections at once; an app that kept the old password fails until you update it.
 

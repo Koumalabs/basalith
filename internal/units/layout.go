@@ -14,11 +14,14 @@ const (
 	userValkey    = "basalith-valkey"
 )
 
-// CachePendingDeleteDir holds one empty file per deleted database whose
-// cache user and keys are still in Valkey (Valkey did not answer at the
-// deletion). The console and the command line write it; the engine empties
-// it as soon as Valkey answers again.
-const CachePendingDeleteDir = "/var/lib/basalith/cache-pending-delete"
+// CacheLockPath: the lock (flock) of the operations that change a cache
+// access. The console (basalith) and the root command line both open it,
+// hence basalith:basalith 0660. It holds nothing.
+const CacheLockPath = "/var/lib/basalith/cache.lock"
+
+// ObsoleteCachePendingDir: the folder of the pending cache deletes of the
+// database caches, which no longer exist. Install and uninstall remove it.
+const ObsoleteCachePendingDir = "/var/lib/basalith/cache-pending-delete"
 
 type dirSpec struct {
 	path, owner, group string
@@ -48,7 +51,6 @@ var layout = []dirSpec{
 	// renaming a temporary file. /run/basalith/valkey is not here: it is on
 	// tmpfs, so tmpfiles creates it (SpoolTmpfiles).
 	{"/var/lib/basalith/valkey-acl", userValkey, userValkey, 0o700},
-	{CachePendingDeleteDir, userConsole, userConsole, 0o750},
 	{"/var/log/basalith", "root", "root", 0o700},
 	// Only root replaces a file there: neither basalith-logs (which writes the log)
 	// nor the console (which reads and empties it, through the group) can put a
@@ -57,9 +59,19 @@ var layout = []dirSpec{
 	{LogsDir, "root", userConsole, 0o750},
 }
 
+// layoutFiles: the files of the layout, created empty when missing; an
+// existing file is neither rewritten nor emptied, its owner and permissions
+// are reset.
+var layoutFiles = []dirSpec{
+	// basalith-logs writes the pooler log, the console reads and empties it.
+	{PoolerLogPath, userLogs, userConsole, 0o660},
+	{CacheLockPath, userConsole, userConsole, 0o660},
+}
+
 // EnsureLayout creates the Basalith folders with their owners and their
-// permissions (decision 6), and the pooler log, empty, if it is missing: an
-// existing file is neither rewritten nor emptied. It does not touch the rest of the content, and
+// permissions (decision 6), and the files of layoutFiles (pooler log, cache
+// lock), empty, if they are missing: an existing file is neither rewritten
+// nor emptied. It does not touch the rest of the content, and
 // can be run again: owner and permissions are reset on each call. The
 // users and groups must exist (EnsureUsers).
 func EnsureLayout(ctx context.Context, f system.Files) error {
@@ -74,10 +86,12 @@ func EnsureLayout(ctx context.Context, f system.Files) error {
 			}
 		}
 	}
-	if err := f.EnsureFile(PoolerLogPath, 0o660, userLogs, userConsole); err != nil {
-		return &Error{
-			Cause: "Could not prepare " + PoolerLogPath + ": " + err.Error(),
-			Fix:   "Check the disk space (df -h) and that the basalith-logs account exists (id basalith-logs), then run sudo basalith install again.",
+	for _, l := range layoutFiles {
+		if err := f.EnsureFile(l.path, l.perm, l.owner, l.group); err != nil {
+			return &Error{
+				Cause: "Could not prepare " + l.path + ": " + err.Error(),
+				Fix:   "Check the disk space (df -h) and that the " + l.owner + " account exists (id " + l.owner + "), then run sudo basalith install again.",
+			}
 		}
 	}
 	return nil

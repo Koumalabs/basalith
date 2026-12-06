@@ -46,11 +46,3 @@ func TestCredentials_IPv6Host(t *testing.T) {
 	assert.Contains(t, c.DatabaseURL, "@[2001:db8::10]:6432/")
 	assert.Contains(t, c.DirectURL, "@[2001:db8::10]:6432/")
 }
-
-func TestCacheURL(t *testing.T) {
-	s := CacheSettings{PublicHost: "vps-prod.exemple.fr", Port: 6380}
-	assert.Equal(t, "rediss://myapp:S3cret@vps-prod.exemple.fr:6380", CacheURL(s, "myapp", "S3cret"))
-	assert.Equal(t, "rediss://myapp:PASSWORD@[2001:db8::1]:6380", CacheURL(CacheSettings{PublicHost: "2001:db8::1", Port: 6380}, "myapp", "PASSWORD"))
-	c := BuildCacheCredentials(s, "myapp", "S3cret")
-	assert.Equal(t, CacheCredentials{User: "myapp", Password: "S3cret", URL: "rediss://myapp:S3cret@vps-prod.exemple.fr:6380", KeyPrefix: "myapp:"}, c)
-}

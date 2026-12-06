@@ -35,7 +35,7 @@ func realPoolFx(t *testing.T) (*poolFx, *testenv.Stack, context.Context) {
 	require.NoError(t, err)
 	t.Cleanup(e.Close)
 	for _, n := range []string{"app1", "app2"} {
-		_, err := e.Create(ctx, n, engine.CreateOptions{})
+		_, err := e.Create(ctx, n)
 		require.NoError(t, err)
 	}
 

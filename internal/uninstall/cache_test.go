@@ -11,7 +11,9 @@ import (
 	"github.com/basalith/basalith/internal/units"
 )
 
-const pendingDelete = units.CachePendingDeleteDir
+// pendingDelete: the folder of the pending cache deletes, which the database
+// caches used; an uninstall removes it, --keep-data included.
+const pendingDelete = "/var/lib/basalith/cache-pending-delete"
 
 // withCache: the cache module was on: Valkey, its image, its account and
 // its files.
@@ -47,6 +49,32 @@ func TestUninstall_RemovesCache(t *testing.T) {
 	assert.False(t, m.users[cachesetup.User], "the account goes with the data")
 }
 
+// The cache lock holds nothing: it goes, with or without --keep-data, and
+// even when the backups folder covers /var/lib/basalith.
+func TestUninstall_RemovesCacheLock(t *testing.T) {
+	for name, o := range map[string]uninstall.Options{
+		"delete-data": {DeleteData: true, Yes: true},
+		"keep-data":   {KeepData: true, Yes: true},
+	} {
+		m := withCache(full(t))
+		m.put(units.CacheLockPath, "")
+		out, err := run(m, "", false, o)
+		require.NoError(t, err, out)
+		assert.False(t, m.exists(units.CacheLockPath), name)
+		assert.False(t, m.exists(pendingDelete), name)
+		assert.NotContains(t, out, "cache.lock", name)
+	}
+
+	m := withCache(full(t))
+	m.put("/etc/basalith/basalith.conf", "BASALITH_BACKUP_DIR=/var/lib/basalith\n")
+	m.put(units.CacheLockPath, "")
+	out, err := run(m, "", false, uninstall.Options{KeepData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.False(t, m.exists(units.CacheLockPath), "backups covering the data root")
+	assert.False(t, m.exists(pendingDelete), "backups covering the data root")
+	assert.True(t, m.exists("/var/lib/basalith/logs/pgbouncer.log"), "the rest is kept")
+}
+
 func TestUninstall_KeepDataKeepsCacheUsers(t *testing.T) {
 	m := withCache(full(t))
 	out, err := run(m, "", false, uninstall.Options{KeepData: true, Yes: true})
@@ -55,7 +83,7 @@ func TestUninstall_KeepDataKeepsCacheUsers(t *testing.T) {
 	assert.Equal(t, -1, m.has("docker stop -t 60 "+cachesetup.Container), "nothing to save in Valkey")
 	assert.False(t, m.exists(cachesetup.ConfDir))
 	assert.True(t, m.exists(cachesetup.ACLDir+"/users.acl"), "the cache users of the kept databases (hashes only)")
-	assert.True(t, m.exists(pendingDelete+"/myapp"), "their pending deletes with them")
+	assert.False(t, m.exists(pendingDelete), "the pending deletes are gone")
 	assert.Contains(t, out, cachesetup.ACLDir)
 	assert.True(t, m.users[cachesetup.User], "its uid is not given to another account")
 	assert.GreaterOrEqual(t, m.has("usermod -L -s /usr/sbin/nologin "+cachesetup.User), 0)

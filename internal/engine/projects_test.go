@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/testenv"
@@ -89,7 +86,7 @@ func roleAndDBCount(t *testing.T, ctx context.Context, admin *pgxpool.Pool, name
 
 func TestCreate_ConnectsThroughPooler(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "app1", CreateOptions{})
+	cr, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
 	require.Equal(t, "app1", cr.Role)
 	require.Len(t, cr.Password, 32)
@@ -144,9 +141,9 @@ FROM pg_database d WHERE datname = 'app1'`).Scan(&comment, &owner, &publicConnec
 
 func TestCreate_Isolation(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	c1, err := e.Create(ctx, "app1", CreateOptions{})
+	c1, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "app2", CreateOptions{})
+	_, err = e.Create(ctx, "app2")
 	require.NoError(t, err)
 
 	for _, db := range []string{"app2", "postgres"} {
@@ -161,24 +158,24 @@ func TestCreate_Isolation(t *testing.T) {
 
 func TestCreate_Exists(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app1", CreateOptions{})
+	_, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "app1", CreateOptions{})
+	_, err = e.Create(ctx, "app1")
 	require.ErrorIs(t, err, ErrProjectExists)
 
 	// An existing role or database, even outside Basalith, also blocks.
 	_, err = e.admin.Exec(ctx, `CREATE ROLE onlyrole`)
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "onlyrole", CreateOptions{})
+	_, err = e.Create(ctx, "onlyrole")
 	require.ErrorIs(t, err, ErrProjectExists)
 	_, err = e.admin.Exec(ctx, `CREATE DATABASE onlydb`)
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "onlydb", CreateOptions{})
+	_, err = e.Create(ctx, "onlydb")
 	require.ErrorIs(t, err, ErrProjectExists)
 	roles, _ := roleAndDBCount(t, ctx, e.admin, "onlydb")
 	require.Zero(t, roles, "the onlydb role must not have been created")
 
-	_, err = e.Create(ctx, "Bad-Name", CreateOptions{})
+	_, err = e.Create(ctx, "Bad-Name")
 	require.ErrorIs(t, err, ErrInvalidName)
 }
 
@@ -198,7 +195,7 @@ func TestCreate_Concurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = e.Create(ctx, "dup", CreateOptions{})
+			_, errs[i] = e.Create(ctx, "dup")
 		}()
 	}
 	wg.Wait()
@@ -282,7 +279,7 @@ func TestCreate_RollbackWhenPoolerFails(t *testing.T) {
 	const secret = "Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq"
 	e.newPassword = func() (string, error) { return secret, nil }
 
-	_, err := e.Create(ctx, "boom", CreateOptions{})
+	_, err := e.Create(ctx, "boom")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "pooler unavailable")
 	require.NotContains(t, err.Error(), secret)
@@ -296,7 +293,7 @@ func TestCreate_RollbackWhenPoolerFails(t *testing.T) {
 	// A context canceled during the creation does not prevent the cleanup.
 	cctx, cancel := context.WithCancel(ctx)
 	fp.onAdd = cancel
-	_, err = e.Create(cctx, "boom2", CreateOptions{})
+	_, err = e.Create(cctx, "boom2")
 	require.Error(t, err)
 	roles, dbs = roleAndDBCount(t, ctx, e.admin, "boom2")
 	require.Zero(t, roles)
@@ -305,7 +302,7 @@ func TestCreate_RollbackWhenPoolerFails(t *testing.T) {
 
 	// The lock was indeed released: a new attempt reaches the same point.
 	fp.onAdd = nil
-	_, err = e.Create(ctx, "boom", CreateOptions{})
+	_, err = e.Create(ctx, "boom")
 	require.ErrorContains(t, err, "pooler unavailable")
 }
 
@@ -315,7 +312,7 @@ func TestCreate_RollbackWhenPoolerFails(t *testing.T) {
 func TestCreate_PoolerUnreachableIsRecognisable(t *testing.T) {
 	fp := &fakePooler{addErr: fmt.Errorf("console PgBouncer: %w", errUnreachableForTest())}
 	e, ctx := openEngine(t, fp)
-	_, err := e.Create(ctx, "later", CreateOptions{})
+	_, err := e.Create(ctx, "later")
 	require.ErrorIs(t, err, ErrPoolerUnreachable)
 	roles, dbs := roleAndDBCount(t, ctx, e.admin, "later")
 	require.Zero(t, roles)
@@ -324,9 +321,9 @@ func TestCreate_PoolerUnreachableIsRecognisable(t *testing.T) {
 
 func TestList(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "b", CreateOptions{})
+	_, err := e.Create(ctx, "b")
 	require.NoError(t, err)
-	ca, err := e.Create(ctx, "a", CreateOptions{})
+	ca, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	_, err = e.admin.Exec(ctx, `CREATE DATABASE handmade`)
 	require.NoError(t, err)
@@ -393,7 +390,7 @@ func TestCreate_CancelDuringStep(t *testing.T) {
 			}
 			defer func() { e.beforeStep = nil }()
 
-			_, err := e.Create(cctx, name, CreateOptions{})
+			_, err := e.Create(cctx, name)
 			require.True(t, reached)
 			require.ErrorIs(t, err, context.Canceled)
 			// The canceled step finished: Create stopped before the next one.
@@ -405,7 +402,7 @@ func TestCreate_CancelDuringStep(t *testing.T) {
 		})
 	}
 	// The lock is released and the engine stays usable.
-	_, err := e.Create(ctx, "after", CreateOptions{})
+	_, err := e.Create(ctx, "after")
 	require.NoError(t, err)
 	require.Equal(t, 1, aliasLines(t, e, "after_migrate"))
 }
@@ -421,7 +418,7 @@ func TestCreate_ForeignObjectRaceIsNotDropped(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	_, err := e.Create(ctx, "racerole", CreateOptions{})
+	_, err := e.Create(ctx, "racerole")
 	require.ErrorIs(t, err, ErrProjectExists)
 	roles, _ := roleAndDBCount(t, ctx, e.admin, "racerole")
 	require.Equal(t, 1, roles, "the foreign role must remain")
@@ -432,7 +429,7 @@ func TestCreate_ForeignObjectRaceIsNotDropped(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	_, err = e.Create(ctx, "racedb", CreateOptions{})
+	_, err = e.Create(ctx, "racedb")
 	require.ErrorIs(t, err, ErrProjectExists)
 	roles, dbs := roleAndDBCount(t, ctx, e.admin, "racedb")
 	require.Equal(t, 1, dbs, "the foreign database must remain")
@@ -449,7 +446,7 @@ func storedPassword(t *testing.T, ctx context.Context, admin *pgxpool.Pool, role
 
 func TestResetPassword(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	old, err := e.Create(ctx, "app1", CreateOptions{})
+	old, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
 	require.NoError(t, ping(ctx, old.DatabaseURL))
 
@@ -536,14 +533,14 @@ func TestResetPassword_RefusesNonProject(t *testing.T) {
 	require.NoError(t, ping(ctx, directDSN(t, e.stack, "superx", "superx-pass", "postgres")))
 
 	// PgBouncer always authenticates the projects (auth_query through pgbouncer_auth).
-	cr, err := e.Create(ctx, "app1", CreateOptions{})
+	cr, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
 	require.NoError(t, ping(ctx, cr.DatabaseURL))
 }
 
 func TestDelete_WithOpenConnections(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "app1", CreateOptions{})
+	cr, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
 	pooled := connect(t, ctx, cr.DatabaseURL)
 	direct := connect(t, ctx, cr.DirectURL)
@@ -570,11 +567,11 @@ func TestDelete_WithOpenConnections(t *testing.T) {
 	require.Error(t, err, "the pooled connection must be cut")
 
 	// PgBouncer did not stay in a state that blocks a project of the same name.
-	cr2, err := e.Create(ctx, "app1", CreateOptions{})
+	cr2, err := e.Create(ctx, "app1")
 	require.NoError(t, err)
 	require.NoError(t, ping(ctx, cr2.DatabaseURL))
 	require.NoError(t, ping(ctx, cr2.DirectURL))
-	_, err = e.Create(ctx, "app1", CreateOptions{})
+	_, err = e.Create(ctx, "app1")
 	require.ErrorIs(t, err, ErrProjectExists)
 }
 
@@ -700,7 +697,7 @@ func pausedState(t *testing.T, ctx context.Context, s *testenv.Stack) map[string
 // returns the original error.
 func TestDelete_ResumesOnFailure(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	cr, err := te.Create(ctx, "app1", CreateOptions{})
+	cr, err := te.Create(ctx, "app1")
 	require.NoError(t, err)
 	require.NoError(t, ping(ctx, cr.DatabaseURL)) // PgBouncer then knows app1
 
@@ -727,7 +724,7 @@ func TestDelete_ResumesOnFailure(t *testing.T) {
 func TestList_ToleratesVanishingDatabase(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	for _, n := range []string{"a", "b", "c"} {
-		_, err := e.Create(ctx, n, CreateOptions{})
+		_, err := e.Create(ctx, n)
 		require.NoError(t, err)
 	}
 	e.beforeCountTables = func(db string) {
@@ -771,7 +768,7 @@ func countingList(t *testing.T, ctx context.Context, e *testEngine, opened map[s
 func TestProjects_TableCountCached(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	for _, n := range []string{"a", "b"} {
-		_, err := e.Create(ctx, n, CreateOptions{})
+		_, err := e.Create(ctx, n)
 		require.NoError(t, err)
 	}
 	now := time.Now()
@@ -789,9 +786,9 @@ func TestProjects_TableCountCached(t *testing.T) {
 }
 
 // The count is read again once the 5 minutes have elapsed.
-func TestProjects_CacheExpires(t *testing.T) {
+func TestProjects_TableCountCacheExpires(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "a", CreateOptions{})
+	_, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	now := time.Now()
 	e.now = func() time.Time { return now }
@@ -809,9 +806,9 @@ func TestProjects_CacheExpires(t *testing.T) {
 
 // Creating or deleting a project invalidates its entry: a new project of the same
 // name does not take over the old one's count.
-func TestProjects_CacheInvalidatedByCreateAndDelete(t *testing.T) {
+func TestProjects_TableCountCacheInvalidatedByCreateAndDelete(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	ca, err := e.Create(ctx, "a", CreateOptions{})
+	ca, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	c := connect(t, ctx, ca.DirectURL)
 	_, err = c.Exec(ctx, `CREATE TABLE t1 (id int)`)
@@ -821,7 +818,7 @@ func TestProjects_CacheInvalidatedByCreateAndDelete(t *testing.T) {
 	require.Equal(t, 1, list[0].Tables)
 
 	require.NoError(t, e.Delete(ctx, "a"))
-	_, err = e.Create(ctx, "a", CreateOptions{})
+	_, err = e.Create(ctx, "a")
 	require.NoError(t, err)
 	list, err = e.List(ctx)
 	require.NoError(t, err)
@@ -833,7 +830,7 @@ func TestProjects_CacheInvalidatedByCreateAndDelete(t *testing.T) {
 // a stale value.
 func TestProjects_StaleCountNotStoredAfterInvalidation(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	ca, err := e.Create(ctx, "a", CreateOptions{})
+	ca, err := e.Create(ctx, "a")
 	require.NoError(t, err)
 	c := connect(t, ctx, ca.DirectURL)
 	e.beforeCountTables = func(db string) { e.InvalidateTableCount(db) }
@@ -849,608 +846,4 @@ func TestProjects_StaleCountNotStoredAfterInvalidation(t *testing.T) {
 
 func errUnreachableForTest() error {
 	return fmt.Errorf("%w: connection refused", ErrPoolerUnreachable)
-}
-
-// fakeCache is a CacheAdmin in memory: users and their passwords.
-type fakeCache struct {
-	mu         sync.Mutex
-	users      map[string]string
-	calls      []string
-	usersCalls int
-	fail       error // every call fails
-	failSet    error
-	failDel    error
-	failReset  error
-	partial    error // SetUser and ResetPassword set the user, then fail
-	onSet      func(name string)
-}
-
-func newFakeCache() *fakeCache { return &fakeCache{users: map[string]string{}} }
-
-func (f *fakeCache) record(s string) error {
-	f.calls = append(f.calls, s)
-	return f.fail
-}
-
-func (f *fakeCache) SetUser(_ context.Context, name, pw string) error {
-	if err := ValidateCacheName(name); err != nil { // like cache.Admin
-		return err
-	}
-	if f.onSet != nil {
-		f.onSet(name)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.record("set " + name); err != nil {
-		return err
-	}
-	if f.failSet != nil {
-		return f.failSet
-	}
-	f.users[name] = pw
-	return f.partial
-}
-
-func (f *fakeCache) DeleteUser(_ context.Context, name string) error {
-	if err := ValidateCacheName(name); err != nil { // like cache.Admin
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.record("delete " + name); err != nil {
-		return err
-	}
-	if f.failDel != nil {
-		return f.failDel
-	}
-	delete(f.users, name)
-	return nil
-}
-
-func (f *fakeCache) ResetPassword(_ context.Context, name, pw string) error {
-	if err := ValidateCacheName(name); err != nil { // like cache.Admin
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.record("reset " + name); err != nil {
-		return err
-	}
-	if f.failReset != nil {
-		return f.failReset
-	}
-	f.users[name] = pw
-	return f.partial
-}
-
-func (f *fakeCache) Users(context.Context) (map[string]bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.usersCalls++
-	if err := f.record("users"); err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for n := range f.users {
-		out[n] = true
-	}
-	return out, nil
-}
-
-func (f *fakeCache) set(fn func(f *fakeCache)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	fn(f)
-}
-
-func (f *fakeCache) has(name string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	_, ok := f.users[name]
-	return ok
-}
-
-// cacheSettings: an engine with the cache module on, its pending deletes in
-// dir.
-func cacheSettings(s *testenv.Stack, fc *fakeCache, dir string) Settings {
-	st := testSettings(s)
-	st.PublicHost = "vps-prod.exemple.fr" // only the URLs use it
-	st.Cache, st.CachePort, st.CachePendingDir = fc, 6380, dir
-	return st
-}
-
-func openCacheEngine(t *testing.T, fc *fakeCache, dir string) (*testEngine, context.Context) {
-	t.Helper()
-	s := testenv.StartStack(t)
-	return reopenCacheEngine(t, s, fc, dir)
-}
-
-func reopenCacheEngine(t *testing.T, s *testenv.Stack, fc *fakeCache, dir string) (*testEngine, context.Context) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	t.Cleanup(cancel)
-	pooler := NewPgBouncerPooler(s.ProjectsFile, s.PoolerAdminDSN, s.BackendHost, s.BackendPort)
-	e, err := Open(ctx, s.AdminDSN, Secrets{AuthPassword: s.AuthPassword, ExplorerPassword: s.ExplorerPassword}, pooler, cacheSettings(s, fc, dir))
-	require.NoError(t, err)
-	t.Cleanup(e.Close)
-	admin, err := pgxpool.New(ctx, s.AdminDSN)
-	require.NoError(t, err)
-	t.Cleanup(admin.Close)
-	return &testEngine{Engine: e, stack: s, admin: admin}, ctx
-}
-
-func TestCreate_WithCache(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	fc.onSet = func(name string) {
-		roles, dbs := roleAndDBCount(t, ctx, e.admin, name)
-		assert.Equal(t, 1, roles, "Postgres first")
-		assert.Equal(t, 1, dbs, "Postgres first")
-	}
-	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	require.Empty(t, cr.Warning)
-	require.NotNil(t, cr.Cache)
-	pw := fc.users["myapp"]
-	require.Len(t, pw, 32)
-	assert.NotEqual(t, cr.Password, pw, "its own password")
-	assert.Equal(t, CacheCredentials{User: "myapp", Password: pw, URL: "rediss://myapp:" + pw + "@vps-prod.exemple.fr:6380", KeyPrefix: "myapp:"}, *cr.Cache)
-	assert.Equal(t, []string{"users", "set myapp"}, fc.calls, "no leftover user: nothing deleted")
-
-	// Without the option, no cache.
-	cr, err = e.Create(ctx, "other", CreateOptions{})
-	require.NoError(t, err)
-	assert.Nil(t, cr.Cache)
-	assert.False(t, fc.has("other"))
-}
-
-func TestCreate_CacheFails_WarningNotError(t *testing.T) {
-	fc := newFakeCache()
-	fc.failSet = errors.New("dial unix /run/basalith/valkey/valkey.sock: connect: no such file or directory")
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	assert.Nil(t, cr.Cache)
-	assert.Contains(t, cr.Warning, "sudo basalith project cache add myapp")
-	assert.NotContains(t, cr.Warning, cr.Password)
-	assert.False(t, tokenRe.MatchString(cr.Warning), cr.Warning)
-	roles, dbs := roleAndDBCount(t, ctx, e.admin, "myapp")
-	assert.Equal(t, 1, roles, "Postgres kept")
-	assert.Equal(t, 1, dbs, "Postgres kept")
-	assert.NotEmpty(t, cr.DatabaseURL)
-}
-
-func TestCreate_CacheModuleOffCreatesNothing(t *testing.T) {
-	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.ErrorIs(t, err, ErrCacheOff)
-	roles, dbs := roleAndDBCount(t, ctx, e.admin, "myapp")
-	assert.Zero(t, roles)
-	assert.Zero(t, dbs)
-
-	_, err = e.AddCache(ctx, "myapp")
-	require.ErrorIs(t, err, ErrCacheOff)
-	require.ErrorIs(t, e.RemoveCache(ctx, "myapp"), ErrCacheOff)
-	_, err = e.ResetCachePassword(ctx, "myapp")
-	require.ErrorIs(t, err, ErrCacheOff)
-}
-
-// A name Valkey keeps (default: a database created before the rule, or
-// basalith...) is refused before anything is touched.
-func TestAddCache_ReservedName(t *testing.T) {
-	fc := newFakeCache()
-	e := &Engine{settings: Settings{Cache: fc}}
-	for _, n := range []string{"default", "basalithapp"} {
-		_, err := e.AddCache(context.Background(), n)
-		require.ErrorIs(t, err, ErrCacheNameReserved, n)
-		_, err = e.ResetCachePassword(context.Background(), n)
-		require.ErrorIs(t, err, ErrCacheNameReserved, n)
-		require.ErrorIs(t, e.RemoveCache(context.Background(), n), ErrCacheNameReserved, n)
-	}
-	// Creating with a cache: refused before Postgres.
-	_, err := e.Create(context.Background(), "basalithapp", CreateOptions{Cache: true})
-	require.ErrorIs(t, err, ErrCacheNameReserved)
-	assert.Empty(t, fc.calls)
-}
-
-func TestAddCache(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	_, err := e.Create(ctx, "myapp", CreateOptions{})
-	require.NoError(t, err)
-
-	cc, err := e.AddCache(ctx, "myapp")
-	require.NoError(t, err)
-	assert.Equal(t, "rediss://myapp:"+fc.users["myapp"]+"@vps-prod.exemple.fr:6380", cc.URL)
-
-	_, err = e.AddCache(ctx, "myapp")
-	require.ErrorIs(t, err, ErrCacheExists)
-	_, err = e.AddCache(ctx, "absent")
-	require.ErrorIs(t, err, ErrProjectNotFound)
-	assert.False(t, fc.has("absent"))
-
-	fc.set(func(f *fakeCache) { f.fail = errors.New("connection refused") })
-	_, err = e.AddCache(ctx, "myapp")
-	require.ErrorIs(t, err, ErrCacheUnavailable)
-}
-
-func TestDelete_CacheDownRetried(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	_, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	_, err = e.Create(ctx, "other", CreateOptions{Cache: true})
-	require.NoError(t, err)
-
-	// Valkey down: Postgres deletion completes, a marker remains.
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
-	err = e.Delete(ctx, "myapp")
-	require.ErrorIs(t, err, ErrCacheDeletePending)
-	roles, dbs := roleAndDBCount(t, ctx, e.admin, "myapp")
-	assert.Zero(t, roles)
-	assert.Zero(t, dbs)
-	marker := dir + "/myapp"
-	_, statErr := os.Stat(marker)
-	require.NoError(t, statErr, "marker kept")
-	assert.True(t, fc.has("myapp"))
-
-	// Next Open with a working cache: retried, marker cleared.
-	fc.set(func(f *fakeCache) { f.failDel = nil })
-	reopenCacheEngine(t, e.stack, fc, dir)
-	assert.False(t, fc.has("myapp"), "cache user removed")
-	_, statErr = os.Stat(marker)
-	assert.True(t, os.IsNotExist(statErr), "marker cleared")
-	assert.True(t, fc.has("other"), "the other database keeps its cache")
-
-	// Same thing without a restart: the first call that reaches Valkey after
-	// the outage retries.
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
-	require.ErrorIs(t, e.Delete(ctx, "other"), ErrCacheDeletePending)
-	fc.set(func(f *fakeCache) { f.fail = errors.New("connection refused"); f.failDel = nil })
-	_, err = e.List(ctx) // still down
-	require.NoError(t, err)
-	_, statErr = os.Stat(dir + "/other")
-	require.NoError(t, statErr)
-	fc.set(func(f *fakeCache) { f.fail = nil })
-	_, err = e.List(ctx)
-	require.NoError(t, err)
-	_, statErr = os.Stat(dir + "/other")
-	assert.True(t, os.IsNotExist(statErr), "marker cleared once Valkey answers")
-	assert.False(t, fc.has("other"))
-
-	// A database without a cache is deleted without warning.
-	_, err = e.Create(ctx, "plain", CreateOptions{})
-	require.NoError(t, err)
-	require.NoError(t, e.Delete(ctx, "plain"))
-}
-
-// A database deleted while Valkey was down, created again with a cache before
-// the retry: the old user and keys go first, the new cache stays.
-func TestAddCache_ClearsPendingDelete(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	_, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
-	require.ErrorIs(t, e.Delete(ctx, "myapp"), ErrCacheDeletePending)
-	fc.set(func(f *fakeCache) { f.failDel = nil; f.calls = nil })
-
-	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	require.NotNil(t, cr.Cache, cr.Warning)
-	assert.Equal(t, []string{"users", "delete myapp", "set myapp"}, fc.calls[:3])
-	_, statErr := os.Stat(dir + "/myapp")
-	assert.True(t, os.IsNotExist(statErr))
-	_, err = e.List(ctx)
-	require.NoError(t, err)
-	assert.True(t, fc.has("myapp"), "the new cache stays")
-}
-
-func TestRemoveCache(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	_, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	require.NoError(t, e.RemoveCache(ctx, "myapp"))
-	assert.False(t, fc.has("myapp"))
-	require.NoError(t, e.RemoveCache(ctx, "myapp"), "idempotent")
-	require.ErrorIs(t, e.RemoveCache(ctx, "absent"), ErrProjectNotFound)
-	roles, dbs := roleAndDBCount(t, ctx, e.admin, "myapp")
-	assert.Equal(t, 1, roles, "the database stays")
-	assert.Equal(t, 1, dbs)
-
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
-	require.ErrorIs(t, e.RemoveCache(ctx, "myapp"), ErrCacheUnavailable)
-}
-
-func TestResetCachePassword(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	old := cr.Cache.Password
-
-	cc, err := e.ResetCachePassword(ctx, "myapp")
-	require.NoError(t, err)
-	assert.NotEqual(t, old, cc.Password)
-	assert.Equal(t, fc.users["myapp"], cc.Password)
-	assert.Equal(t, "rediss://myapp:"+cc.Password+"@vps-prod.exemple.fr:6380", cc.URL)
-	assert.Contains(t, fc.calls, "reset myapp")
-
-	_, err = e.Create(ctx, "plain", CreateOptions{})
-	require.NoError(t, err)
-	_, err = e.ResetCachePassword(ctx, "plain")
-	require.ErrorIs(t, err, ErrCacheNotFound)
-	assert.False(t, fc.has("plain"), "never creates a cache")
-
-	const secret = "Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq7Zq"
-	e.newPassword = func() (string, error) { return secret, nil }
-	fc.set(func(f *fakeCache) { f.failReset = errors.New("ERR rejected " + secret) })
-	_, err = e.ResetCachePassword(ctx, "myapp")
-	require.ErrorIs(t, err, ErrCacheUnavailable)
-	assert.NotContains(t, err.Error(), secret, "no password in an error")
-}
-
-func TestList_CacheFlag_OneUsersCall(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	_, err := e.Create(ctx, "a", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	_, err = e.Create(ctx, "b", CreateOptions{})
-	require.NoError(t, err)
-	fc.set(func(f *fakeCache) { f.usersCalls = 0; f.users["ghost"] = "x" })
-
-	list, err := e.List(ctx)
-	require.NoError(t, err)
-	require.Len(t, list, 2)
-	assert.True(t, list[0].Cache)
-	assert.False(t, list[1].Cache)
-	assert.False(t, list[0].CacheUnknown || list[1].CacheUnknown)
-	assert.Equal(t, 1, fc.usersCalls, "one ACL USERS per list")
-
-	// Valkey down: the list stays, the cache is unknown.
-	fc.set(func(f *fakeCache) { f.fail = errors.New("connection refused") })
-	list, err = e.List(ctx)
-	require.NoError(t, err)
-	require.Len(t, list, 2)
-	for _, p := range list {
-		assert.False(t, p.Cache, p.Name)
-		assert.True(t, p.CacheUnknown, p.Name)
-	}
-}
-
-// Module off: no Valkey call, the cache is false and known.
-func TestList_CacheModuleOff(t *testing.T) {
-	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "a", CreateOptions{})
-	require.NoError(t, err)
-	list, err := e.List(ctx)
-	require.NoError(t, err)
-	assert.False(t, list[0].Cache || list[0].CacheUnknown)
-}
-
-// A database whose name Valkey keeps (basalith<x>, or default from before the
-// rule) never had a cache: its deletion touches neither Valkey nor the
-// markers, and gives no warning.
-func TestDelete_ReservedCacheNameNoMarker(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	_, err := e.Create(ctx, "basalithapp", CreateOptions{})
-	require.NoError(t, err)
-	require.NoError(t, e.Delete(ctx, "basalithapp"))
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Empty(t, entries, "no marker")
-	assert.NotContains(t, fc.calls, "delete basalithapp")
-}
-
-// A leftover Valkey user without a marker (ACL file kept by an uninstall):
-// a new database never inherits it. Create removes it (clients and keys)
-// before SetUser; AddCache on an existing database refuses it.
-func TestCreate_LeftoverCacheUserRemovedFirst(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	fc.set(func(f *fakeCache) { f.users["myapp"] = "old-password" })
-
-	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	require.NotNil(t, cr.Cache, cr.Warning)
-	assert.Equal(t, []string{"users", "delete myapp", "set myapp"}, fc.calls)
-	assert.NotEqual(t, "old-password", fc.users["myapp"])
-
-	_, err = e.Create(ctx, "other", CreateOptions{})
-	require.NoError(t, err)
-	fc.set(func(f *fakeCache) { f.users["other"] = "old-password"; f.calls = nil })
-	_, err = e.AddCache(ctx, "other")
-	require.ErrorIs(t, err, ErrCacheExists)
-	assert.Equal(t, []string{"users"}, fc.calls, "never reset silently")
-}
-
-// Only a failure to reach Valkey is an outage: a reply error, a refused name
-// or a caller gone leave the state as it was (no log line, no retry pass).
-func TestCacheDo_OnlyTransportIsOutage(t *testing.T) {
-	e := &Engine{settings: Settings{Cache: newFakeCache()}, log: slog.New(slog.DiscardHandler)}
-	ctx := context.Background()
-	for _, err := range []error{
-		fmt.Errorf("%w: ERR Error saving ACL file", ErrCacheReplied),
-		ValidateCacheName("default"),
-	} {
-		got := e.cacheDo(ctx, "step", func(context.Context, CacheAdmin) error { return err })
-		require.Error(t, got)
-		assert.Equal(t, OutageNone, e.cacheOutage().Observe(true), "not taken for an outage: %v", err)
-	}
-	gone, cancel := context.WithCancel(ctx)
-	cancel()
-	got := e.cacheDo(gone, "step", func(ctx context.Context, _ CacheAdmin) error { return ctx.Err() })
-	require.ErrorIs(t, got, context.Canceled)
-	assert.Equal(t, OutageNone, e.cacheOutage().Observe(true), "a caller gone is not an outage")
-
-	_ = e.cacheDo(ctx, "step", func(context.Context, CacheAdmin) error { return errors.New("dial unix: connection refused") })
-	assert.Equal(t, OutageUp, e.cacheOutage().Observe(true), "a transport failure is")
-}
-
-// deletedWhileDown deletes name (created with a cache) while Valkey does not
-// answer, then creates it again without a cache while Valkey still does not
-// answer: the marker stays, and so does the old user in Valkey.
-func deletedWhileDown(t *testing.T, e *testEngine, ctx context.Context, fc *fakeCache, dir, name string) {
-	t.Helper()
-	_, err := e.Create(ctx, name, CreateOptions{Cache: true})
-	require.NoError(t, err)
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
-	require.ErrorIs(t, e.Delete(ctx, name), ErrCacheDeletePending)
-	fc.set(func(f *fakeCache) { f.fail = errors.New("connection refused") })
-	_, err = e.Create(ctx, name, CreateOptions{})
-	require.NoError(t, err)
-	fc.set(func(f *fakeCache) { f.fail, f.failDel, f.calls = nil, nil, nil })
-	_, statErr := os.Stat(filepath.Join(dir, name))
-	require.NoError(t, statErr, "marker kept while Valkey is down")
-	require.True(t, fc.has(name), "the old user is still in Valkey")
-}
-
-// A database created again without a cache, Valkey up: the old user goes at
-// once and the marker with it.
-func TestCreate_PendingDeleteCleared(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	_, err := e.Create(ctx, "foo", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") })
-	require.ErrorIs(t, e.Delete(ctx, "foo"), ErrCacheDeletePending)
-	fc.set(func(f *fakeCache) { f.failDel = nil; f.calls = nil })
-
-	cr, err := e.Create(ctx, "foo", CreateOptions{})
-	require.NoError(t, err)
-	assert.Nil(t, cr.Cache)
-	assert.Empty(t, cr.Warning)
-	assert.Contains(t, fc.calls, "delete foo")
-	assert.False(t, fc.has("foo"))
-	_, statErr := os.Stat(filepath.Join(dir, "foo"))
-	assert.True(t, os.IsNotExist(statErr), "marker cleared")
-}
-
-// While the marker stays, the database has no cache: the list says so and a
-// password reset refuses; the retry then removes the old user, never the
-// database's own.
-func TestPendingDelete_NameHasNoCache(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	deletedWhileDown(t, e, ctx, fc, dir, "foo")
-
-	_, err := e.ResetCachePassword(ctx, "foo")
-	require.ErrorIs(t, err, ErrCacheNotFound)
-	assert.NotContains(t, fc.calls, "reset foo", "the old keys never reach the new database")
-
-	deletedWhileDown(t, e, ctx, fc, dir, "bar")
-	fc.set(func(f *fakeCache) { f.failDel = errors.New("connection refused") }) // the retry fails: the marker stays
-	list, err := e.List(ctx)
-	require.NoError(t, err)
-	for _, p := range list {
-		if p.Name == "bar" {
-			assert.False(t, p.Cache, "a pending delete is no cache")
-			assert.False(t, p.CacheUnknown)
-		}
-	}
-}
-
-// AddCache on a name with a marker: the old user goes first, then the new.
-func TestAddCache_PendingDeleteWithLeftoverUser(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	deletedWhileDown(t, e, ctx, fc, dir, "foo")
-	old := fc.users["foo"]
-
-	cc, err := e.AddCache(ctx, "foo")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"users", "delete foo", "set foo"}, fc.calls[:3])
-	assert.NotEqual(t, old, cc.Password)
-	_, statErr := os.Stat(filepath.Join(dir, "foo"))
-	assert.True(t, os.IsNotExist(statErr))
-}
-
-// A delete refused by Valkey (BUSY: a reply, not an outage) is retried from
-// the list, at most once a minute, without waiting for a restart.
-func TestPendingDelete_RetriedAfterReplyError(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	e.now = func() time.Time { return now }
-	_, err := e.Create(ctx, "a", CreateOptions{Cache: true})
-	require.NoError(t, err)
-
-	// The delete itself, then its first retry at the end of the operation,
-	// are refused.
-	fc.set(func(f *fakeCache) {
-		f.failDel = fmt.Errorf("%w: BUSY Valkey is busy running a script", ErrCacheReplied)
-	})
-	require.ErrorIs(t, e.Delete(ctx, "a"), ErrCacheDeletePending)
-	fc.set(func(f *fakeCache) { f.failDel = nil })
-
-	now = now.Add(30 * time.Second)
-	_, err = e.List(ctx)
-	require.NoError(t, err)
-	assert.True(t, fc.has("a"), "not twice within a minute")
-
-	now = now.Add(31 * time.Second)
-	_, err = e.List(ctx)
-	require.NoError(t, err)
-	assert.False(t, fc.has("a"), "retried from the list, without a restart")
-	_, statErr := os.Stat(filepath.Join(dir, "a"))
-	assert.True(t, os.IsNotExist(statErr))
-}
-
-// A RemoveCache stopped part-way (timeout while deleting the keys) leaves a
-// marker: the retry finishes the key cleanup, and no later cache of the same
-// name inherits them.
-func TestRemoveCache_PartialKeepsMarker(t *testing.T) {
-	fc := newFakeCache()
-	dir := t.TempDir()
-	e, ctx := openCacheEngine(t, fc, dir)
-	_, err := e.Create(ctx, "foo", CreateOptions{Cache: true})
-	require.NoError(t, err)
-
-	fc.set(func(f *fakeCache) {
-		f.failDel = fmt.Errorf("list the keys of the cache user foo: %w", context.DeadlineExceeded)
-	})
-	require.ErrorIs(t, e.RemoveCache(ctx, "foo"), ErrCacheUnavailable)
-	_, statErr := os.Stat(filepath.Join(dir, "foo"))
-	require.NoError(t, statErr, "marker written before the delete, kept on failure")
-
-	fc.set(func(f *fakeCache) { f.failDel = nil })
-	require.NoError(t, e.RemoveCache(ctx, "foo"))
-	_, statErr = os.Stat(filepath.Join(dir, "foo"))
-	assert.True(t, os.IsNotExist(statErr), "cleared once the delete went through")
-}
-
-// A partial add or reset (the user set in Valkey, a follow-up step failed):
-// the credentials come back with a warning, never an error, since the new
-// password is the only one that works.
-func TestCache_PartialReturnsCredentials(t *testing.T) {
-	fc := newFakeCache()
-	e, ctx := openCacheEngine(t, fc, t.TempDir())
-	_, err := e.Create(ctx, "myapp", CreateOptions{})
-	require.NoError(t, err)
-	partial := fmt.Errorf("%w: %w: ERR Error saving ACL file", ErrCacheReplied, ErrCacheUserSet)
-	fc.set(func(f *fakeCache) { f.partial = partial })
-
-	cc, err := e.AddCache(ctx, "myapp")
-	require.NoError(t, err)
-	assert.Equal(t, fc.users["myapp"], cc.Password)
-	assert.Contains(t, cc.Warning, "sudo basalith doctor")
-
-	cc, err = e.ResetCachePassword(ctx, "myapp")
-	require.NoError(t, err)
-	assert.Equal(t, fc.users["myapp"], cc.Password, "the new password, the one that works")
-	assert.Contains(t, cc.Warning, "old password")
-
-	cr, err := e.Create(ctx, "other", CreateOptions{Cache: true})
-	require.NoError(t, err)
-	require.NotNil(t, cr.Cache)
-	assert.Equal(t, cr.Cache.Warning, cr.Warning, "the creation shows it too")
 }

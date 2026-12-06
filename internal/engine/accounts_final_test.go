@@ -51,7 +51,7 @@ FROM pg_catalog.pg_authid x WHERE x.rolname = $1`, role).Scan(&s))
 // allowed.
 func TestAccount_LoginRemovedRefused_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t1 (id int)`)
 	closes := map[string]string{
@@ -104,7 +104,7 @@ func TestAccount_LoginRemovedRefused_Integration(t *testing.T) {
 // more (neither USAGE on the schema, nor the sequence).
 func TestAccountList_ModifiedShowsEffectiveRights_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE SCHEMA private`, `CREATE TABLE private.secret (id int)`,
@@ -168,7 +168,7 @@ WHERE a.grantee = $1::text::pg_catalog.regrole`, `"`+role+`"`).Scan(&n))
 // removes them all, including a right given by a third party.
 func TestAccountRead_ManyLargeObjects_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp", CreateOptions{})
+	_, err := te.Create(ctx, "monapp")
 	require.NoError(t, err)
 	const n = 3000
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`,

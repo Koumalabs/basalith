@@ -13,9 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/config"
-	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/modules"
-	"github.com/basalith/basalith/internal/units"
 )
 
 func TestRunWithRetry_RetriesUntilOpen(t *testing.T) {
@@ -81,26 +79,4 @@ func TestCacheWatchdog_OnlyWithModule(t *testing.T) {
 	require.NotNil(t, w)
 	w.Check(context.Background())
 	assert.Empty(t, w.Event())
-}
-
-// The engine gets its cache handle only with the module on; Valkey absent
-// does not stop the engine from opening: the handle dials on demand.
-func TestWithCache(t *testing.T) {
-	cfg := config.Config{Settings: config.Settings{Modules: modules.Defaults()}}
-	var s engine.Settings
-	closeCache := WithCache(cfg, &s)
-	closeCache()
-	assert.Nil(t, s.Cache, "module off: no cache")
-	assert.Empty(t, s.CachePendingDir)
-
-	cfg.Modules = modules.Defaults()
-	cfg.Modules[modules.Cache] = true
-	cfg.ValkeySocket = filepath.Join(t.TempDir(), "absent.sock")
-	closeCache = WithCache(cfg, &s)
-	defer closeCache()
-	require.NotNil(t, s.Cache)
-	assert.Equal(t, 6380, s.CachePort)
-	assert.Equal(t, units.CachePendingDeleteDir, s.CachePendingDir)
-	_, err := s.Cache.Users(context.Background())
-	require.Error(t, err, "Valkey absent: an error of the call, not of the startup")
 }

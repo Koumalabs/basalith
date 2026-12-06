@@ -8,8 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
-
-	"github.com/basalith/basalith/internal/engine"
 )
 
 func run(t *testing.T, ctx context.Context, x *Explorer, project, sql string) RunResult {
@@ -157,9 +155,9 @@ func TestRun_ColumnTypes(t *testing.T) {
 // Two projects: the administrator's text does not leave its project.
 func TestRun_CannotReachAnotherProject(t *testing.T) {
 	e, x, ctx, s := setupStack(t)
-	_, err := e.Create(ctx, "a", engine.CreateOptions{})
+	_, err := e.Create(ctx, "a")
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "b", engine.CreateOptions{})
+	_, err = e.Create(ctx, "b")
 	require.NoError(t, err)
 
 	pg, err := pgx.Connect(ctx, s.AdminDSN)

@@ -41,9 +41,6 @@ const (
 	// /var/lib/basalith-pooler-log, outside /var/lib/basalith.
 	poolerLogState = "/var/lib/" + units.PoolerStateDir
 	confDir        = "/etc/basalith"
-	// cachePendingDelete: the cache users of deleted databases still to
-	// remove from Valkey (console, cache module). Kept with the ACL folder.
-	cachePendingDelete = units.CachePendingDeleteDir
 	// confirmWord replaces the domain when the installation state has none.
 	confirmWord = "uninstall"
 )
@@ -138,10 +135,8 @@ func Run(ctx context.Context, d Deps, o Options) error {
 			resolveKept(d.Files, pgData, "the kept Postgres data", false),
 			resolveKept(d.Files, install.ConfKeptPath, "the kept configuration", false),
 			resolveKept(d.Files, u.backups, "the kept backups folder", false),
-			// The cache users of the kept databases (password hashes only),
-			// and those still to delete.
+			// The cache users (password hashes only).
 			resolveKept(d.Files, cachesetup.ACLDir, "the kept cache users", false),
-			resolveKept(d.Files, cachePendingDelete, "the kept cache deletes", false),
 		}
 	}
 	// The lock file stays as long as the lock is held.
@@ -168,19 +163,25 @@ func Run(ctx context.Context, d Deps, o Options) error {
 	release()
 	released = true
 	u.held = nil
-	var cerr error
+	report := func(p string, err error) {
+		if errors.As(err, new(keptError)) || errors.As(err, new(rootLinkError)) {
+			return // already said at the "Data" step or in the remarks
+		}
+		if err != nil {
+			u.fail(p, err)
+		}
+	}
 	if keep && u.roots[dataRoot].walk {
-		// The lock file belongs to Basalith, even when stored under the backups
-		// folder: only the user's files keep it.
-		cerr = u.removeOwn(upgrade.LockPath)
+		// The lock files belong to Basalith, even when stored under the
+		// backups folder: only the user's files keep them. So does the
+		// folder of the old pending cache deletes. Unless the backups
+		// cover the data root, clearData removed the last two already.
+		report(upgrade.LockPath, u.removeOwn(upgrade.LockPath))
+		report(units.CacheLockPath, u.removeOwn(units.CacheLockPath))
+		report(units.ObsoleteCachePendingDir, u.removeOwnDir(units.ObsoleteCachePendingDir))
 	} else {
-		_, cerr = u.removeTree(dataRoot)
-	}
-	if errors.As(cerr, new(keptError)) || errors.As(cerr, new(rootLinkError)) {
-		cerr = nil // already said at the "Data" step or in the remarks
-	}
-	if cerr != nil {
-		u.fail(upgrade.LockPath, cerr)
+		_, err := u.removeTree(dataRoot)
+		report(upgrade.LockPath, err)
 	}
 
 	u.summary(keep, kept, locked)
@@ -828,6 +829,30 @@ func (u *run) removeOwn(p string) error {
 	return u.Files.Remove(p)
 }
 
+// removeOwnDir removes a Basalith folder of plain entries, entry by entry
+// (removeOwn), then the folder itself; absent, nothing to do.
+func (u *run) removeOwnDir(dir string) error {
+	fi, err := u.Files.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.IsDir() {
+		names, err := u.Files.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if err := u.removeOwn(dir + "/" + n); err != nil {
+				return err
+			}
+		}
+	}
+	return u.removeOwn(dir)
+}
+
 // removeChildren removes what the folder dir contains, entry by entry
 // (removeEntry). Returns true if there was something to remove.
 func (u *run) removeChildren(dir string, kept []keptPath) (bool, error) {
@@ -1103,7 +1128,7 @@ func (u *run) config() {
 // configuration and the cache users (u.data), deletes the rest of
 // /var/lib/basalith. Returns the kept paths, with their size.
 func (u *run) dataKept() []string {
-	show := []string{pgData, install.ConfKeptPath, cachesetup.ACLDir, cachePendingDelete}
+	show := []string{pgData, install.ConfKeptPath, cachesetup.ACLDir}
 	switch {
 	case u.backupsCoverData():
 		// The backups folder is /var/lib/basalith (or a parent):
