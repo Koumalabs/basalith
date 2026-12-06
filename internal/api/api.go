@@ -105,7 +105,8 @@ type Deps struct {
 	PoolSettings PoolSettingsService
 	// Domain can be nil: no /server/domain routes.
 	Domain *DomainSource
-	// Cache can be nil: the cache module is off, GET /server says cache: null.
+	// Cache can be nil: the cache module is off, GET /server says cache: null
+	// and GET /cache enabled: false.
 	Cache *CacheSource
 	// PoolMode returns the pool_mode of PgBouncer, read at each call
 	// ("transaction" or "session"; empty: unknown). nil: unknown.
@@ -175,6 +176,7 @@ func (s *server) handler() http.Handler {
 	s.registerAlerts(mux)
 	s.registerPoolSettings(mux)
 	s.registerDomain(mux)
+	s.registerCache(mux)
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeBadRequest, "Unknown route.")
 	})

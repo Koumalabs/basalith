@@ -27,9 +27,15 @@ const (
 	codeNotAProject     = "not_a_project"
 	codeConfirmMismatch = "confirm_mismatch"
 
-	codeCacheOff          = "cache_off"
-	codeCacheNameReserved = "cache_name_reserved"
-	codeCacheUnavailable  = "cache_unavailable"
+	codeCacheOff            = "cache_off"
+	codeCacheNameReserved   = "cache_name_reserved"
+	codeCacheUnavailable    = "cache_unavailable"
+	codeCacheAccessExists   = "cache_access_exists"
+	codeCacheAccessCustom   = "cache_access_custom"
+	codeCacheAccessDeleting = "cache_access_deleting"
+	codeCacheAccessNotFound = "cache_access_not_found"
+	codeCacheTimeout        = "cache_timeout"
+	codeCacheRefused        = "cache_refused"
 )
 
 // msgPoolerChanging: the PgBouncer admin console is not answering;

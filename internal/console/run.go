@@ -16,6 +16,8 @@ import (
 	"github.com/basalith/basalith/internal/auth"
 	"github.com/basalith/basalith/internal/backup"
 	"github.com/basalith/basalith/internal/buildinfo"
+	"github.com/basalith/basalith/internal/cache"
+	"github.com/basalith/basalith/internal/cacheaccess"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/explorer"
@@ -100,6 +102,8 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 
 	hosts := AllowedHosts(cfg.ConsoleListen, cfg.ConsoleHosts)
 	certs := newCertStatus(cfg, log)
+	cacheSrc, closeCache := cacheSource(cfg, st, certs.PEM, log)
+	defer closeCache()
 	apiHandler := api.New(api.Deps{
 		Store:        st,
 		Projects:     e,
@@ -126,19 +130,39 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 		PoolSettings:        newPoolSettingsSource(e, cfg.PublicHost, system.NewExecRunner(io.Discard), log),
 		PoolMode:            poolMode(system.Files{}),
 		Domain:              newDomainSource(cfg, system.NewExecRunner(io.Discard), log),
-		Cache:               cacheSource(cfg, st),
+		Cache:               cacheSrc,
 		Log:                 log,
 	})
 	return serve(ctx, cfg.ConsoleListen, Handler(apiHandler, Assets(), hosts), allowPublic, log)
 }
 
-// cacheSource: the cache of GET /api/v1/server, read from the collector's
-// latest sample; nil when the cache module is off.
-func cacheSource(cfg config.Config, st *store.Store) *api.CacheSource {
+// The date table of the cache accesses.
+var _ cacheaccess.Dates = (*store.Store)(nil)
+
+// cacheSource: the cache of GET /api/v1/server and of the Cache section:
+// the collector's samples, and the accesses service on a Valkey handle
+// dialed on demand. nil when the cache module is off. The returned
+// function closes the Valkey handle.
+func cacheSource(cfg config.Config, st *store.Store, certPEM func(ctx context.Context) []byte, log *slog.Logger) (*api.CacheSource, func()) {
 	if !cfg.Modules.On(modules.Cache) {
-		return nil
+		return nil, func() {}
 	}
-	return &api.CacheSource{Port: cfg.Settings.WithDefaultPorts().CachePort, Latest: st.LatestCacheSample, Now: time.Now}
+	port := cfg.Settings.WithDefaultPorts().CachePort
+	admin := cache.NewLazy(cfg.ValkeySocket, cfg.ValkeyAdminPassword)
+	svc := cacheaccess.New(admin, st, cacheaccess.Settings{
+		Host:       cfg.PublicHost,
+		Port:       port,
+		SelfSigned: cfg.CertMode() == "selfsigned",
+		CA:         certPEM,
+	}, units.CacheLockPath, log)
+	return &api.CacheSource{
+		Host:     cfg.PublicHost,
+		Port:     port,
+		Latest:   st.LatestCacheSample,
+		Since:    st.CacheSince,
+		Accesses: svc,
+		Now:      time.Now,
+	}, admin.Close
 }
 
 // updatesSource: the update files (read as basalith, 0640

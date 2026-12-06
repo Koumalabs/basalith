@@ -12,12 +12,26 @@ import (
 const cacheStale = 3 * time.Minute
 
 // CacheSource: the shared Valkey cache (cache module). GET /api/v1/server
-// reads its latest stored sample, never Valkey itself.
+// and GET /api/v1/cache read its stored samples, never Valkey itself.
 type CacheSource struct {
+	// Host and Port: the address apps reach Valkey at.
+	Host string
 	Port int
 	// Latest is Store.LatestCacheSample.
 	Latest func(ctx context.Context) (store.CacheSample, bool, error)
-	Now    func() time.Time
+	// Since is Store.CacheSince (the failed logins of the last minutes);
+	// nil: unknown.
+	Since func(ctx context.Context, since time.Time) ([]store.CacheSample, error)
+	// Accesses can be nil: no /cache routes (the cache section is off).
+	Accesses CacheAccessService
+	Now      func() time.Time
+}
+
+func (c *CacheSource) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 // cacheBody: the cache in GET /api/v1/server; null when the module is off.
@@ -38,18 +52,8 @@ func (s *server) cacheView(ctx context.Context) *cacheBody {
 		return nil
 	}
 	b := &cacheBody{Enabled: true, Port: c.Port}
-	x, ok, err := c.Latest(ctx)
-	if err != nil {
-		s.log.Warn("cache sample unavailable", "err", redact(err.Error()))
-		return b
+	if x, ok := s.latestCacheSample(ctx); ok {
+		b.UsedBytes, b.MaxBytes, b.EvictedKeys, b.Clients = &x.Used, &x.Max, &x.Evicted, &x.Clients
 	}
-	now := time.Now
-	if c.Now != nil {
-		now = c.Now
-	}
-	if !ok || now().Sub(x.At) > cacheStale {
-		return b
-	}
-	b.UsedBytes, b.MaxBytes, b.EvictedKeys, b.Clients = &x.Used, &x.Max, &x.Evicted, &x.Clients
 	return b
 }
