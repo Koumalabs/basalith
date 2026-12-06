@@ -44,6 +44,9 @@ type DetectDeps struct {
 	// check alerts, the rest is kept as is. Unreadable history
 	// alone: ErrUpdatesAttempts, with the state (updatesProblems).
 	Updates func() (updates.State, []updates.Attempt, error)
+	// Cache reads the cache samples since a time (Store.CacheSince); only
+	// with the cache module on.
+	Cache   func(ctx context.Context, since time.Time) ([]store.CacheSample, error)
 	Modules modules.Set
 	Now     func() time.Time
 }
@@ -52,7 +55,8 @@ type DetectDeps struct {
 // certificate (stages 14 days, 3 days, expired, unreadable),
 // backups (if the module is on), disk, containers and console (if
 // it is on), update rolled back, memory full for
-// MemWindow, updates and restart (updatesProblems). What cannot
+// MemWindow, updates and restart (updatesProblems), and with the cache
+// module the cache alerts (cacheProblems). What cannot
 // be read (store, update state) does not alert: doctor says so.
 func Detect(ctx context.Context, d DetectDeps) []Problem {
 	now := d.Now()
@@ -113,6 +117,9 @@ func Detect(ctx context.Context, d DetectDeps) []Problem {
 	out = append(out, updatesProblems(d, now)...)
 	if pts, err := d.Memory(ctx, now.Add(-MemWindow-30*time.Second)); err == nil && memoryFull(pts) {
 		out = append(out, memoryProblem(*pts[len(pts)-1].Percent))
+	}
+	if d.Modules.On(modules.Cache) && d.Cache != nil {
+		out = append(out, cacheProblems(ctx, d, now)...)
 	}
 	return out
 }

@@ -125,9 +125,19 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 		PoolSettings:        newPoolSettingsSource(e, cfg.PublicHost, system.NewExecRunner(io.Discard), log),
 		PoolMode:            poolMode(system.Files{}),
 		Domain:              newDomainSource(cfg, system.NewExecRunner(io.Discard), log),
+		Cache:               cacheSource(cfg, st),
 		Log:                 log,
 	})
 	return serve(ctx, cfg.ConsoleListen, Handler(apiHandler, Assets(), hosts), allowPublic, log)
+}
+
+// cacheSource: the cache of GET /api/v1/server, read from the collector's
+// latest sample; nil when the cache module is off.
+func cacheSource(cfg config.Config, st *store.Store) *api.CacheSource {
+	if !cfg.Modules.On(modules.Cache) {
+		return nil
+	}
+	return &api.CacheSource{Port: cfg.Settings.WithDefaultPorts().CachePort, Latest: st.LatestCacheSample, Now: time.Now}
 }
 
 // updatesSource: the update files (read as basalith, 0640

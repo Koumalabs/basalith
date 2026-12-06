@@ -115,7 +115,7 @@ func TestConsoleUnit_PoolSpoolDir(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		"/etc/basalith/pgbouncer/aliases", "/var/lib/basalith/backups", "/var/lib/basalith/logs",
-		"-/run/basalith/alerts", "-/run/basalith/pool", "-/run/basalith/domain",
+		"-/run/basalith/alerts", "-/run/basalith/pool", "-/run/basalith/domain", "-/run/basalith/valkey",
 	}, paths)
 }
 

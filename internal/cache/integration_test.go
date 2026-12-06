@@ -550,3 +550,50 @@ func TestRepairBootstrap_NoAdmin(t *testing.T) {
 	// Default is off now: a second bootstrap is refused.
 	require.Error(t, cache.RepairBootstrapAddr(ctx, v.addr, v.tls, adminPwIT))
 }
+
+// busyValkey starts Valkey with the production busy-reply-threshold, has
+// myapp run script in the background, and waits until the admin gets BUSY.
+// done receives the end of the script's call.
+func busyValkey(t *testing.T, script string) (a *cache.Admin, done <-chan error, v *valkeyIT) {
+	t.Helper()
+	v = startValkeyACL(t, "user default off\nuser basalith-admin on #"+cache.HashPassword(adminPwIT)+" ~* &* +@all\n", "busy-reply-threshold 1000")
+	ctx := context.Background()
+	a, myapp, _ := projectUsers(t, v)
+	ch := make(chan error, 1)
+	go func() { ch <- do(ctx, myapp, "EVAL", script, "1", "myapp:w").Error() }()
+	require.Eventually(t, func() bool {
+		_, err := a.Info(ctx)
+		return cache.IsBusy(err)
+	}, 10*time.Second, 200*time.Millisecond, "the admin gets BUSY once the script passes 1 s")
+	return a, ch, v
+}
+
+func TestWatchdog_KillScript(t *testing.T) {
+	a, done, _ := busyValkey(t, "while true do end")
+	ctx := context.Background()
+	require.NoError(t, a.KillScript(ctx))
+	select {
+	case err := <-done:
+		require.Error(t, err, "the looping script is stopped")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the script still runs")
+	}
+	_, err := a.Info(ctx)
+	require.NoError(t, err, "Valkey answers again")
+	assert.ErrorIs(t, a.KillScript(ctx), cache.ErrNotBusy)
+}
+
+func TestWatchdog_UnkillableShutsDown(t *testing.T) {
+	a, _, v := busyValkey(t, "redis.call('SET', KEYS[1], 'x') while true do end")
+	ctx := context.Background()
+	require.ErrorIs(t, a.KillScript(ctx), cache.ErrUnkillable)
+	require.NoError(t, a.ShutdownNoSave(ctx))
+	// No restart policy in the test: Valkey stays down.
+	require.Eventually(t, func() bool {
+		b, err := cache.DialAddr(ctx, v.addr, v.tls, adminPwIT)
+		if err == nil {
+			b.Close()
+		}
+		return err != nil
+	}, 10*time.Second, 200*time.Millisecond, "Valkey stopped")
+}

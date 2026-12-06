@@ -128,6 +128,15 @@ func verifyAlerts(ctx context.Context, now time.Time) error {
 				defer cancel()
 				return s.MemSince(ctx, since)
 			},
+			Cache: func(ctx context.Context, since time.Time) ([]store.CacheSample, error) {
+				s, err := openStore(ctx)
+				if err != nil {
+					return nil, err
+				}
+				ctx, cancel := context.WithTimeout(ctx, memoryTimeout)
+				defer cancel()
+				return s.CacheSince(ctx, since)
+			},
 			Upgrade: func() (upgrade.State, error) { return upgrade.ReadState(files) },
 			Updates: func() (updates.State, []updates.Attempt, error) {
 				return readUpdatesAlerts(files, buildinfo.Version, pgsetup.Version())

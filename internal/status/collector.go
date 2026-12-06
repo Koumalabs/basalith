@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/hostinfo"
 	"github.com/basalith/basalith/internal/store"
@@ -56,6 +57,15 @@ type CollectorStore interface {
 	Purge(ctx context.Context, before time.Time, maxErrors, maxHourly int) error
 	TryCollectLock(ctx context.Context, fn func(ctx context.Context) error) (bool, error)
 	InsertStatements(ctx context.Context, times []store.BaseTime, top []store.TopQuery) error
+	InsertCacheSample(ctx context.Context, x store.CacheSample) error
+}
+
+// CacheAdmin is the connection to Valkey as basalith-admin (cache.Admin).
+type CacheAdmin interface {
+	Info(ctx context.Context) (cache.Info, error)
+	KillScript(ctx context.Context) error
+	ShutdownNoSave(ctx context.Context) error
+	Close()
 }
 
 // CollectorDeps: the collector's dependencies.
@@ -69,8 +79,11 @@ type CollectorDeps struct {
 	Projects func(ctx context.Context) ([]engine.ProjectStat, error)
 	// PoolerLog reads the PgBouncer log; nil until it is wired in.
 	PoolerLog func(ctx context.Context) (IngestResult, error)
-	Now       func() time.Time
-	Log       *slog.Logger
+	// Cache dials Valkey through its admin socket; nil: the cache module is
+	// off and nothing about the cache is read or logged.
+	Cache func(ctx context.Context) (CacheAdmin, error)
+	Now   func() time.Time
+	Log   *slog.Logger
 }
 
 // Collector samples the server state and writes it to the store.
@@ -100,6 +113,12 @@ type Collector struct {
 
 	// readPgLogs reads the Postgres logs (ReadPgLogs; replaced in tests).
 	readPgLogs func(ctx context.Context) (IngestResult, error)
+
+	// The cache: the open admin connection (nil: dial on the next pass),
+	// the last memory limit read, and the outage log.
+	cacheAdmin  CacheAdmin
+	cacheMax    int64
+	cacheOutage *engine.OutageLog
 }
 
 // counters: last successful read of one counter per database.
@@ -116,7 +135,7 @@ func NewCollector(d CollectorDeps) *Collector {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	c := &Collector{d: d, every: collectEvery}
+	c := &Collector{d: d, every: collectEvery, cacheOutage: engine.NewOutageLog(cacheOutageEvery, d.Now)}
 	c.readPgLogs = func(ctx context.Context) (IngestResult, error) {
 		res, err := ReadPgLogs(ctx, c.d.PG, c.d.Store)
 		if err != nil {
@@ -194,6 +213,9 @@ func rate(prev, cur int64, secs float64) *float64 {
 func (c *Collector) pass(ctx context.Context) error {
 	now := c.d.Now()
 	s := store.Sample{At: now}
+	// First: a script that blocks Valkey is stopped without waiting for the
+	// Postgres reads.
+	cs, haveCache := c.readCache(ctx, now)
 
 	if c.d.Host != nil {
 		if h, err := c.d.Host(ctx); err != nil {
@@ -286,6 +308,11 @@ func (c *Collector) pass(ctx context.Context) error {
 
 	if err := c.d.Store.InsertSample(ctx, s, projects); err != nil {
 		return err
+	}
+	if haveCache {
+		if err := c.d.Store.InsertCacheSample(ctx, cs); err != nil {
+			c.fail("cache_save", err)
+		}
 	}
 
 	// Time per database and queries per slice, after the main sample:

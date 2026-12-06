@@ -25,8 +25,9 @@ type serverBody struct {
 	BackupsEnabled  bool     `json:"backupsEnabled"`
 	BackupTime      string   `json:"backupTime"`
 	// UTCOffsetMinutes: the console shows server-time schedules in the browser's time.
-	UTCOffsetMinutes int      `json:"utcOffsetMinutes"`
-	Certificate      CertInfo `json:"certificate"`
+	UTCOffsetMinutes int        `json:"utcOffsetMinutes"`
+	Certificate      CertInfo   `json:"certificate"`
+	Cache            *cacheBody `json:"cache"`
 }
 
 func (s *server) getServer(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,7 @@ func (s *server) getServer(w http.ResponseWriter, r *http.Request) {
 		BackupDir: s.d.BackupDir, BackupDays: s.d.BackupRetentionDays,
 		BackupsEnabled: s.d.BackupsEnabled, BackupTime: s.d.BackupTime,
 		UTCOffsetMinutes: utcOffsetMinutes(),
+		Cache:            s.cacheView(r.Context()),
 	}
 	if s.d.CertStatus != nil {
 		b.Certificate = s.d.CertStatus(r.Context())

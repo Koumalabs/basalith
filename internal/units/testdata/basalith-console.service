@@ -18,6 +18,7 @@ PrivateDevices=yes
 ReadWritePaths=/etc/basalith/pgbouncer/aliases /var/lib/basalith/backups /var/lib/basalith/logs -/run/basalith/alerts
 ReadWritePaths=-/run/basalith/pool
 ReadWritePaths=-/run/basalith/domain
+ReadWritePaths=-/run/basalith/valkey
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallFilter=@system-service

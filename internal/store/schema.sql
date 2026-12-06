@@ -148,3 +148,19 @@ CREATE TABLE IF NOT EXISTS log_errors_hourly (
     PRIMARY KEY (hour, database, source, sqlstate, message)
 );
 CREATE INDEX IF NOT EXISTS log_errors_hourly_database_hour_idx ON log_errors_hourly (database, hour);
+
+-- The shared Valkey cache (cache module), one row per collector pass:
+-- memory used and its limit (bytes), keys evicted, failed logins and clients
+-- as Valkey counts them since it started. event: what the collector did to
+-- unblock it during that pass ('' nothing, 'script-killed', 'restarted'); a
+-- 'restarted' row carries the last known limit and zeros elsewhere, the
+-- cache starting over empty.
+CREATE TABLE IF NOT EXISTS metrics_cache (
+    at            timestamptz PRIMARY KEY,
+    used_bytes    bigint NOT NULL DEFAULT 0,
+    max_bytes     bigint NOT NULL DEFAULT 0,
+    evicted_keys  bigint NOT NULL DEFAULT 0,
+    auth_failures bigint NOT NULL DEFAULT 0,
+    clients       integer NOT NULL DEFAULT 0,
+    event         text NOT NULL DEFAULT ''
+);

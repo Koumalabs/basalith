@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/guard"
@@ -40,6 +41,9 @@ const (
 	// /var/lib/basalith-pooler-log, outside /var/lib/basalith.
 	poolerLogState = "/var/lib/" + units.PoolerStateDir
 	confDir        = "/etc/basalith"
+	// cachePendingDelete: the cache users of deleted databases still to
+	// remove from Valkey (console, cache module). Kept with the ACL folder.
+	cachePendingDelete = dataRoot + "/cache-pending-delete"
 	// confirmWord replaces the domain when the installation state has none.
 	confirmWord = "uninstall"
 )
@@ -134,6 +138,10 @@ func Run(ctx context.Context, d Deps, o Options) error {
 			resolveKept(d.Files, pgData, "the kept Postgres data", false),
 			resolveKept(d.Files, install.ConfKeptPath, "the kept configuration", false),
 			resolveKept(d.Files, u.backups, "the kept backups folder", false),
+			// The cache users of the kept databases (password hashes only),
+			// and those still to delete.
+			resolveKept(d.Files, cachesetup.ACLDir, "the kept cache users", false),
+			resolveKept(d.Files, cachePendingDelete, "the kept cache deletes", false),
 		}
 	}
 	// The lock file stays as long as the lock is held.
@@ -886,10 +894,10 @@ func (u *run) units(ctx context.Context) {
 	}
 }
 
-// 2. The containers: PgBouncer first, then Postgres (stopped cleanly when
-// the data is kept).
+// 2. The containers: Valkey first, then PgBouncer, then Postgres (stopped
+// cleanly when the data is kept; Valkey keeps nothing in memory worth saving).
 func (u *run) containers(ctx context.Context, keep bool) {
-	for _, c := range []string{poolersetup.Container, pgsetup.Container} {
+	for _, c := range []string{cachesetup.Container, poolersetup.Container, pgsetup.Container} {
 		u.step("Container "+c, func() (bool, error) {
 			if _, err := u.docker(ctx, "inspect", "-f", "{{.State.Status}}", c); err != nil {
 				if dockerAbsent(err) {
@@ -897,7 +905,7 @@ func (u *run) containers(ctx context.Context, keep bool) {
 				}
 				return false, err
 			}
-			if keep {
+			if keep && c != cachesetup.Container {
 				// Clean stop: Postgres has time to finish its writes.
 				if _, err := u.docker(ctx, "stop", "-t", "60", c); err != nil {
 					return true, err
@@ -909,7 +917,8 @@ func (u *run) containers(ctx context.Context, keep bool) {
 	}
 }
 
-// 3. The basalith/pgbouncer:* images and the pinned Postgres image.
+// 3. The basalith/pgbouncer:* images, the pinned Postgres image and the
+// pinned Valkey image.
 func (u *run) images(ctx context.Context) {
 	u.step("Images "+poolersetup.ImageRepo, func() (bool, error) {
 		res, err := u.docker(ctx, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}", poolersetup.ImageRepo)
@@ -946,6 +955,20 @@ func (u *run) images(ctx context.Context) {
 			return false, err
 		}
 		kept, err := u.removeImage(ctx, pgsetup.ImageDigest, pgsetup.Image)
+		if err == nil && kept {
+			err = errImagesKept
+		}
+		return true, err
+	})
+	valkey, _, _ := strings.Cut(cachesetup.Image, "@")
+	u.step("Image "+valkey, func() (bool, error) {
+		if _, err := u.docker(ctx, "image", "inspect", cachesetup.Image); err != nil {
+			if dockerAbsent(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		kept, err := u.removeImage(ctx, cachesetup.Image, valkey)
 		if err == nil && kept {
 			err = errImagesKept
 		}
@@ -1076,11 +1099,11 @@ func (u *run) config() {
 	}
 }
 
-// 7 (--keep-data). Keeps postgres/18, the backups and the copy of the
-// configuration (u.data), deletes the rest of /var/lib/basalith. Returns the
-// kept paths, with their size.
+// 7 (--keep-data). Keeps postgres/18, the backups, the copy of the
+// configuration and the cache users (u.data), deletes the rest of
+// /var/lib/basalith. Returns the kept paths, with their size.
 func (u *run) dataKept() []string {
-	show := []string{pgData, install.ConfKeptPath}
+	show := []string{pgData, install.ConfKeptPath, cachesetup.ACLDir, cachePendingDelete}
 	switch {
 	case u.backupsCoverData():
 		// The backups folder is /var/lib/basalith (or a parent):

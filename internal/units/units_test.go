@@ -562,16 +562,17 @@ func TestUnitsRemoveUsers_KeepAndLock(t *testing.T) {
 		}
 		return system.Result{}, nil
 	})
-	assert.Equal(t, []string{"basalith-postgres", "basalith"}, units.KeptAccounts())
+	assert.Equal(t, []string{"basalith-postgres", "basalith", "basalith-valkey"}, units.KeptAccounts())
 
 	require.NoError(t, units.RemoveUsers(ctx, fr, units.KeptAccounts()...))
-	assert.Equal(t, []string{"userdel basalith-pgbouncer", "userdel basalith-logs", "userdel basalith-valkey"}, filter(seen, "userdel"))
+	assert.Equal(t, []string{"userdel basalith-pgbouncer", "userdel basalith-logs"}, filter(seen, "userdel"))
 
 	seen = nil
 	locked, err := units.LockUsers(ctx, fr, units.KeptAccounts()...)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"basalith-postgres (uid 999, gid 998)", "basalith (uid 999, gid 998)"}, locked)
-	assert.Equal(t, []string{"usermod -L -s /usr/sbin/nologin basalith-postgres", "usermod -L -s /usr/sbin/nologin basalith"}, filter(seen, "usermod"))
+	assert.Equal(t, []string{"basalith-postgres (uid 999, gid 998)", "basalith (uid 999, gid 998)", "basalith-valkey (uid 999, gid 998)"}, locked)
+	assert.Equal(t, []string{"usermod -L -s /usr/sbin/nologin basalith-postgres", "usermod -L -s /usr/sbin/nologin basalith",
+		"usermod -L -s /usr/sbin/nologin basalith-valkey"}, filter(seen, "usermod"))
 
 	// Missing account: ignored.
 	absent := funcRunner(func(c system.Cmd) (system.Result, error) {
@@ -753,4 +754,18 @@ func TestRemoveUnits_NeverStopsUpdatesAutoService(t *testing.T) {
 		_, err := os.Stat(root + units.UnitDir + "/" + n)
 		assert.True(t, os.IsNotExist(err), n)
 	}
+}
+
+// The console and the collector reach Valkey through its socket, optional
+// at startup: the folder exists only once tmpfiles made it, and the cache
+// module may be off.
+func TestUnits_ValkeySocketWritable(t *testing.T) {
+	for name, u := range map[string][]byte{"console": units.ConsoleUnit(), "collector": units.CollectorUnit()} {
+		assert.Contains(t, string(u), "\nReadWritePaths=-/run/basalith/valkey\n", name)
+		assert.Contains(t, string(u), "AF_UNIX", name)
+	}
+}
+
+func TestLabel_Valkey(t *testing.T) {
+	assert.Equal(t, "Cache (Valkey)", units.Label("basalith-valkey"))
 }

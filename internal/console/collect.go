@@ -6,9 +6,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/hostinfo"
+	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/status"
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
@@ -34,7 +36,7 @@ func RunCollector(ctx context.Context, cfg config.Config, log *slog.Logger) erro
 	if err := cfg.RequireExplorer(); err != nil {
 		return err
 	}
-	secrets := []string{cfg.AdminDSN, cfg.PoolerAdminDSN, cfg.AuthPassword, cfg.ExplorerPassword}
+	secrets := []string{cfg.AdminDSN, cfg.PoolerAdminDSN, cfg.AuthPassword, cfg.ExplorerPassword, cfg.ValkeyAdminPassword}
 	return runWithRetry(ctx, log, secrets, time.Second, 30*time.Second, sleepCtx,
 		func(ctx context.Context) (func(context.Context), func(), error) { return openCollector(ctx, cfg, log) })
 }
@@ -110,6 +112,7 @@ func openCollector(ctx context.Context, cfg config.Config, log *slog.Logger) (fu
 	}
 	smp := hostinfo.NewSampler(diskPath)
 	c := status.NewCollector(status.CollectorDeps{
+		Cache:    cacheDialer(cfg),
 		Store:    st,
 		PG:       pool,
 		Host:     smp.Snapshot,
@@ -121,4 +124,19 @@ func openCollector(ctx context.Context, cfg config.Config, log *slog.Logger) (fu
 		Log: log,
 	})
 	return c.Run, func() { pool.Close(); st.Close(); e.Close() }, nil
+}
+
+// cacheDialer connects the collector to Valkey through the admin socket; nil
+// when the cache module is off: the collector then never touches it.
+func cacheDialer(cfg config.Config) func(ctx context.Context) (status.CacheAdmin, error) {
+	if !cfg.Modules.On(modules.Cache) {
+		return nil
+	}
+	return func(ctx context.Context) (status.CacheAdmin, error) {
+		a, err := cache.Dial(ctx, cfg.ValkeySocket, cfg.ValkeyAdminPassword)
+		if err != nil {
+			return nil, err // never a nil *cache.Admin inside the interface
+		}
+		return a, nil
+	}
 }

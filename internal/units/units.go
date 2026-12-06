@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/pgsetup"
@@ -98,6 +99,7 @@ const (
 var labels = map[string]string{
 	pgsetup.Container:            "Postgres",
 	poolersetup.Container:        "PgBouncer pooler",
+	cachesetup.Container:         "Cache (Valkey)",
 	ConsoleService:               "Console",
 	CollectorService:             "Metrics collector",
 	CertRenewService:             "Certificate renewal",
@@ -180,7 +182,8 @@ const (
 // system except its three folders (decision 5) and the
 // alerts request folder (AlertsDropDir, AlertsSpoolDir included), where it only
 // drops files, and likewise the pool one (PoolDropDir) and the domain one
-// (DomainDropDir), each on its own line. These
+// (DomainDropDir), each on its own line, and the Valkey socket folder
+// (ValkeySocketDir, cache module), which it connects to. These
 // folders come from tmpfiles (step 1, then at every boot, before
 // the services). They are written with the "-" prefix: if they are missing, the
 // console starts anyway (without them, systemd would refuse it with 226/NAMESPACE
@@ -210,6 +213,7 @@ PrivateDevices=yes
 ReadWritePaths=/etc/basalith/pgbouncer/aliases /var/lib/basalith/backups /var/lib/basalith/logs -` + AlertsDropDir + `
 ReadWritePaths=-` + PoolDropDir + `
 ReadWritePaths=-` + DomainDropDir + `
+ReadWritePaths=-` + ValkeySocketDir + `
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallFilter=@system-service
@@ -224,7 +228,8 @@ WantedBy=multi-user.target
 // CollectorUnit returns basalith-collector.service: metrics collection
 // (server state, pooler log, alerts) runs in the core, console
 // stopped included. Same account and same isolation as the console, but no
-// listening: it reads Postgres, PgBouncer and the machine, and writes only to the
+// listening: it reads Postgres, PgBouncer, Valkey (its socket folder, optional:
+// the cache module may be off) and the machine, and writes only to the
 // logs folder. At most 5 starts in 300 s: a missing configuration
 // or an unreachable database stops the unit as failed instead of
 // restarting it forever.
@@ -249,6 +254,7 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ReadWritePaths=` + LogsDir + `
+ReadWritePaths=-` + ValkeySocketDir + `
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallFilter=@system-service

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/pgsetup"
 	"github.com/basalith/basalith/internal/system"
@@ -38,6 +39,7 @@ type machine struct {
 	containers map[string]bool // containers present
 	images     []string        // basalith/pgbouncer images present
 	pgImage    bool
+	valkeyImg  bool
 	users      map[string]bool
 	ufw        bool
 	noSSHD     bool // sshd -T fails: the SSH ports are only a guess
@@ -147,7 +149,7 @@ func (m *machine) docker(a []string) (system.Result, error) {
 	case a[0] == "image" && a[1] == "ls":
 		return system.Result{Stdout: []byte(strings.Join(m.images, "\n") + "\n")}, nil
 	case a[0] == "image" && a[1] == "inspect":
-		if a[2] == pgsetup.ImageDigest && m.pgImage {
+		if a[2] == pgsetup.ImageDigest && m.pgImage || a[2] == cachesetup.Image && m.valkeyImg {
 			return system.Result{}, nil
 		}
 		return system.Result{}, noSuch("image")
@@ -161,7 +163,7 @@ func (m *machine) docker(a []string) (system.Result, error) {
 		if m.foreign[a[1]] || m.hidden[a[1]] {
 			return system.Result{}, &system.ExitError{Code: 1, Stderr: "Error response from daemon: conflict: unable to remove repository reference " + a[1] + " (must force) - container c0ffee is using its referenced image 9f1c: image is being used by running container c0ffee"}
 		}
-		for _, c := range []string{"basalith-pgbouncer", "basalith-postgres"} {
+		for _, c := range []string{"basalith-pgbouncer", "basalith-postgres", "basalith-valkey"} {
 			if m.containers[c] && !m.lenient {
 				m.t.Errorf("image removed while the container %s still exists", c)
 			}

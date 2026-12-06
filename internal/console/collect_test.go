@@ -5,11 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/modules"
 )
 
 func TestRunWithRetry_RetriesUntilOpen(t *testing.T) {
@@ -47,4 +51,17 @@ func TestRunWithRetry_CancelledDuringWait(t *testing.T) {
 	err := runWithRetry(ctx, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, time.Second, 30*time.Second, sleep, open)
 	require.NoError(t, err)
 	assert.Equal(t, 1, calls)
+}
+
+func TestCacheDialer_OnlyWithModule(t *testing.T) {
+	cfg := config.Config{Settings: config.Settings{Modules: modules.Defaults()}}
+	assert.Nil(t, cacheDialer(cfg), "cache module off by default: the collector never dials Valkey")
+	cfg.Modules = modules.Defaults()
+	cfg.Modules[modules.Cache] = true
+	cfg.ValkeySocket = filepath.Join(t.TempDir(), "absent.sock")
+	dial := cacheDialer(cfg)
+	require.NotNil(t, dial)
+	a, err := dial(context.Background())
+	require.Error(t, err)
+	assert.Nil(t, a, "a failed dial gives a nil interface")
 }

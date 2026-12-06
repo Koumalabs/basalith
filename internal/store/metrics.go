@@ -381,6 +381,7 @@ func (s *Store) Purge(ctx context.Context, before time.Time, maxErrors, maxHourl
 		`DELETE FROM base_time WHERE at < $1`,
 		`DELETE FROM base_queries WHERE start < $1`,
 		`DELETE FROM log_errors_hourly WHERE hour < $1`,
+		`DELETE FROM metrics_cache WHERE at < $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, before); err != nil {
 			return fmt.Errorf("purging: %w", err)

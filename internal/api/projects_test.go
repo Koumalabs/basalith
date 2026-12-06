@@ -300,7 +300,7 @@ func TestListAndServer(t *testing.T) {
 
 	w = e.call("GET", "/api/v1/server", "")
 	require.Equal(t, 200, w.Code)
-	assert.JSONEq(t, `{"publicHost":"db.example.com","poolerPort":6432,"poolerTLS":true,"postgresVersion":"18.6","connections":3,"maxConnections":100,"cpuPercent":12.5,"memPercent":40,"diskPercent":70,"vercelRegion":"cdg1","backupDir":"","backupRetentionDays":0,"backupsEnabled":false,"backupTime":"","utcOffsetMinutes":0,"certificate":{"mode":"","notAfter":null}}`, w.Body.String())
+	assert.JSONEq(t, `{"publicHost":"db.example.com","poolerPort":6432,"poolerTLS":true,"postgresVersion":"18.6","connections":3,"maxConnections":100,"cpuPercent":12.5,"memPercent":40,"diskPercent":70,"vercelRegion":"cdg1","backupDir":"","backupRetentionDays":0,"backupsEnabled":false,"backupTime":"","utcOffsetMinutes":0,"certificate":{"mode":"","notAfter":null},"cache":null}`, w.Body.String())
 
 	// First sample: CPU unknown (null), the rest measured.
 	e.s.noCPU = true

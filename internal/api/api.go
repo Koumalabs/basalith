@@ -105,6 +105,8 @@ type Deps struct {
 	PoolSettings PoolSettingsService
 	// Domain can be nil: no /server/domain routes.
 	Domain *DomainSource
+	// Cache can be nil: the cache module is off, GET /server says cache: null.
+	Cache *CacheSource
 	// PoolMode returns the pool_mode of PgBouncer, read at each call
 	// ("transaction" or "session"; empty: unknown). nil: unknown.
 	PoolMode func() string

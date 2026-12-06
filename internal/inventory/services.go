@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/pgsetup"
@@ -25,8 +26,15 @@ const showProps = "Id,LoadState,ActiveState,SubState,NRestarts,ActiveEnterTimest
 // time zone abbreviation of another zone cannot be read back reliably).
 var cmdEnv = []string{"LC_ALL=C", "LANG=C", "LANGUAGE=C", "TZ=UTC"}
 
-// Containers: the tracked containers, in display order.
-func Containers() []string { return []string{pgsetup.Container, poolersetup.Container} }
+// Containers: the tracked containers of the active modules, in display
+// order; Valkey only with the cache module.
+func Containers(set modules.Set) []string {
+	names := []string{pgsetup.Container, poolersetup.Container}
+	if set.On(modules.Cache) {
+		names = append(names, cachesetup.Container)
+	}
+	return names
+}
 
 // Units: the tracked units, in display order (units.Names, which
 // carries the inventory's).
@@ -59,12 +67,12 @@ func run(ctx context.Context, r system.Runner, name string, args ...string) (sys
 // collectServices returns the containers then the units, and fills logs for
 // each of those that are present (or whose log is unreadable).
 func collectServices(ctx context.Context, d Deps, m *system.Masker, logs map[string]Log) []Service {
-	out := containers(ctx, d.Runner, m, logs)
+	out := containers(ctx, d.Runner, d.ModuleSet, m, logs)
 	return append(out, unitServices(ctx, d, m, logs)...)
 }
 
-func containers(ctx context.Context, r system.Runner, m *system.Masker, logs map[string]Log) []Service {
-	names := Containers()
+func containers(ctx context.Context, r system.Runner, set modules.Set, m *system.Masker, logs map[string]Log) []Service {
+	names := Containers(set)
 	args := append([]string{"inspect", "-f", "{{.Name}} {{.State.Status}} {{.RestartCount}} {{.State.StartedAt}}"}, names...)
 	res, err := run(ctx, r, "docker", args...)
 	found := map[string][]string{}
@@ -85,6 +93,9 @@ func containers(ctx context.Context, r system.Runner, m *system.Masker, logs map
 	out := make([]Service, 0, len(names))
 	for _, n := range names {
 		s := Service{ID: n, Label: units.Label(n), Kind: "container"}
+		if n == cachesetup.Container {
+			s.Module = string(modules.Cache)
+		}
 		f, ok := found[n]
 		if !ok {
 			s.Error = missing

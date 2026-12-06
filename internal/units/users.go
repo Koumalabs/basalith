@@ -176,9 +176,9 @@ func Accounts() []string {
 
 // KeptAccounts are the accounts that own files kept by
 // "uninstall --keep-data": basalith-postgres (the database folder, uid
-// 999) and basalith (backups group). Deleting them would free their
-// uid and gid for a future account.
-func KeptAccounts() []string { return []string{userPostgres, userConsole} }
+// 999), basalith (backups group) and basalith-valkey (the cache ACL
+// folder). Deleting them would free their uid and gid for a future account.
+func KeptAccounts() []string { return []string{userPostgres, userConsole, userValkey} }
 
 // RemoveUsers deletes the accounts of Accounts, except those of keep (userdel
 // without -r: the folders are removed separately, and userdel removes the group of the

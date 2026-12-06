@@ -170,6 +170,14 @@ type fakeStore struct {
 	maxHour  []int
 	times    [][]store.BaseTime
 	top      [][]store.TopQuery
+	cache    []store.CacheSample
+}
+
+func (s *fakeStore) InsertCacheSample(_ context.Context, x store.CacheSample) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cache = append(s.cache, x)
+	return nil
 }
 
 func (s *fakeStore) InsertStatements(_ context.Context, times []store.BaseTime, top []store.TopQuery) error {

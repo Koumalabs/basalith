@@ -20,6 +20,7 @@ import (
 
 	"github.com/basalith/basalith/internal/acme"
 	"github.com/basalith/basalith/internal/backup"
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/certfile"
 	"github.com/basalith/basalith/internal/certself"
 	"github.com/basalith/basalith/internal/config"
@@ -93,6 +94,9 @@ type HealthDeps struct {
 	// PoolLive reads the connection pool settings that PgBouncer and Postgres are applying
 	// right now; nil: the "pool" check is absent.
 	PoolLive func(ctx context.Context) (poolsettings.Values, error)
+	// CacheSafe runs cache.CheckSafe through the Valkey admin socket (cache
+	// module only); nil: dial Config.ValkeySocket as basalith-admin.
+	CacheSafe func(ctx context.Context) error
 }
 
 // ServiceStability: a long-running service is healthy only if it keeps the
@@ -171,8 +175,8 @@ func Health(ctx context.Context, d HealthDeps) []hostcheck.Result {
 
 // HealthWith reviews a running installation and returns one line per
 // check, in this order: modules, containers, core services,
-// console, certificate, TLS handshake, listening sockets, other open ports
-// (non blocking), firewall, fail2ban, backups, disk, DNS,
+// console, certificate, TLS handshake, cache (its module only), listening
+// sockets, other open ports (non blocking), firewall, fail2ban, backups, disk, DNS,
 // automatic updates, updates (non blocking). What
 // belongs to a disabled module is neither read nor reported, except the
 // backups (non blocking remark). Nothing is modified on the machine,
@@ -194,6 +198,11 @@ func HealthWith(ctx context.Context, d HealthDeps, t Thresholds) []hostcheck.Res
 		d.consoleResult(set, st),
 		d.checkCert(set, st, t, served),
 		tlsRes,
+	)
+	if set.On(modules.Cache) {
+		rs = append(rs, d.checkCache(ctx))
+	}
+	rs = append(rs,
 		d.checkSockets(ctx, set),
 		d.checkOtherPorts(ctx, set),
 		d.checkFirewall(ctx, set),
@@ -236,7 +245,15 @@ func Blocked(rs []hostcheck.Result) bool {
 
 // --- containers and units ------------------------------------------------
 
-var containerNames = []string{pgsetup.Container, poolersetup.Container}
+// containerNames: the containers of the active modules; Valkey only with
+// the cache module.
+func containerNames(set modules.Set) []string {
+	names := []string{pgsetup.Container, poolersetup.Container}
+	if set.On(modules.Cache) {
+		names = append(names, cachesetup.Container)
+	}
+	return names
+}
 
 // containerFormat: name, state, number of restarts by Docker, start of
 // the current run.
@@ -428,6 +445,7 @@ func unitInstance(p map[string]string) string { return p["InvocationID"] + "/" +
 // checkStable.
 type stable struct {
 	d           HealthDeps
+	ctrs        []string             // the containers read (containerNames)
 	cfail       map[string][2]string // container → message, action
 	cinst       []string
 	ufail       map[string]string    // unit → message
@@ -463,12 +481,12 @@ func (d HealthDeps) checkStable(ctx context.Context, set modules.Set) stable {
 			unames = append(unames, u.service)
 		}
 	}
-	st := stable{d: d, cfail: map[string][2]string{}, ufail: map[string]string{}, uinst: map[string]string{}, ulast: map[string][2]string{}}
-	c1 := d.containerProps(ctx, containerNames)
+	st := stable{d: d, ctrs: containerNames(set), cfail: map[string][2]string{}, ufail: map[string]string{}, uinst: map[string]string{}, ulast: map[string][2]string{}}
+	c1 := d.containerProps(ctx, st.ctrs)
 	u1 := d.unitProps(ctx, unames)
 
 	var ctrs, services []string // running at the first reading
-	for _, n := range containerNames {
+	for _, n := range st.ctrs {
 		if ok, detail, fix := containerProblem(n, c1[n]); ok {
 			ctrs = append(ctrs, n)
 		} else {
@@ -548,7 +566,7 @@ func (st stable) containers() hostcheck.Result {
 		return interruptedResult(id, title)
 	}
 	var probs, fixes, names []string
-	for _, n := range containerNames {
+	for _, n := range st.ctrs {
 		if f, isFailed := st.cfail[n]; isFailed {
 			probs = append(probs, n+": "+f[0])
 			fixes = append(fixes, f[1])
@@ -560,7 +578,7 @@ func (st stable) containers() hostcheck.Result {
 		r.Failures = names
 		return r
 	}
-	r := good(id, title, strings.Join(containerNames, " and ")+" running")
+	r := good(id, title, joinAnd(st.ctrs)+" running")
 	r.Instances = st.cinst
 	return r
 }
@@ -1266,6 +1284,9 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 	if set.On(modules.Certificate) {
 		known[httpPort] = true
 	}
+	if p := d.cachePort(set); p != 0 {
+		known[p] = true
+	}
 	for _, p := range d.Config.ExtraPorts {
 		known[p] = true
 	}
@@ -1304,13 +1325,20 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 var nftAccept = regexp.MustCompile(`tcp dport (?:\{([^}]*)\}|([\w-]+)) accept`)
 
 // expectedPorts: the ports the firewall must let in, other than SSH, with
-// what they are: the pooler, 80 with the certificate module, the list.
+// what they are: the pooler, 80 with the certificate module, the cache with
+// its module, the list.
 func (d HealthDeps) expectedPorts(set modules.Set) (ports []int, what map[int]string) {
 	what = map[int]string{d.Config.PoolerPort: "the pooler port"}
 	ports = []int{d.Config.PoolerPort}
 	if set.On(modules.Certificate) {
 		what[httpPort] = "port 80 (certificate renewal)"
 		ports = append(ports, httpPort)
+	}
+	if p := d.cachePort(set); p != 0 {
+		if _, dup := what[p]; !dup {
+			what[p] = "the cache port"
+			ports = append(ports, p)
+		}
 	}
 	for _, p := range d.Config.ExtraPorts {
 		if _, dup := what[p]; !dup {
