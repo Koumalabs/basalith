@@ -188,3 +188,18 @@ npm rebuild --ignore-scripts=false   # in each of the three directories (Prisma 
 ./linux-prisma.sh          # Prisma on Linux
 ./stack.sh down
 ```
+
+## Valkey cache over the self-signed certificate (`valkey/run.sh`)
+
+Measured 2026-12-06 on macOS (Darwin, arm64), Node v24.14.1, Valkey 9.2.1 (pinned
+image) configured like production, certificate from `certself.Generate` for
+`127.0.0.1` (not a CA: `IsCA: false`), project user `myapp` from
+`cache.ProjectRule`. ioredis 6.1.1, redis (node-redis) 6.4.0,
+rate-limiter-flexible 11.7.1. Outcome: all OK, `certself` unchanged. Passing
+the served certificate as `ca` is enough for Node to trust it; without it, or
+with another certificate, both clients fail with `self-signed certificate`
+(`DEPTH_ZERO_SELF_SIGNED_CERT`). ioredis works with its ready check on, but
+prints `Skipping the ready check because INFO command fails: "NOPERM User myapp
+has no permissions to run the 'info' command"` on each connection;
+`enableReadyCheck: false` removes it and is part of the pinned options (top of
+`valkey/check.mjs`). Reproduce: `valkey/run.sh` (Docker, Go, npm).

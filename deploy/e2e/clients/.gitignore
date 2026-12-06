@@ -3,3 +3,5 @@ stack/tls/
 stack/pgbouncer.ini
 prisma6/generated/
 prisma7/generated/
+valkey/tls/
+valkey/tls-wrong/

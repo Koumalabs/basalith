@@ -1,0 +1,11 @@
+{
+  "name": "basalith-e2e-valkey",
+  "private": true,
+  "type": "module",
+  "description": "Checks ioredis, node-redis and rate-limiter-flexible against Valkey over a self-signed certificate. See ../RESULTS.md.",
+  "dependencies": {
+    "ioredis": "6.1.1",
+    "rate-limiter-flexible": "11.7.1",
+    "redis": "6.4.0"
+  }
+}
