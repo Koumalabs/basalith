@@ -1005,3 +1005,40 @@ func TestPlanModule_EnableFirewall_CachePortNotOffered(t *testing.T) {
 	require.Len(t, p.Exposed, 1)
 	assert.Equal(t, 443, p.Exposed[0].Port)
 }
+
+// The console and the collector read the cache module at their start: both
+// are restarted after enable and after disable.
+func TestApplyModule_CacheRestartsConsoleAndCollector(t *testing.T) {
+	fx := newFixture(t)
+	fx.fakeCache()
+	fx.installed()
+	n := len(fx.fake.Lines())
+	lines, err := fx.apply(modules.Cache, true, ModuleOptions{})
+	require.NoError(t, err)
+	cmds := fx.since(n)
+	assert.Equal(t, 1, countPrefix(cmds, "systemctl restart basalith-console.service"), "the console reads the cache module again")
+	assert.Equal(t, 1, countPrefix(cmds, "systemctl restart basalith-collector.service"), "the collector starts its watchdog")
+	assert.Contains(t, strings.Join(lines, "\n"), "console and collector restarted")
+
+	n = len(fx.fake.Lines())
+	p, err := fx.inst.PlanModule(context.Background(), modules.Cache, false, ModuleOptions{})
+	require.NoError(t, err)
+	p.Confirmation = CacheRemovePhrase
+	_, err = fx.inst.ApplyModule(context.Background(), p)
+	require.NoError(t, err)
+	cmds = fx.since(n)
+	assert.Equal(t, 1, countPrefix(cmds, "systemctl restart basalith-console.service"))
+	assert.Equal(t, 1, countPrefix(cmds, "systemctl restart basalith-collector.service"))
+}
+
+func TestApplyModule_CacheConsoleOffRestartsCollectorOnly(t *testing.T) {
+	fx := newFixture(t)
+	fx.fakeCache()
+	fx.installed(modules.Console)
+	n := len(fx.fake.Lines())
+	_, err := fx.apply(modules.Cache, true, ModuleOptions{})
+	require.NoError(t, err)
+	cmds := fx.since(n)
+	assert.Zero(t, countPrefix(cmds, "systemctl restart basalith-console.service"))
+	assert.Equal(t, 1, countPrefix(cmds, "systemctl restart basalith-collector.service"))
+}

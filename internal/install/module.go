@@ -451,8 +451,38 @@ func (r *run) applyModule(p ModulePlan, old string) error {
 			}
 		}
 		if p.Enable {
-			return r.replay(cacheStep)
+			if err := r.replay(cacheStep); err != nil {
+				return err
+			}
 		}
+		return r.restartForCache()
+	}
+	return nil
+}
+
+// restartForCache restarts the processes that read the cache module at their
+// start: the collector (its watchdog and samples) and the console (its
+// cache handle), when the console module is on.
+func (r *run) restartForCache() error {
+	if err := units.Restart(r.ctx, r.i.Runner, units.CollectorService); err != nil {
+		return err
+	}
+	console := r.settings.Modules.On(modules.Console)
+	if console {
+		if err := units.Restart(r.ctx, r.i.Runner, units.ConsoleService); err != nil {
+			return err
+		}
+	}
+	on := r.settings.Modules.On(modules.Cache)
+	switch {
+	case console && on:
+		r.lines = append(r.lines, "console and collector restarted: they use the cache")
+	case console:
+		r.lines = append(r.lines, "console and collector restarted: they no longer use the cache")
+	case on:
+		r.lines = append(r.lines, "collector restarted: it watches the cache")
+	default:
+		r.lines = append(r.lines, "collector restarted: it no longer watches the cache")
 	}
 	return nil
 }
