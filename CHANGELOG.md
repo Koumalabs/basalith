@@ -5,7 +5,9 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-No version has been published yet. This is what the repository contains.
+## [0.1.0] - 2026-12-06
+
+First public release.
 
 ### Added
 
