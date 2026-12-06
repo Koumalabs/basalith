@@ -164,3 +164,10 @@ CREATE TABLE IF NOT EXISTS metrics_cache (
     clients       integer NOT NULL DEFAULT 0,
     event         text NOT NULL DEFAULT ''
 );
+
+-- Creation date of each Valkey cache access. Valkey's ACL is the source of
+-- truth for which accesses exist; only the date lives here.
+CREATE TABLE IF NOT EXISTS cache_accesses (
+    name       text PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
