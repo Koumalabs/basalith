@@ -5,6 +5,12 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Installer**: an empty field shows its whole example (`db.example.com`,
+  `you@example.com`), dimmed. Only its first letter was shown, which looked
+  like a typed character.
+
 ## [0.1.0] - 2026-12-06
 
 First public release.

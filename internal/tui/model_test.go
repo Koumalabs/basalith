@@ -1946,3 +1946,17 @@ func TestProbe_LocalOnPrivateAddress(t *testing.T) {
 		next.(Model).prep.cancelProbe()
 	}
 }
+
+// An empty field shows its whole example, not only its first letter, which
+// looked like a typed character (textinput keeps one rune without a width).
+func TestInputs_EmptyFieldShowsWholePlaceholder(t *testing.T) {
+	m := newTest(t, testConfig(&fakeService{}, &testClock{}))
+	require.Contains(t, m.render(), "db.example.com")
+
+	m = press(t, m, "enter") // no domain: the IP field, filled with the detected address
+	m = press(t, m, "enter")
+	require.Contains(t, m.render(), "you@example.com")
+
+	m = typeText(t, m, "a")
+	require.NotContains(t, m.render(), "you@example.com")
+}
