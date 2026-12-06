@@ -23,6 +23,9 @@ type Lazy struct {
 	a  *Admin
 }
 
+// Lazy is the Admin of the cache accesses service.
+var _ cacheaccess.Admin = (*Lazy)(nil)
+
 // NewLazy returns a handle that dials Valkey as basalith-admin on its Unix
 // socket, on demand.
 func NewLazy(socket, password string) *Lazy {

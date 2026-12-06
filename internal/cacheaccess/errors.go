@@ -10,8 +10,26 @@ var (
 	// ErrNameReserved: Valkey or Basalith keeps this name for itself
 	// (default, or a name starting with basalith).
 	ErrNameReserved = errors.New("name reserved by the cache")
+	// ErrExists: a Valkey user has this name already (Create).
+	ErrExists = errors.New("a cache access has this name already")
 	// ErrNotFound: no Valkey user has this name.
 	ErrNotFound = errors.New("no such cache access")
+	// ErrCustom: the user has rules Basalith did not give it (made by hand,
+	// or a name outside the format): Basalith only deletes it. A new
+	// password would replace its rules.
+	ErrCustom = errors.New("this cache user has custom rules: it can only be deleted")
+	// ErrDeleting: the user is off, a delete that did not finish (Create,
+	// ResetPassword): delete it first.
+	ErrDeleting = errors.New("this cache access is being deleted: delete it again to finish")
+	// ErrUnavailable: Valkey did not answer, or another cache change holds
+	// the lock (503).
+	ErrUnavailable = errors.New("the cache is unavailable")
+	// ErrTimeout: a delete stopped at the time limit while deleting the
+	// keys (504). The access stays off: deleting it again resumes.
+	ErrTimeout = errors.New("the cache access delete took too long")
+	// ErrOff: the cache module is off (the API and the command line, when
+	// they have no Service).
+	ErrOff = errors.New("the cache module is off")
 	// ErrUserSet: Valkey took the new user or password (ACL SETUSER), then a
 	// follow-up step failed (ACL SAVE, CLIENT KILL). The new password is the
 	// one that works: the caller still returns it.
