@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"regexp"
@@ -870,6 +871,9 @@ func (f *fakeCache) record(s string) error {
 }
 
 func (f *fakeCache) SetUser(_ context.Context, name, pw string) error {
+	if err := ValidateCacheName(name); err != nil { // like cache.Admin
+		return err
+	}
 	if f.onSet != nil {
 		f.onSet(name)
 	}
@@ -886,6 +890,9 @@ func (f *fakeCache) SetUser(_ context.Context, name, pw string) error {
 }
 
 func (f *fakeCache) DeleteUser(_ context.Context, name string) error {
+	if err := ValidateCacheName(name); err != nil { // like cache.Admin
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.record("delete " + name); err != nil {
@@ -899,6 +906,9 @@ func (f *fakeCache) DeleteUser(_ context.Context, name string) error {
 }
 
 func (f *fakeCache) ResetPassword(_ context.Context, name, pw string) error {
+	if err := ValidateCacheName(name); err != nil { // like cache.Admin
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.record("reset " + name); err != nil {
@@ -983,7 +993,7 @@ func TestCreate_WithCache(t *testing.T) {
 	require.Len(t, pw, 32)
 	assert.NotEqual(t, cr.Password, pw, "its own password")
 	assert.Equal(t, CacheCredentials{User: "myapp", Password: pw, URL: "rediss://myapp:" + pw + "@vps-prod.exemple.fr:6380", KeyPrefix: "myapp:"}, *cr.Cache)
-	assert.Equal(t, []string{"set myapp"}, fc.calls)
+	assert.Equal(t, []string{"users", "set myapp"}, fc.calls, "no leftover user: nothing deleted")
 
 	// Without the option, no cache.
 	cr, err = e.Create(ctx, "other", CreateOptions{})
@@ -1128,7 +1138,7 @@ func TestAddCache_ClearsPendingDelete(t *testing.T) {
 	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
 	require.NoError(t, err)
 	require.NotNil(t, cr.Cache, cr.Warning)
-	assert.Equal(t, []string{"delete myapp", "set myapp"}, fc.calls[:2])
+	assert.Equal(t, []string{"users", "delete myapp", "set myapp"}, fc.calls[:3])
 	_, statErr := os.Stat(dir + "/myapp")
 	assert.True(t, os.IsNotExist(statErr))
 	_, err = e.List(ctx)
@@ -1217,4 +1227,65 @@ func TestList_CacheModuleOff(t *testing.T) {
 	list, err := e.List(ctx)
 	require.NoError(t, err)
 	assert.False(t, list[0].Cache || list[0].CacheUnknown)
+}
+
+// A database whose name Valkey keeps (basalith<x>, or default from before the
+// rule) never had a cache: its deletion touches neither Valkey nor the
+// markers, and gives no warning.
+func TestDelete_ReservedCacheNameNoMarker(t *testing.T) {
+	fc := newFakeCache()
+	dir := t.TempDir()
+	e, ctx := openCacheEngine(t, fc, dir)
+	_, err := e.Create(ctx, "basalithapp", CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, e.Delete(ctx, "basalithapp"))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no marker")
+	assert.NotContains(t, fc.calls, "delete basalithapp")
+}
+
+// A leftover Valkey user without a marker (ACL file kept by an uninstall):
+// a new database never inherits it. Create removes it (clients and keys)
+// before SetUser; AddCache on an existing database refuses it.
+func TestCreate_LeftoverCacheUserRemovedFirst(t *testing.T) {
+	fc := newFakeCache()
+	e, ctx := openCacheEngine(t, fc, t.TempDir())
+	fc.set(func(f *fakeCache) { f.users["myapp"] = "old-password" })
+
+	cr, err := e.Create(ctx, "myapp", CreateOptions{Cache: true})
+	require.NoError(t, err)
+	require.NotNil(t, cr.Cache, cr.Warning)
+	assert.Equal(t, []string{"users", "delete myapp", "set myapp"}, fc.calls)
+	assert.NotEqual(t, "old-password", fc.users["myapp"])
+
+	_, err = e.Create(ctx, "other", CreateOptions{})
+	require.NoError(t, err)
+	fc.set(func(f *fakeCache) { f.users["other"] = "old-password"; f.calls = nil })
+	_, err = e.AddCache(ctx, "other")
+	require.ErrorIs(t, err, ErrCacheExists)
+	assert.Equal(t, []string{"users"}, fc.calls, "never reset silently")
+}
+
+// Only a failure to reach Valkey is an outage: a reply error, a refused name
+// or a caller gone leave the state as it was (no log line, no retry pass).
+func TestCacheDo_OnlyTransportIsOutage(t *testing.T) {
+	e := &Engine{settings: Settings{Cache: newFakeCache()}, log: slog.New(slog.DiscardHandler)}
+	ctx := context.Background()
+	for _, err := range []error{
+		fmt.Errorf("%w: ERR Error saving ACL file", ErrCacheReplied),
+		ValidateCacheName("default"),
+	} {
+		got := e.cacheDo(ctx, "step", func(context.Context, CacheAdmin) error { return err })
+		require.Error(t, got)
+		assert.Equal(t, OutageNone, e.cacheOutage().Observe(true), "not taken for an outage: %v", err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	got := e.cacheDo(gone, "step", func(ctx context.Context, _ CacheAdmin) error { return ctx.Err() })
+	require.ErrorIs(t, got, context.Canceled)
+	assert.Equal(t, OutageNone, e.cacheOutage().Observe(true), "a caller gone is not an outage")
+
+	_ = e.cacheDo(ctx, "step", func(context.Context, CacheAdmin) error { return errors.New("dial unix: connection refused") })
+	assert.Equal(t, OutageUp, e.cacheOutage().Observe(true), "a transport failure is")
 }

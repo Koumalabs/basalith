@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/valkey-io/valkey-go"
@@ -58,19 +59,20 @@ func (l *Lazy) call(ctx context.Context, fn func(a *Admin) error) error {
 		l.a = a
 	}
 	err := fn(l.a)
-	if err != nil && !keepsConnection(err) {
+	var verr *valkey.ValkeyError
+	switch {
+	case err == nil, errors.Is(err, engine.ErrInvalidName):
+		// refused before any call: the connection is fine
+	case errors.As(err, &verr):
+		// Valkey answered: the connection is fine, and the engine must not
+		// take this for an outage.
+		err = fmt.Errorf("%w: %w", engine.ErrCacheReplied, err)
+	default:
+		// network, timeout: the connection may be broken
 		l.a.Close()
 		l.a = nil
 	}
 	return err
-}
-
-// keepsConnection: Valkey answered (a reply error), or the name was refused
-// before any call; anything else (network, timeout) may have left the
-// connection broken.
-func keepsConnection(err error) bool {
-	var verr *valkey.ValkeyError
-	return errors.As(err, &verr) || errors.Is(err, engine.ErrInvalidName)
 }
 
 func (l *Lazy) SetUser(ctx context.Context, name, password string) error {

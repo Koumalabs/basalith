@@ -55,15 +55,30 @@ func (e *Engine) cacheOutage() *OutageLog {
 	return e.cache.outage
 }
 
+// ErrCacheReplied marks a failure where Valkey answered with an error reply
+// (the CacheAdmin wraps it): Valkey is up, this is not an outage.
+var ErrCacheReplied = errors.New("Valkey refused the request")
+
 // cacheDo runs one call to Valkey, bounded by cacheTimeout, and records
 // whether Valkey answered. Every failure becomes ErrCacheUnavailable, its text
 // scrubbed of secrets (the passwords the call carries).
 func (e *Engine) cacheDo(ctx context.Context, step string, fn func(ctx context.Context, c CacheAdmin) error, secrets ...string) error {
-	cctx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	return e.cacheCall(ctx, cacheTimeout, step, fn, secrets...)
+}
+
+// cacheCall is cacheDo with its own bound. Only a failure to reach Valkey
+// (network, timeout) counts as an outage: a reply error or a refused name
+// means Valkey answered, and a caller gone (its context done) says nothing
+// of Valkey.
+func (e *Engine) cacheCall(ctx context.Context, timeout time.Duration, step string, fn func(ctx context.Context, c CacheAdmin) error, secrets ...string) error {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := fn(cctx, e.settings.Cache)
-	// A refused name never reached Valkey: it says nothing of an outage.
-	switch e.cacheOutage().Observe(err == nil || errors.Is(err, ErrInvalidName)) {
+	answered := err == nil || errors.Is(err, ErrInvalidName) || errors.Is(err, ErrCacheReplied)
+	if ctx.Err() != nil && !answered {
+		return fmt.Errorf("%s: %w", step, ctx.Err())
+	}
+	switch e.cacheOutage().Observe(answered) {
 	case OutageDown:
 		e.log.Warn("cache unreachable", "step", step, "cause", cacheCause(err))
 	case OutageStill:
@@ -156,18 +171,19 @@ func (e *Engine) AddCache(ctx context.Context, name string) (CacheCredentials, e
 	if users[name] {
 		return CacheCredentials{}, wrap(ErrCacheExists)
 	}
-	cc, err := e.addCacheLocked(opCtx, name)
+	cc, err := e.addCacheLocked(opCtx, name, false)
 	if err != nil {
 		return CacheCredentials{}, wrap(err)
 	}
 	return cc, nil
 }
 
-// addCacheLocked creates the cache user of name, the projects lock held. The
-// cache of a deleted database of the same name still pending goes first: its
-// keys must not reach the new one.
-func (e *Engine) addCacheLocked(ctx context.Context, name string) (CacheCredentials, error) {
-	if e.hasPendingDelete(name) {
+// addCacheLocked creates the cache user of name, the projects lock held. A
+// leftover user of the same name (a deleted database still pending, or
+// leftover set by the caller) goes first: DeleteUser closes its clients and
+// unlinks its keys, which must not reach the new cache.
+func (e *Engine) addCacheLocked(ctx context.Context, name string, leftover bool) (CacheCredentials, error) {
+	if leftover || e.hasPendingDelete(name) {
 		if err := e.cacheDo(ctx, "remove the cache of the deleted database", func(ctx context.Context, c CacheAdmin) error {
 			return c.DeleteUser(ctx, name)
 		}); err != nil {
@@ -264,8 +280,23 @@ func (e *Engine) ResetCachePassword(ctx context.Context, name string) (CacheCred
 // createCache: the cache step of Create, once the database exists. A failure
 // is a warning, never an error: the database and its password are what
 // matter, and the cache can be added afterwards.
+//
+// A brand-new database never owns a cache user: one that exists already is a
+// leftover (ACL file kept by an uninstall, lost marker). It is removed first,
+// with its keys and its clients, never taken over by SetUser.
 func (e *Engine) createCache(ctx context.Context, name string, creds *Credentials) {
-	cc, err := e.addCacheLocked(ctx, name)
+	var users map[string]bool
+	err := e.cacheDo(ctx, "list the cache users", func(ctx context.Context, c CacheAdmin) (err error) {
+		users, err = c.Users(ctx)
+		return err
+	})
+	var cc CacheCredentials
+	if err == nil {
+		if users[name] {
+			e.log.Warn("leftover cache user removed before the new cache", "project", name, "step", "create_cache")
+		}
+		cc, err = e.addCacheLocked(ctx, name, users[name])
+	}
 	if err != nil {
 		e.log.Warn("database created without its cache", "project", name, "step", "create_cache", "cause", cacheCause(err))
 		creds.Warning = fmt.Sprintf("The database is created, but its cache could not be added (Valkey did not answer). Add it from the console, or with sudo basalith project cache add %s.", name)
@@ -277,7 +308,13 @@ func (e *Engine) createCache(ctx context.Context, name string, creds *Credential
 // deleteCache: the cache step of Delete, once the database is gone. The
 // marker is written first: if Valkey does not answer, or the process stops
 // halfway, the next contact with Valkey finishes the job.
+//
+// A database whose name Valkey keeps (default, created before the rule, or
+// basalith<x>) never had a cache: nothing to remove, no marker.
 func (e *Engine) deleteCache(ctx context.Context, name string) error {
+	if ValidateCacheName(name) != nil {
+		return nil
+	}
 	markErr := e.markPendingDelete(name)
 	if err := e.cacheDo(ctx, "remove the cache user", func(ctx context.Context, c CacheAdmin) error {
 		return c.DeleteUser(ctx, name)
@@ -389,9 +426,7 @@ func (e *Engine) cacheFlags(ctx context.Context) (users map[string]bool, known b
 	if e.settings.Cache == nil {
 		return nil, true
 	}
-	ctx, cancel := context.WithTimeout(ctx, listCacheTimeout)
-	defer cancel()
-	err := e.cacheDo(ctx, "list the cache users", func(ctx context.Context, c CacheAdmin) (err error) {
+	err := e.cacheCall(ctx, listCacheTimeout, "list the cache users", func(ctx context.Context, c CacheAdmin) (err error) {
 		users, err = c.Users(ctx)
 		return err
 	})
