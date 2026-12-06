@@ -68,6 +68,7 @@ Alerts only make outgoing HTTPS requests to Telegram and Discord: no port is ope
 - Less than 10% free disk space on `/var/lib`.
 - A service that is stopped or restarting in a loop: Postgres, the pooler, and the console if its module is on.
 - An update that rolled back.
+- With the `cache` module: many failed logins on the cache, a cache that stays full, a Lua script that blocked it, or Valkey restarted because of one. See [The cache alerts](/docs/troubleshooting/after-installation/#the-cache-alerts).
 - Memory above 90% for more than 10 minutes.
 - Automatic updates that need you (for example an update that was blocked, or a restart that has been pending for more than 24 hours): see [Updates](/docs/guides/updates/).
 

@@ -48,6 +48,30 @@ First public release.
   demo project has its own Postgres (PGlite) in which the Tables, Structure
   and SQL pages run, under the project's role as on a real server. Changes are
   lost on reload. Nothing of the demo is in the console Basalith ships.
+- **Valkey cache** (opt-in `cache` module, **off by default**, also on
+  upgrade: an update never opens a public port you did not ask for). Turn it on
+  with `sudo basalith module enable cache` (or `install --with cache`), and
+  open port 6380 at your hosting provider. One `basalith-valkey` container
+  (official image pinned by digest, TLS only, no plain port) serves every
+  database; a database that asks for a cache gets a Valkey user that sees only
+  the keys starting with `<name>:`, with a random 32-character password shown
+  once. `REDIS_URL` is `rediss://<name>:<password>@<host>:6380`. Add, remove or
+  reset a cache at creation, in the database settings, or with
+  `basalith project create --cache` and `basalith project cache
+  add|remove|reset-password`. The Connect panel gives `ioredis` and
+  `rate-limiter-flexible` code; without a domain it gives `REDIS_CA` (never
+  `rejectUnauthorized: false`). Memory is shared (`allkeys-lru`, 10% of the RAM
+  by default, `BASALITH_CACHE_MAXMEMORY`); nothing is written to disk, so the
+  cache is emptied when Valkey restarts or is updated. No Edge runtime, no
+  client-side caching, no `INFO`, `KEYS`, `SCAN` or pub/sub for database users.
+  A Lua script that blocks for more than 1 second is stopped, and Valkey
+  restarts empty if the script had already written. No IP banning for the
+  cache; the nftables firewall limits new connections per IP address (30 per
+  second, burst of 60), and alerts cover failed logins, a full cache, a stopped
+  script and a restart. `doctor`, `status`, the Server page, the demo and the
+  uninstall cover it. Guide: "Add a Valkey cache". Turning the cache off is
+  only done with `sudo basalith module disable cache` (typed confirmation
+  `remove cache`); `install` refuses it.
 
 ### Changed
 
@@ -470,6 +494,12 @@ that quote a renamed command, flag, path or unit.
 - Database health: a database that has never been measured shows "No reading yet" instead of a "Last reading ... ago" borrowed from the server.
 
 ### Good to know
+
+- **Going back to v0.1.0 with the cache on** (`upgrade` to an older binary, or
+  an older binary installed over a server that has the cache) leaves the
+  `basalith-valkey` container running and its port open: v0.1.0 does not know
+  the cache module. Remove it with `docker rm -f basalith-valkey`, or turn the
+  module off first (`sudo basalith module disable cache`) before going back.
 
 - **Going back to an earlier version of Basalith** puts the pool's default
   values (10, 5, transaction, 1,000, 100) back at the next reconciliation;

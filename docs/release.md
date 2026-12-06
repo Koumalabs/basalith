@@ -270,8 +270,10 @@ signed `release.json`. The sequence:
    `internal/pgsetup/container.go`, `deploy/dev/compose.yaml` and the Go files
    that quote the image. For PgBouncer, a request `image-watch/pgbouncer-…`
    updates the Alpine image (digest) and the exact package version in
-   `deploy/pgbouncer/Dockerfile` (`pgbouncer=1.24.x-rN`, always on 1.24). Only
-   one request is open at a time per image; a branch already pushed is not
+   `deploy/pgbouncer/Dockerfile` (`pgbouncer=1.24.x-rN`, always on 1.24). For
+   Valkey, a request `image-watch/valkey-…` updates the digest of the pinned
+   `valkey/valkey` tag in `internal/cachesetup/image.go` (the tag itself is
+   moved by hand). Only one request is open at a time per image; a branch already pushed is not
    redone (delete it to run again). The CI is started by the same workflow on
    the branch (a request opened by GitHub Actions does not trigger the other
    workflows) and its result is written as a comment on the request. The

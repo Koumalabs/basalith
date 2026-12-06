@@ -125,6 +125,60 @@ The console shows this message (code `pooler_unavailable`, status 503).
 
 **What to do.** Try again once `install` is finished. If it lasts, `sudo basalith doctor` tells you why (`sudo docker ps`).
 
+### Cache
+
+With the `cache` module on, `sudo basalith doctor` has a `Cache` line. It makes a TLS handshake with Valkey on the public address, like an app would, looks for a Valkey that listens without TLS, and asks Valkey through its admin socket whether it is safe (the `default` user off, `basalith-admin` present, memory limited). When everything is right, it reads for example `Valkey 9 on port 6380 · default user off, memory limited, no port in clear`.
+
+#### Valkey answers without TLS
+
+```text
+doctor: Cache · Valkey answers without TLS on <address>:6380
+Action: Run sudo basalith install again: it rewrites /etc/basalith/valkey/valkey.conf (tls-port 6380) and restarts Valkey.
+doctor: Cache · Valkey listens without TLS on <address>
+Action: Run sudo basalith install again: it rewrites /etc/basalith/valkey/valkey.conf (port 0) and restarts Valkey.
+```
+
+**Why.** The cache port answers in clear, or Valkey listens on a plain port. The configuration was edited by hand, or the container was recreated with other options. Nothing should ever be readable without TLS.
+
+**What to do.** Run `sudo basalith install` again, as the action says. It rewrites the configuration and restarts Valkey.
+
+#### The TLS handshake with the cache fails
+
+```text
+doctor: Cache · cannot connect to <address>:6380: …
+Action: Check that port 6380 is open at your host and that Valkey is running (sudo docker ps).
+doctor: Cache · TLS handshake with <address>:6380 refused: …
+Action: If the certificate is the cause, run sudo basalith cert renew --force; otherwise look at sudo docker logs --tail 50 basalith-valkey.
+doctor: Cache · certificate unreadable in /etc/basalith/tls/fullchain.pem
+```
+
+**Why.** The first line: nothing answers on the cache port (Valkey is stopped, the firewall of your host blocks the port, or the address is wrong). The second: Valkey answers but the certificate it serves is refused (expired, or not valid for the domain). The third: the certificate file on the server cannot be read or parsed.
+
+**What to do.** Follow the action. For a stopped container, `sudo docker logs basalith-valkey` gives the cause; an alert also tells you when the service stops.
+
+#### Valkey serves another certificate
+
+```text
+doctor: Cache · Valkey serves another certificate than /etc/basalith/tls/fullchain.pem
+Action: Run sudo basalith cert reload: Valkey reads the certificate again.
+```
+
+**Why.** Without a domain, doctor compares the certificate Valkey serves with the one on disk. They differ: the certificate changed on disk and Valkey did not read it again.
+
+**What to do.** Run `sudo basalith cert reload`. In applications, update `REDIS_CA` if the certificate is self-signed and has changed.
+
+#### Valkey is not safe, or cannot be checked
+
+```text
+doctor: Cache · Valkey maxmemory is 0: the cache could use all the server's memory
+doctor: Cache · cannot check Valkey through its admin socket: …
+Action: Look at sudo docker logs --tail 50 basalith-valkey, then run sudo basalith install again.
+```
+
+**Why.** The first line: no memory limit, so the cache could take the RAM Postgres needs. Another message names the unsafe point (the `default` user is on, `basalith-admin` is missing). The second: the admin socket (`/run/basalith/valkey/valkey.sock`) does not answer or refuses the password.
+
+**What to do.** Run `sudo basalith install` again: it puts the limit, the `default` user and `basalith-admin` back, and keeps the cache users. If the socket does not answer, read the container's log first.
+
 ## Settings and modules
 
 ### basalith.conf is invalid
@@ -709,6 +763,19 @@ No channel left: disable the module (sudo basalith module disable alerts) or set
 
 **What to do.** Disable the module, or set up a channel.
 
+### The cache alerts
+
+With the `cache` module and the `alerts` module on, four alerts watch the cache. They arrive like the others (see [Alerts](/docs/guides/alerts/)).
+
+| Alert | Message | What to do |
+|---|---|---|
+| Failed logins | `N failed logins on the cache in 10 minutes (more than 100): someone is trying passwords, or an app uses an old one` | Compare the `REDIS_URL` of your apps with the console: a reset password stops the old one at once. If no app of yours is failing, close the cache port at your hosting provider to the addresses that do not need it. The passwords are 32 random characters: guessing one is hopeless. |
+| Cache full | `more than 95% of the cache memory used for 30 minutes, and keys keep being evicted` | Rate limiting is only best effort while the cache is full. Raise `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again; or shorten the lifetime of the keys of the database that fills it. |
+| Script stopped | `a Lua script ran for more than 1 second and blocked the cache of every database; Basalith stopped it (SCRIPT KILL)` | Find the app whose Lua script (`EVAL`) loops and fix it. Nothing was lost. |
+| Valkey restarted | `a Lua script that had already written blocked the cache of every database; Basalith restarted Valkey and the cache is empty since` | Same fix. A script that already wrote cannot be stopped, so Basalith restarts Valkey (`SHUTDOWN NOSAVE`); Docker starts it again and the cache is empty. |
+
+A stopped or restarting `basalith-valkey` container raises the usual "service" alert.
+
 ### The provided certificate is not reloaded
 
 After a renewal on your side (certbot, for example), PgBouncer still serves the old certificate until Basalith has reloaded the new one. See [Reloading the certificate after each renewal](/docs/guides/alongside-other-services/#reloading-the-certificate-after-each-renewal).
@@ -794,6 +861,77 @@ Interrupted: the served certificate may not have been reloaded; run "sudo basali
 **Why.** `cert reload` was stopped (Ctrl+C, or a stop signal from systemd or certbot) while it waited for the lock or during the reload.
 
 **What to do.** Run it again.
+
+### The cache of a database
+
+These messages come from the console, from `sudo basalith project cache add|remove|reset-password <name>` and from `sudo basalith project create <name> --cache`.
+
+#### The cache module is off
+
+```text
+The cache module is off. Turn it on first: sudo basalith module enable cache
+```
+
+**Why.** You asked for a cache while the module is off. Nothing was created.
+
+**What to do.** Run the command, open the cache port at your hosting provider, then try again. See [Add a Valkey cache](/docs/guides/valkey-cache/).
+
+#### A name that cannot have a cache
+
+```text
+<name> cannot have a cache: the name default and the names starting with basalith are reserved for Valkey.
+```
+
+**Why.** These names would collide with Valkey's own users. A database that already had one of these names keeps its Postgres database, but cannot have a cache.
+
+**What to do.** Use another name for new databases. For an existing one, there is no cache.
+
+#### The cache already exists, or does not exist
+
+```text
+Database <name> already has a cache.
+Database <name> has no cache.
+```
+
+**Why.** You added a cache that is already there, or removed or reset one that is not.
+
+**What to do.** Nothing: the state is what you want, or `project list` shows which databases have a cache.
+
+#### The cache did not answer
+
+```text
+The cache did not answer: try again in a few seconds. If it lasts, run "sudo basalith doctor".
+```
+
+**Why.** Valkey is stopped, restarting, or was refused its admin socket. No password appears in this message or in the logs.
+
+**What to do.** Wait a few seconds and try again. Then `sudo basalith doctor` (the `Cache` line) and `sudo docker logs basalith-valkey`.
+
+#### The database was created without its cache
+
+```text
+Database <name> created, but its cache could not be added: …
+```
+
+**Why.** The database exists, but Valkey did not answer while the cache user was created. A failed cache never undoes the database.
+
+**What to do.** In the console, click **Retry** on the creation page, or run `sudo basalith project cache add <name>`.
+
+#### The database is deleted, but its cache is not removed yet
+
+```text
+The database is deleted, but its cache could not be removed yet (Valkey did not answer): Basalith removes it as soon as Valkey answers again.
+```
+
+**Why.** Valkey was down when you deleted the database. Basalith noted the cache to remove, and removes the user and its keys at the next time Valkey answers.
+
+**What to do.** Nothing. If the message adds that the retry could not be noted in the pending folder, the cache user and its keys stay in Valkey until you remove them by hand. Delete the user (its keys stay until they expire, are evicted or Valkey restarts):
+
+```sh
+sudo docker exec basalith-valkey valkey-cli -s /run/basalith/valkey/valkey.sock --user basalith-admin --askpass ACL DELUSER <name>
+```
+
+The admin password is `BASALITH_VALKEY_ADMIN_PASSWORD` in `/etc/basalith/basalith.conf`. Then run `ACL SAVE` the same way.
 
 ## After the installation
 

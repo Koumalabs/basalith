@@ -720,3 +720,82 @@ kept: another container uses it`.)
 
 The "to redo" lines of points 1 and 2 of the first pass (D2 and D5 with `e8bb62b`
 and `ccd50e8`) are redone in point 1 above.
+
+## Cache module: manual checklist (Valkey)
+
+**Not run yet.** This is the list to follow on a real Linux server (a disposable
+VM) before the cache ships. Write the date, the commit and the result of each
+line when you run it. Use the doc example names (`vps-prod.exemple.fr`,
+`203.0.113.0/24`) in anything you copy out of here. Never paste a cache
+password into this file.
+
+### Enable
+
+1. On a server where the module is off (a fresh install, then an `upgrade`
+   of an existing server): `sudo basalith module list` shows `cache` off, port
+   6380 is not listening (`ss -ltn`), no `basalith-valkey` container.
+2. `sudo basalith module enable cache`: the container `basalith-valkey` runs,
+   `ss -ltnp` shows `valkey-server` only on 6380, no plain port 6379.
+3. The installer shows `nc -vz <address> 6380` and waits; open the port at the
+   hosting provider, run the command from a laptop: the connection succeeds.
+4. `sudo basalith doctor`: the `Cache` line is green.
+5. With nftables, `sudo nft list ruleset` has the per-IP new-connection limit
+   (30 per second, burst 60) on 6380, IPv4 and IPv6. With UFW, only the allow
+   rule, and the installer says there is no limit.
+
+### Connect from a laptop
+
+6. Create a cache: **New database**, tick **Add a Valkey cache** (or
+   `sudo basalith project cache add myapp`). The password is shown once.
+7. `redis-cli --tls -u "rediss://myapp:<password>@<address>:6380" PING` answers
+   `PONG` (add `--cacert <file>` with the certificate from the Connect panel
+   when the server has no domain).
+8. `SET myapp:a 1`, `GET myapp:a`, `INCR myapp:n`, `EXPIRE myapp:n 60`: all
+   work.
+9. Refused with `NOPERM`: `SET other:a 1` (another prefix), `KEYS *`, `SCAN 0`,
+   `FLUSHDB`, `FLUSHALL`, `INFO`, `DBSIZE`, `SELECT 1`, `PUBLISH c m`.
+10. `CLIENT TRACKING ON BCAST` is refused (`NOPERM`).
+11. `EVAL "return redis.call('get','other:a')" 0` is refused (`NOPERM`).
+12. A Lua `while true do end` through `EVAL` is killed after about 1 second
+    (`EVAL "while true do end" 0` returns an error, other databases keep
+    answering), and the alert `Script stopped` arrives within a few minutes.
+13. With an ioredis app (`keyPrefix`, `enableReadyCheck: false`) and
+    `rate-limiter-flexible`: no warning on connection, the 6th `consume` of 5
+    points is rejected, the keys are under `myapp:rl:`.
+14. Without a domain: the same app without `REDIS_CA` fails with a certificate
+    error; with `tls: { ca: process.env.REDIS_CA }` it works.
+
+### Console
+
+15. The unix socket `/run/basalith/valkey/valkey.sock` is reachable by the
+    console on a real Linux host: the Server page shows the `Cache (Valkey)`
+    service, the memory used out of the limit, the clients and the evicted keys;
+    the database list shows the cache icon.
+16. With the module off, the creation page and the settings explain the
+    command to run (`sudo basalith module enable cache`) and do not offer the
+    cache.
+17. Regenerate the cache password: the old one stops working at once (clients
+    cut), the new one works. The Postgres password is unchanged.
+18. Remove the cache of a database: its keys are gone, a second database's
+    keys are untouched, the database stays.
+19. Delete a database that has a cache: its cache is removed too.
+
+### Operations
+
+20. `sudo basalith cert renew --force` (or a domain change): Valkey serves the
+    new certificate without restart, `doctor` stays green.
+21. Fill the memory (`SET` large values in a loop): keys are evicted, the Server
+    page shows the evictions; after 30 minutes full, the `Cache full` alert.
+22. Failed logins above 100 in 10 minutes: the `Failed logins` alert.
+23. `sudo docker restart basalith-valkey`: users and passwords survive, the
+    cache is empty, apps reconnect.
+24. `sudo basalith install --without cache` and `sudo basalith upgrade` with the
+    module hand-edited off: both refuse, nothing changes.
+
+### Disable
+
+25. `sudo basalith module disable cache`: asks for `remove cache`; the container,
+    the cache users, the port rule and the limit rule are gone; the databases
+    and their data are untouched; the apps' `REDIS_URL` fails.
+26. `sudo basalith uninstall`: no `basalith-valkey` container, image, user, or
+    `/etc/basalith/valkey` and `/var/lib/basalith/valkey-acl` left.

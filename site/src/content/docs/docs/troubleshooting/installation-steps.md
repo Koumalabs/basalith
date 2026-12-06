@@ -796,3 +796,93 @@ Action: Write a size in bytes in BASALITH_CACHE_MAXMEMORY in /etc/basalith/basal
 **Why.** Without `BASALITH_CACHE_MAXMEMORY`, the memory of the cache is a tenth of the RAM (64 MiB at least), and the RAM could not be read.
 
 **What to do.** Write a size in bytes in `BASALITH_CACHE_MAXMEMORY`, as the action says, then run the installation again. The log gives the exact error.
+
+### The Valkey image cannot be downloaded
+
+```text
+Message: The Valkey image could not be downloaded.
+Action: Check that the server reaches the Docker registry (sudo docker pull valkey/valkey:…@sha256:…), then run sudo basalith install again.
+```
+
+**Why.** The server does not reach Docker Hub (network, DNS, registry limit).
+
+**What to do.** Run the `docker pull` command the action shows, fix what it reports, then run the installation again.
+
+### The system accounts are missing or wrong
+
+```text
+Message: The system account basalith-valkey or the groups basalith and basalith-pgbouncer cannot be found: …
+Message: Valkey would run as root: the IDs of basalith-valkey and of the groups basalith and basalith-pgbouncer must be strictly positive.
+Action: Run "id basalith-valkey" and "getent group basalith basalith-pgbouncer" …, then run sudo basalith install again.
+```
+
+**Why.** Valkey runs as `basalith-valkey`, never as root, and reads the TLS key through the `basalith-pgbouncer` group. One of these accounts is missing or has the ID 0.
+
+**What to do.** Look at the accounts with the commands the action shows, fix the one that is wrong, and run the installation again, which creates the missing ones.
+
+### The ACL file is not a regular file
+
+```text
+Message: /var/lib/basalith/valkey-acl/users.acl is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.
+Action: Look at what put it there (ls -l /var/lib/basalith/valkey-acl/users.acl), remove it (sudo rm /var/lib/basalith/valkey-acl/users.acl), then run sudo basalith install again, which recreates it.
+```
+
+**Why.** The file that holds the cache users (password hashes only) was replaced by a link or a special file. Basalith never follows it.
+
+**What to do.** Follow the action. Removing the file loses the cache users: the console can create them again, with new passwords.
+
+### Valkey does not start
+
+```text
+Message: The container did not start: the disk is full.
+Message: Port 6380 is already used by another program.
+Message: Valkey could not read the TLS certificate or its key.
+Message: Valkey does not have permission on its configuration, its ACL file or its socket folder.
+Message: The container did not start or does not answer.
+Action: …, or Run "sudo docker logs basalith-valkey" to see the cause.
+```
+
+**Why.** Docker started the container, but Valkey stopped or does not answer on its admin socket within 30 seconds. The message names the likeliest cause, read from the container's last log lines.
+
+**What to do.**
+
+- **Disk full**: free some space, for example `sudo journalctl --vacuum-size=200M`.
+- **Port used**: `sudo ss -ltnp | grep :6380` finds the program. Stop it, or choose another `BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`.
+- **Certificate**: check that `/etc/basalith/tls/fullchain.pem` and `privkey.pem` exist and that the `basalith-pgbouncer` group can read them.
+- **Permission**: check the permissions of `/etc/basalith/valkey`, `/var/lib/basalith/valkey-acl` (0700, owner `basalith-valkey`) and `/run/basalith/valkey`.
+- **Other**: read `sudo docker logs basalith-valkey`, then run the installation again.
+
+### Valkey refuses the admin password
+
+```text
+Message: Valkey refuses the password of basalith-admin: the ACL file holds another one.
+Action: Put back the old BASALITH_VALKEY_ADMIN_PASSWORD in /etc/basalith/basalith.conf, or, if the cache may be emptied, delete /var/lib/basalith/valkey-acl/users.acl and run sudo basalith install again.
+```
+
+**Why.** `basalith.conf` and the ACL file no longer match (one of them was restored from an older copy, or edited).
+
+**What to do.** Restore the matching password. If you can lose the cache users, delete the ACL file: the installation recreates it with the password in `basalith.conf`, and each database's cache must be added again.
+
+### Valkey is not safe to share
+
+```text
+Message: The Valkey ACL file is not safe (…) and could not be repaired: …
+Message: Valkey is running but is not safe to share: …
+Message: Valkey runs but its setting <name> cannot be read: …
+Action: Check /etc/basalith/valkey/valkey.conf and /var/lib/basalith/valkey-acl/users.acl, run "sudo docker logs basalith-valkey", then run sudo basalith install again.
+```
+
+**Why.** After start, Basalith checks through the admin socket that the `default` user is off, `basalith-admin` exists, the memory is limited and no plain port listens. It repairs the ACL file once; if the check still fails, it stops rather than leave a cache open.
+
+**What to do.** Follow the action. The message never contains a password.
+
+### The disk is full
+
+```text
+Message: Valkey could not be configured: the disk is full.
+Action: Free some space, for example: sudo journalctl --vacuum-size=200M
+```
+
+**Why.** The configuration or the ACL file could not be written.
+
+**What to do.** Free some space, then run the installation again.

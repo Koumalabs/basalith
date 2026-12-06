@@ -1,7 +1,7 @@
 name: image-watch
 
-# Every day: compares the pinned images (Postgres, and Alpine with PgBouncer)
-# to their latest version, and opens a pull request when one has changed
+# Every day: compares the pinned images (Postgres, Alpine with PgBouncer, and
+# Valkey) to their latest version, and opens a pull request when one has changed
 # (deploy/release/image-watch.sh). Nothing else: no version, no tag, no
 # release, no secret other than GITHUB_TOKEN. The maintainer reviews and
 # merges, then publishes (docs/release.md).
@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Two independent jobs: the failure of one does not stop the other.
+  # Three independent jobs: the failure of one does not stop the other.
   watch-postgres:
     runs-on: ubuntu-latest
     # Only from the default branch: the pull requests start from it.
@@ -86,10 +86,40 @@ jobs:
     with:
       ref: ${{ needs.watch-pgbouncer.outputs.branch }}
 
+  watch-valkey:
+    runs-on: ubuntu-latest
+    # Only from the default branch: the pull requests start from it.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      branch: ${{ steps.watch.outputs.valkey }}
+    steps:
+      # actions/checkout v7.0.1: the token stays, git push uses it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+
+      - id: watch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_WATCH_BASE: ${{ github.event.repository.default_branch }}
+        run: deploy/release/image-watch.sh valkey
+
+  ci-valkey:
+    needs: watch-valkey
+    if: needs.watch-valkey.outputs.branch != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.watch-valkey.outputs.branch }}
+
   # The CI result, as a comment on each opened pull request.
   result:
-    needs: [watch-postgres, watch-pgbouncer, ci-postgres, ci-pgbouncer]
-    if: always() && (needs.watch-postgres.outputs.branch != '' || needs.watch-pgbouncer.outputs.branch != '')
+    needs: [watch-postgres, watch-pgbouncer, watch-valkey, ci-postgres, ci-pgbouncer, ci-valkey]
+    if: always() && (needs.watch-postgres.outputs.branch != '' || needs.watch-pgbouncer.outputs.branch != '' || needs.watch-valkey.outputs.branch != '')
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -101,8 +131,10 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH_POSTGRES: ${{ needs.watch-postgres.outputs.branch }}
           BRANCH_PGBOUNCER: ${{ needs.watch-pgbouncer.outputs.branch }}
+          BRANCH_VALKEY: ${{ needs.watch-valkey.outputs.branch }}
           RESULT_POSTGRES: ${{ needs.ci-postgres.result }}
           RESULT_PGBOUNCER: ${{ needs.ci-pgbouncer.result }}
+          RESULT_VALKEY: ${{ needs.ci-valkey.result }}
         run: |
           set -eu
           comment() {
@@ -118,3 +150,4 @@ jobs:
           }
           comment "$BRANCH_POSTGRES" "$RESULT_POSTGRES"
           comment "$BRANCH_PGBOUNCER" "$RESULT_PGBOUNCER"
+          comment "$BRANCH_VALKEY" "$RESULT_VALKEY"
