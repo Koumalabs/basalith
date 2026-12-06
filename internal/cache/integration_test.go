@@ -26,8 +26,8 @@ import (
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/basalith/basalith/internal/cache"
+	"github.com/basalith/basalith/internal/cacheaccess"
 	"github.com/basalith/basalith/internal/cachesetup"
-	"github.com/basalith/basalith/internal/engine"
 )
 
 const adminPwIT = "valkey-admin-test-password"
@@ -641,7 +641,7 @@ func TestWatchdog_ShutdownOnClosedConnection(t *testing.T) {
 }
 
 // Once ACL SETUSER went through, a failure after it says so
-// (engine.ErrCacheUserSet): the new password works already.
+// (cacheaccess.ErrUserSet): the new password works already.
 func TestSetUser_PartialSaysUserSet(t *testing.T) {
 	v := startValkey(t)
 	a := v.admin(t)
@@ -650,10 +650,10 @@ func TestSetUser_PartialSaysUserSet(t *testing.T) {
 	cache.FailAfterSetUser(t, errors.New("ERR Error saving ACL file"))
 
 	err := a.ResetPassword(ctx, "myapp", "new-pw")
-	require.ErrorIs(t, err, engine.ErrCacheUserSet)
+	require.ErrorIs(t, err, cacheaccess.ErrUserSet)
 	c, err := v.client(t, "myapp", "new-pw")
 	require.NoError(t, err)
 	require.NoError(t, do(ctx, c, "SET", "myapp:k", "v").Error(), "the new password works")
 
-	require.ErrorIs(t, a.SetUser(ctx, "other", "pw"), engine.ErrCacheUserSet)
+	require.ErrorIs(t, a.SetUser(ctx, "other", "pw"), cacheaccess.ErrUserSet)
 }

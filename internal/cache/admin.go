@@ -10,7 +10,7 @@ import (
 
 	"github.com/valkey-io/valkey-go"
 
-	"github.com/basalith/basalith/internal/engine"
+	"github.com/basalith/basalith/internal/cacheaccess"
 )
 
 // Admin is a connection to Valkey as basalith-admin.
@@ -64,9 +64,9 @@ func (a *Admin) do(ctx context.Context, args ...string) valkey.ValkeyResult {
 
 // SetUser creates or replaces the cache user of a database with the rule of
 // ProjectRule and this password, then saves the ACL file. A failure after
-// ACL SETUSER went through wraps engine.ErrCacheUserSet.
+// ACL SETUSER went through wraps cacheaccess.ErrUserSet.
 func (a *Admin) SetUser(ctx context.Context, name, password string) error {
-	if err := engine.ValidateCacheName(name); err != nil {
+	if err := cacheaccess.ValidateName(name); err != nil {
 		return err
 	}
 	args := append([]string{"ACL", "SETUSER", name}, ProjectRule(name, HashPassword(password))...)
@@ -74,10 +74,10 @@ func (a *Admin) SetUser(ctx context.Context, name, password string) error {
 		return fmt.Errorf("set the cache user %s: %w", name, err)
 	}
 	if err := afterSetUser(); err != nil {
-		return fmt.Errorf("%w: %w", engine.ErrCacheUserSet, err)
+		return fmt.Errorf("%w: %w", cacheaccess.ErrUserSet, err)
 	}
 	if err := a.save(ctx); err != nil {
-		return fmt.Errorf("%w: %w", engine.ErrCacheUserSet, err)
+		return fmt.Errorf("%w: %w", cacheaccess.ErrUserSet, err)
 	}
 	return nil
 }
@@ -89,7 +89,7 @@ var afterSetUser = func() error { return nil }
 // deletes its keys, then saves the ACL file. A missing user is not an error,
 // so a delete interrupted halfway can be run again.
 func (a *Admin) DeleteUser(ctx context.Context, name string) error {
-	if err := engine.ValidateCacheName(name); err != nil {
+	if err := cacheaccess.ValidateName(name); err != nil {
 		return err
 	}
 	if err := a.do(ctx, "ACL", "DELUSER", name).Error(); err != nil {
@@ -117,16 +117,16 @@ var afterDelUser = func() error { return nil }
 
 // ResetPassword gives the cache user of a database a new password and closes
 // its clients: the old password stops working at once. Once the password is
-// set, a failure says so (engine.ErrCacheUserSet).
+// set, a failure says so (cacheaccess.ErrUserSet).
 func (a *Admin) ResetPassword(ctx context.Context, name, password string) error {
-	if err := engine.ValidateCacheName(name); err != nil {
+	if err := cacheaccess.ValidateName(name); err != nil {
 		return err
 	}
 	if err := a.SetUser(ctx, name, password); err != nil {
 		return err
 	}
 	if err := a.killClients(ctx, name); err != nil {
-		return fmt.Errorf("%w: %w", engine.ErrCacheUserSet, err)
+		return fmt.Errorf("%w: %w", cacheaccess.ErrUserSet, err)
 	}
 	return nil
 }
@@ -178,7 +178,7 @@ func (a *Admin) Users(ctx context.Context) (map[string]bool, error) {
 	}
 	users := map[string]bool{}
 	for _, n := range names {
-		if engine.ValidateCacheName(n) == nil {
+		if cacheaccess.ValidateName(n) == nil {
 			users[n] = true
 		}
 	}

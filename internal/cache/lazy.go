@@ -8,10 +8,10 @@ import (
 
 	"github.com/valkey-io/valkey-go"
 
-	"github.com/basalith/basalith/internal/engine"
+	"github.com/basalith/basalith/internal/cacheaccess"
 )
 
-// Lazy is the engine's handle on Valkey (engine.CacheAdmin). The console may
+// Lazy is a handle on Valkey that dials on demand. The console may
 // start before Valkey exists (the cache step of an install runs after it),
 // and Valkey restarts (watchdog, upgrade): Lazy dials on the first call, and
 // again on the call after a failure that is not a Valkey reply. A Valkey
@@ -22,8 +22,6 @@ type Lazy struct {
 	mu sync.Mutex
 	a  *Admin
 }
-
-var _ engine.CacheAdmin = (*Lazy)(nil)
 
 // NewLazy returns a handle that dials Valkey as basalith-admin on its Unix
 // socket, on demand.
@@ -47,7 +45,7 @@ func (l *Lazy) Close() {
 }
 
 // call runs fn on the connection, dialed if needed. The calls are serialized:
-// the engine makes few, and a dial is never raced.
+// callers make few, and a dial is never raced.
 func (l *Lazy) call(ctx context.Context, fn func(a *Admin) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -61,12 +59,12 @@ func (l *Lazy) call(ctx context.Context, fn func(a *Admin) error) error {
 	err := fn(l.a)
 	var verr *valkey.ValkeyError
 	switch {
-	case err == nil, errors.Is(err, engine.ErrInvalidName):
+	case err == nil, errors.Is(err, cacheaccess.ErrInvalidName), errors.Is(err, cacheaccess.ErrNameReserved):
 		// refused before any call: the connection is fine
 	case errors.As(err, &verr):
-		// Valkey answered: the connection is fine, and the engine must not
+		// Valkey answered: the connection is fine, and the caller must not
 		// take this for an outage.
-		err = fmt.Errorf("%w: %w", engine.ErrCacheReplied, err)
+		err = fmt.Errorf("%w: %w", cacheaccess.ErrReplied, err)
 	default:
 		// network, timeout: the connection may be broken
 		l.a.Close()

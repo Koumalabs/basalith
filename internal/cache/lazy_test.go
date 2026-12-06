@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/cache"
-	"github.com/basalith/basalith/internal/engine"
+	"github.com/basalith/basalith/internal/cacheaccess"
 )
 
 // The console may start before Valkey, and Valkey restarts: the handle dials
@@ -40,7 +40,7 @@ func TestLazy_DialsOnDemandAndAfterFailure(t *testing.T) {
 	assert.Equal(t, 2, dials, "the connection is kept")
 
 	// A refused name is not a broken connection.
-	require.ErrorIs(t, l.SetUser(ctx, "default", "x"), engine.ErrInvalidName)
+	require.ErrorIs(t, l.SetUser(ctx, "default", "x"), cacheaccess.ErrNameReserved)
 	assert.Equal(t, 2, dials)
 
 	// A failure that may have broken the connection: dialed again next time.
