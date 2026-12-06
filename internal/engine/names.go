@@ -59,7 +59,20 @@ func ValidateCacheName(name string) error {
 		return fmt.Errorf("%w: %q must be 1 to 41 characters (lowercase letters, digits, _) and start with a letter", ErrInvalidName, name)
 	}
 	if name == "default" || strings.HasPrefix(name, "basalith") {
-		return fmt.Errorf("%w: %q is reserved for the cache", ErrInvalidName, name)
+		return cacheNameError{name}
 	}
 	return nil
+}
+
+// cacheNameError: a name Valkey keeps for itself. It is both an invalid name
+// (ErrInvalidName) and ErrCacheNameReserved, which the console answers with
+// 422: a database created before the rule exists, but cannot have a cache.
+type cacheNameError struct{ name string }
+
+func (e cacheNameError) Error() string {
+	return fmt.Sprintf("%s: %q is reserved for the cache", ErrInvalidName, e.name)
+}
+
+func (e cacheNameError) Is(target error) bool {
+	return target == ErrInvalidName || target == ErrCacheNameReserved
 }

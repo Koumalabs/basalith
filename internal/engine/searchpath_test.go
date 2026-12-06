@@ -13,7 +13,7 @@ import (
 // wins over ALTER DATABASE ... SET.
 func TestConnectDB_IgnoresProjectSearchPath(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "evil")
+	cr, err := e.Create(ctx, "evil", CreateOptions{})
 	require.NoError(t, err)
 
 	c := connect(t, ctx, cr.DirectURL)

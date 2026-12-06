@@ -14,6 +14,12 @@ const (
 	userValkey    = "basalith-valkey"
 )
 
+// CachePendingDeleteDir holds one empty file per deleted database whose
+// cache user and keys are still in Valkey (Valkey did not answer at the
+// deletion). The console and the command line write it; the engine empties
+// it as soon as Valkey answers again.
+const CachePendingDeleteDir = "/var/lib/basalith/cache-pending-delete"
+
 type dirSpec struct {
 	path, owner, group string
 	perm               fs.FileMode
@@ -42,6 +48,7 @@ var layout = []dirSpec{
 	// renaming a temporary file. /run/basalith/valkey is not here: it is on
 	// tmpfs, so tmpfiles creates it (SpoolTmpfiles).
 	{"/var/lib/basalith/valkey-acl", userValkey, userValkey, 0o700},
+	{CachePendingDeleteDir, userConsole, userConsole, 0o750},
 	{"/var/log/basalith", "root", "root", 0o700},
 	// Only root replaces a file there: neither basalith-logs (which writes the log)
 	// nor the console (which reads and empties it, through the group) can put a

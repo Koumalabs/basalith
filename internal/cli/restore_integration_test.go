@@ -96,7 +96,7 @@ func (r *restoreStack) projectWithRow(name, text string) engine.Credentials {
 	svc, cleanup, err := r.projects(r.ctx)
 	require.NoError(r.t, err)
 	defer cleanup()
-	creds, err := svc.Create(r.ctx, name)
+	creds, err := svc.Create(r.ctx, name, engine.CreateOptions{})
 	require.NoError(r.t, err)
 	c := r.connect(creds.DatabaseURL)
 	_, err = c.Exec(r.ctx, `CREATE TABLE notes (id serial PRIMARY KEY, body text)`)

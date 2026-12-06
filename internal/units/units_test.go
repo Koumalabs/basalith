@@ -766,6 +766,12 @@ func TestUnits_ValkeySocketWritable(t *testing.T) {
 	}
 }
 
+// The console notes there the cache deletes Valkey did not answer.
+func TestConsoleUnit_CachePendingDeleteWritable(t *testing.T) {
+	assert.Contains(t, string(units.ConsoleUnit()), "\nReadWritePaths=-/var/lib/basalith/cache-pending-delete\n")
+	assert.NotContains(t, string(units.CollectorUnit()), "cache-pending-delete")
+}
+
 func TestLabel_Valkey(t *testing.T) {
 	assert.Equal(t, "Cache (Valkey)", units.Label("basalith-valkey"))
 }

@@ -227,9 +227,9 @@ func TestClassifyAccount_Custom(t *testing.T) {
 
 func TestAccountList_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
-	_, err = te.Create(ctx, "other")
+	_, err = te.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 
 	// Application objects, created by the owner.
@@ -359,7 +359,7 @@ func TestAccountList_Integration(t *testing.T) {
 
 func TestAccountTables_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	c, err := te.connectDB(ctx, "monapp")
 	require.NoError(t, err)
@@ -395,9 +395,9 @@ func TestAccountTables_Integration(t *testing.T) {
 // must come out "modified", through each catalog path.
 func TestAccountList_StrayPrivileges_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
-	_, err = te.Create(ctx, "other")
+	_, err = te.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 	c, err := te.connectDB(ctx, "monapp")
 	require.NoError(t, err)
@@ -687,7 +687,7 @@ func requireDenied(t *testing.T, err error, what string) {
 // at each change, and after objects created later.
 func TestAccountWrites_Invariant_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t (id serial PRIMARY KEY, v text)`,
@@ -770,7 +770,7 @@ func TestAccountWrites_Invariant_Integration(t *testing.T) {
 // Description errors and password absent from the errors.
 func TestAccountWrites_Errors_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id serial, v text)`)
 	superExec(t, ctx, te.Engine, "monapp",
@@ -898,7 +898,7 @@ func execAll(t *testing.T, ctx context.Context, c *pgx.Conn, qs ...string) {
 func TestAccountRead_ThroughPooler_Integration(t *testing.T) {
 	p := startProbe(t)
 	ctx := p.ctx
-	_, err := p.Create(ctx, "other")
+	_, err := p.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 	app := p.mustDial(t, probeBase, p.ownerPw, probeBase)
 	execAll(t, ctx, app,
@@ -1092,9 +1092,9 @@ func TestAccountUpdate_ThroughPooler_Integration(t *testing.T) {
 // right that ListAccounts sees, even granted by a third party.
 func TestAccountUpdate_RepairsStrayPrivileges_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
-	_, err = te.Create(ctx, "other")
+	_, err = te.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t (id serial PRIMARY KEY, v text)`,
@@ -1211,7 +1211,7 @@ func hasPriv(t *testing.T, ctx context.Context, e *testEngine, role, table, priv
 // The re-read after COMMIT must catch both ways.
 func TestAccountWrites_ConcurrentCreateTable_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`)
 	owner := ownerConn(t, ctx, te.Engine, "monapp")
@@ -1250,7 +1250,7 @@ func TestAccountWrites_ConcurrentCreateTable_Integration(t *testing.T) {
 // GRANT on the same table (pg_class row modified, not committed).
 func TestAccountWrites_ConcurrentAlterTable_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
@@ -1300,7 +1300,7 @@ func TestAccountWrites_Busy_Integration(t *testing.T) {
 	tenantLockTimeout = time.Second
 	t.Cleanup(func() { tenantLockTimeout = old })
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
@@ -1328,7 +1328,7 @@ func TestScrubAccountErr_Busy(t *testing.T) {
 // neither listed, nor granted in Read, nor choosable in Custom.
 func TestAccountWrites_SchemaOutsideCoverage_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`)
 	superExec(t, ctx, te.Engine, "monapp",
@@ -1364,7 +1364,7 @@ func TestAccountWrites_SchemaOutsideCoverage_Integration(t *testing.T) {
 // transactions before reading again.
 func TestAccountWrites_OwnerTransactionSpansCommit_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
@@ -1408,7 +1408,7 @@ func TestAccountWrites_OwnerTransactionSpansCommit_Integration(t *testing.T) {
 	require.Less(t, elapsed, tenantLockTimeout+5*time.Second, "wait bounded by tenantLockTimeout")
 	execAll(t, ctx, owner, `ROLLBACK`)
 	// A transaction open in another database does not make anyone wait.
-	_, err = te.Create(ctx, "other")
+	_, err = te.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 	other := ownerConn(t, ctx, te.Engine, "other")
 	execAll(t, ctx, other, `BEGIN`, `CREATE TABLE public.elsewhere (id int)`)
@@ -1422,7 +1422,7 @@ func TestAccountWrites_OwnerTransactionSpansCommit_Integration(t *testing.T) {
 // them. This is not a deviation; beyond the preset's rights, it is.
 func TestAccountWrites_DefaultsOutsideCoverage_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	superExec(t, ctx, te.Engine, "monapp",
 		`CREATE ROLE alien_owner`, `CREATE SCHEMA ext AUTHORIZATION alien_owner`,
@@ -1461,7 +1461,7 @@ func TestAccountCreate_BusyReturnsCredentials_Integration(t *testing.T) {
 	tenantLockTimeout = time.Second
 	t.Cleanup(func() { tenantLockTimeout = old })
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	owner := ownerConn(t, ctx, te.Engine, "monapp")
 	execAll(t, ctx, owner, `BEGIN`, `CREATE TABLE public.migration (id int)`)
@@ -1479,7 +1479,7 @@ func TestAccountCreate_BusyReturnsCredentials_Integration(t *testing.T) {
 // Round 3 (a): operation timeout reached during the re-read: ErrAccountBusy.
 func TestAccountSettle_DeadlineIsBusy_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -1497,7 +1497,7 @@ func TestAccountSettle_DeadlineIsBusy_Integration(t *testing.T) {
 // it applies to a partition whose whole lineage belongs to the owner.
 func TestAccountWrites_OutsideSchemaPartitions_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	superExec(t, ctx, te.Engine, "monapp",
 		`CREATE ROLE alien_owner`, `CREATE SCHEMA ext AUTHORIZATION alien_owner`,

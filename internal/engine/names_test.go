@@ -50,3 +50,10 @@ func TestValidateCacheName(t *testing.T) {
 func TestValidateProjectName_Default(t *testing.T) {
 	assert.ErrorIs(t, ValidateProjectName("default"), ErrInvalidName)
 }
+
+func TestValidateCacheName_Reserved(t *testing.T) {
+	err := ValidateCacheName("default")
+	assert.ErrorIs(t, err, ErrCacheNameReserved)
+	assert.EqualError(t, err, `invalid project name: "default" is reserved for the cache`)
+	assert.NotErrorIs(t, ValidateCacheName("My-App"), ErrCacheNameReserved)
+}

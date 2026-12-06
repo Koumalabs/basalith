@@ -39,7 +39,7 @@ func TestPools_Unreachable(t *testing.T) {
 
 func TestPools_RealPgBouncer(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "app1")
+	cr, err := e.Create(ctx, "app1", CreateOptions{})
 	require.NoError(t, err)
 	c := connect(t, ctx, cr.DatabaseURL)
 	tx, err := c.Begin(ctx)

@@ -156,7 +156,7 @@ func requireOnlyChanged(t *testing.T, before, after map[string]string, keys ...s
 // RestrictPublic removes EXECUTE from PUBLIC, the owner still calls it.
 func TestAccountWarnings_SecurityDefiner_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id serial PRIMARY KEY, v text)`)
 	creds, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
@@ -207,7 +207,7 @@ func TestAccountWarnings_SecurityDefiner_Integration(t *testing.T) {
 // removes exactly those of the targeted object, and nothing else.
 func TestAccountWarnings_PublicGrant_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t (id serial PRIMARY KEY, v text)`,
@@ -307,7 +307,7 @@ func TestAccountWarnings_PublicGrant_Integration(t *testing.T) {
 // reported only if it was given again.
 func TestAccountWarnings_SchemaCreate_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	creds, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -337,7 +337,7 @@ func TestAccountWarnings_SchemaCreate_Integration(t *testing.T) {
 // RLS: reported only if a Read account exists; never restricted.
 func TestAccountWarnings_RLS_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t (id int)`, `ALTER TABLE public.t ENABLE ROW LEVEL SECURITY`,
@@ -379,7 +379,7 @@ func TestAccountWarnings_RLS_Integration(t *testing.T) {
 // RestrictPublic refuses what is not reported, without changing anything.
 func TestRestrictPublic_Errors_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t (id int)`,
@@ -424,7 +424,7 @@ func TestRestrictPublic_Busy_Integration(t *testing.T) {
 	tenantLockTimeout = time.Second
 	t.Cleanup(func() { tenantLockTimeout = old })
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`, `GRANT INSERT ON public.t TO PUBLIC`)
 	owner := ownerConn(t, ctx, te.Engine, "monapp")
@@ -447,7 +447,7 @@ func TestRestrictPublic_Busy_Integration(t *testing.T) {
 // included): never reported, "Restrict" would break the extension.
 func TestAccountWarnings_ExtensionMembers_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	superExec(t, ctx, te.Engine, "monapp",
 		// Already present in the databases of the test stack: a real case.
@@ -477,7 +477,7 @@ FROM pg_catalog.pg_extension x JOIN pg_catalog.pg_namespace n ON n.oid = x.extna
 // Rights of PUBLIC on the database itself: reported, removed exactly.
 func TestAccountWarnings_Database_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	creds, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -511,7 +511,7 @@ func TestAccountWarnings_Database_Integration(t *testing.T) {
 // Rights of PUBLIC on an existing large object: reported, restricted.
 func TestAccountWarnings_LargeObject_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp", `CREATE TABLE public.t (id int)`,
 		`SELECT pg_catalog.lo_from_bytea(424242, 'secret'::bytea)`, `GRANT SELECT ON LARGE OBJECT 424242 TO PUBLIC`)
@@ -542,7 +542,7 @@ func TestAccountWarnings_LargeObject_Integration(t *testing.T) {
 // Object, a hostile string is only an object that is not found.
 func TestRestrictPublic_ObjectNames_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	ownerExec(t, ctx, te.Engine, "monapp",
 		`CREATE TABLE public.t (id int)`, `GRANT INSERT ON public.t TO PUBLIC`,
@@ -570,7 +570,7 @@ func TestRestrictPublic_ObjectNames_Integration(t *testing.T) {
 // under the one who gave it, without touching the named rights.
 func TestAccountWarnings_LargeObjectsCollapsed_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	const n = 3000
 	ownerExec(t, ctx, te.Engine, "monapp",
@@ -622,7 +622,7 @@ LATERAL pg_catalog.aclexplode(m.lomacl) a WHERE a.grantee = 'outsider'::pg_catal
 // object can still be restricted by its name.
 func TestAccountWarnings_Capped_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	base := 0
 	for _, w := range mustWarnings(t, ctx, te.Engine, "monapp") {

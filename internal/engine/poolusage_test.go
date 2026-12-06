@@ -15,9 +15,9 @@ import (
 // of Postgres. The budget that comes out is the one of the Pool page.
 func TestPoolUsage(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "app1")
+	_, err := e.Create(ctx, "app1", CreateOptions{})
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "app2")
+	_, err = e.Create(ctx, "app2", CreateOptions{})
 	require.NoError(t, err)
 	_, err = e.CreateAccount(ctx, "app1", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 5})
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestPoolUsage(t *testing.T) {
 func TestPoolUsage_TooMany(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	for _, n := range []string{"app1", "app2"} {
-		_, err := e.Create(ctx, n)
+		_, err := e.Create(ctx, n, CreateOptions{})
 		require.NoError(t, err)
 	}
 	// Two explorer roles and one account: three roles.

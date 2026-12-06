@@ -77,18 +77,21 @@ func openProjects(ctx context.Context) (cli.ProjectService, func(), error) {
 		return nil, nil, err
 	}
 	pooler := engine.NewPgBouncerPooler(cfg.PgBouncerProjectsFile, cfg.PoolerAdminDSN, cfg.BackendHost, cfg.BackendPort)
-	e, err := engine.Open(ctx, cfg.AdminDSN, engine.Secrets{AuthPassword: cfg.AuthPassword, ExplorerPassword: cfg.ExplorerPassword}, pooler, engine.Settings{
+	es := engine.Settings{
 		PublicHost:  cfg.PublicHost,
 		PoolerPort:  cfg.PoolerPort,
 		SSLMode:     cfg.SSLMode,
 		ICULocale:   cfg.ICULocale,
 		BackendHost: cfg.BackendHost,
 		BackendPort: cfg.BackendPort,
-	})
+	}
+	closeCache := console.WithCache(cfg, &es)
+	e, err := engine.Open(ctx, cfg.AdminDSN, engine.Secrets{AuthPassword: cfg.AuthPassword, ExplorerPassword: cfg.ExplorerPassword}, pooler, es)
 	if err != nil {
+		closeCache()
 		return nil, nil, err
 	}
-	return e, e.Close, nil
+	return e, func() { e.Close(); closeCache() }, nil
 }
 
 // openAdmins opens the console store on demand, when an `admin` command runs.

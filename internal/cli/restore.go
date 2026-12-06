@@ -142,7 +142,7 @@ func runRestore(cmd *cobra.Command, deps Deps, base, selector, into string, repl
 		return replaceProject(cmd, svc, rs, b, base)
 	}
 
-	creds, err := svc.Create(ctx, target)
+	creds, err := svc.Create(ctx, target, engine.CreateOptions{})
 	if err != nil {
 		if errors.Is(err, engine.ErrProjectExists) {
 			return restoreFailure(fmt.Sprintf("project %s already exists.", target), "Choose another name with --into <name>.")

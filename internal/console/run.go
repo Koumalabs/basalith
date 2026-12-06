@@ -16,6 +16,7 @@ import (
 	"github.com/basalith/basalith/internal/auth"
 	"github.com/basalith/basalith/internal/backup"
 	"github.com/basalith/basalith/internal/buildinfo"
+	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/explorer"
@@ -68,7 +69,7 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 		}
 	}
 	pooler := engine.NewPgBouncerPooler(cfg.PgBouncerProjectsFile, cfg.PoolerAdminDSN, cfg.BackendHost, cfg.BackendPort)
-	e, err := engine.Open(ctx, cfg.AdminDSN, engine.Secrets{AuthPassword: cfg.AuthPassword, ExplorerPassword: cfg.ExplorerPassword}, pooler, engine.Settings{
+	es := engine.Settings{
 		PublicHost:  cfg.PublicHost,
 		PoolerPort:  cfg.PoolerPort,
 		SSLMode:     cfg.SSLMode,
@@ -76,7 +77,10 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 		BackendHost: cfg.BackendHost,
 		BackendPort: cfg.BackendPort,
 		Logger:      log,
-	})
+	}
+	closeCache := WithCache(cfg, &es)
+	defer closeCache()
+	e, err := engine.Open(ctx, cfg.AdminDSN, engine.Secrets{AuthPassword: cfg.AuthPassword, ExplorerPassword: cfg.ExplorerPassword}, pooler, es)
 	if err != nil {
 		return err
 	}
@@ -129,6 +133,24 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 		Log:                 log,
 	})
 	return serve(ctx, cfg.ConsoleListen, Handler(apiHandler, Assets(), hosts), allowPublic, log)
+}
+
+// WithCache gives the engine its handle on Valkey when the cache module is on:
+// the cache port, the pending-delete folder and a cache.Lazy on the admin
+// socket. Lazy dials on the first call and again after a failure, so the
+// engine opens (and the console starts) whether Valkey is up or not. This
+// handle is the process's own: the collector runs in another process
+// (basalith-collector.service) with its own connection. The returned function
+// closes the connection.
+func WithCache(cfg config.Config, s *engine.Settings) func() {
+	if !cfg.Modules.On(modules.Cache) {
+		return func() {}
+	}
+	l := cache.NewLazy(cfg.ValkeySocket, cfg.ValkeyAdminPassword)
+	s.Cache = l
+	s.CachePort = cfg.Settings.WithDefaultPorts().CachePort
+	s.CachePendingDir = units.CachePendingDeleteDir
+	return l.Close
 }
 
 // cacheSource: the cache of GET /api/v1/server, read from the collector's

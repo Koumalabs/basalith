@@ -11,7 +11,7 @@ import (
 	"github.com/basalith/basalith/internal/units"
 )
 
-const pendingDelete = "/var/lib/basalith/cache-pending-delete"
+const pendingDelete = units.CachePendingDeleteDir
 
 // withCache: the cache module was on: Valkey, its image, its account and
 // its files.

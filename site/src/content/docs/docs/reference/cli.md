@@ -265,18 +265,59 @@ basalith pool show
 
 Manage Postgres projects.
 
+- [`basalith project cache`](#basalith-project-cache): Manage the cache of a database (cache module)
 - [`basalith project create`](#basalith-project-create): Create a project
 - [`basalith project delete`](#basalith-project-delete): Delete a project
 - [`basalith project list`](#basalith-project-list): List the projects
 - [`basalith project reset-password`](#basalith-project-reset-password): Regenerate a project's password
+
+### basalith project cache
+
+Manage the cache of a database (cache module).
+
+- [`basalith project cache add`](#basalith-project-cache-add): Give a database a cache
+- [`basalith project cache remove`](#basalith-project-cache-remove): Remove the cache of a database and its keys (the database stays)
+- [`basalith project cache reset-password`](#basalith-project-cache-reset-password): Regenerate the password of a database's cache
+
+### basalith project cache add
+
+Give a database a cache.
+
+```sh
+basalith project cache add <name>
+```
+
+### basalith project cache remove
+
+Remove the cache of a database and its keys (the database stays).
+
+```sh
+basalith project cache remove <name> [flags]
+```
+
+| Option | Description |
+| --- | --- |
+| `--confirm <string>` | Database name, to skip the question. |
+
+### basalith project cache reset-password
+
+Regenerate the password of a database's cache.
+
+```sh
+basalith project cache reset-password <name>
+```
 
 ### basalith project create
 
 Create a project.
 
 ```sh
-basalith project create <name>
+basalith project create <name> [flags]
 ```
+
+| Option | Description |
+| --- | --- |
+| `--cache` | Also give the database a cache (cache module). |
 
 ### basalith project delete
 

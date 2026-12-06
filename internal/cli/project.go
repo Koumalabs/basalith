@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -17,7 +18,7 @@ import (
 
 // ProjectService is what the `project` commands ask of the engine.
 type ProjectService interface {
-	Create(ctx context.Context, name string) (engine.Credentials, error)
+	Create(ctx context.Context, name string, opts engine.CreateOptions) (engine.Credentials, error)
 	List(ctx context.Context) ([]engine.ProjectInfo, error)
 	ResetPassword(ctx context.Context, name string) (engine.Credentials, error)
 	Delete(ctx context.Context, name string) error
@@ -27,6 +28,10 @@ type ProjectService interface {
 	Replace(ctx context.Context, name string, restore func(ctx context.Context, tmpDB string) error) (engine.AccountsReapplied, error)
 	// ConnectionURLs returns the project URLs with PASSWORD as the password.
 	ConnectionURLs(name string) engine.Credentials
+	// The cache of a database (cache module).
+	AddCache(ctx context.Context, name string) (engine.CacheCredentials, error)
+	RemoveCache(ctx context.Context, name string) error
+	ResetCachePassword(ctx context.Context, name string) (engine.CacheCredentials, error)
 }
 
 // ExitError asks main to end with the code Code, after writing
@@ -57,7 +62,9 @@ func Run(ctx context.Context, root *cobra.Command) int {
 
 const (
 	credsNotice   = "Password shown only once: copy these two lines into Vercel (Settings → Environment Variables)."
+	cacheNotice   = "Password shown only once: copy these lines into Vercel (Settings → Environment Variables). Every key must start with REDIS_KEY_PREFIX."
 	cancelMessage = "Canceled: nothing was deleted."
+	msgCacheOff   = "The cache module is off. Turn it on first: sudo basalith module enable cache"
 )
 
 func newProjectCommand(deps Deps) *cobra.Command {
@@ -101,20 +108,40 @@ func newProjectCommand(deps Deps) *cobra.Command {
 		}
 	}
 
+	var withCache bool
+	create := credsCommand("create", "Create a project", func(svc ProjectService, ctx context.Context, name string) (engine.Credentials, error) {
+		return svc.Create(ctx, name, engine.CreateOptions{Cache: withCache})
+	})
+	create.Flags().BoolVar(&withCache, "cache", false, "also give the database a cache (cache module)")
+
 	project.AddCommand(
-		credsCommand("create", "Create a project", ProjectService.Create),
+		create,
 		credsCommand("reset-password", "Regenerate a project's password", ProjectService.ResetPassword),
 		newListCommand(withService),
 		newDeleteCommand(withService),
+		newCacheCommand(withService),
 	)
 	return project
 }
 
-// printCredentials prints the two URLs on standard output (to copy) and the
+// printCredentials prints the URLs on standard output (to copy) and the
 // reminder on the error output. This is the only place a password comes out.
+// A cache that could not be added is a warning: the database exists.
 func printCredentials(cmd *cobra.Command, creds engine.Credentials) {
 	fmt.Fprintf(cmd.OutOrStdout(), "DATABASE_URL=%s\nDIRECT_URL=%s\n", creds.DatabaseURL, creds.DirectURL)
-	fmt.Fprintln(cmd.ErrOrStderr(), credsNotice)
+	if creds.Cache != nil {
+		printCacheLines(cmd, *creds.Cache)
+		fmt.Fprintln(cmd.ErrOrStderr(), cacheNotice)
+	} else {
+		fmt.Fprintln(cmd.ErrOrStderr(), credsNotice)
+	}
+	if creds.Warning != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+creds.Warning)
+	}
+}
+
+func printCacheLines(cmd *cobra.Command, c engine.CacheCredentials) {
+	fmt.Fprintf(cmd.OutOrStdout(), "REDIS_URL=%s\nREDIS_KEY_PREFIX=%s\n", c.URL, c.KeyPrefix)
 }
 
 func newListCommand(withService func(context.Context, func(ProjectService) error) error) *cobra.Command {
@@ -133,14 +160,25 @@ func newListCommand(withService func(context.Context, func(ProjectService) error
 					fmt.Fprintln(out, "No projects. Create the first one: basalith project create <name>")
 					return nil
 				}
+				// The CACHE column only once a database has a cache (or
+				// Valkey did not answer): with the module off, nothing changes.
+				showCache := slices.ContainsFunc(infos, func(p engine.ProjectInfo) bool { return p.Cache || p.CacheUnknown })
 				tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "NAME\tSIZE\tCONNECTIONS\tTABLES")
+				header := "NAME\tSIZE\tCONNECTIONS\tTABLES"
+				if showCache {
+					header += "\tCACHE"
+				}
+				fmt.Fprintln(tw, header)
 				for _, p := range infos {
 					tables := strconv.Itoa(p.Tables)
 					if p.TablesUnknown {
 						tables = "?"
 					}
-					fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", p.Name, formatSize(p.SizeBytes), p.Connections, tables)
+					line := fmt.Sprintf("%s\t%s\t%d\t%s", p.Name, formatSize(p.SizeBytes), p.Connections, tables)
+					if showCache {
+						line += "\t" + cacheCell(p)
+					}
+					fmt.Fprintln(tw, line)
 				}
 				return tw.Flush()
 			})
@@ -169,7 +207,13 @@ func newDeleteCommand(withService func(context.Context, func(ProjectService) err
 				return &ExitError{Code: 1, Msg: cancelMessage}
 			}
 			return withService(cmd.Context(), func(svc ProjectService) error {
-				return translate(svc.Delete(cmd.Context(), name), name)
+				err := svc.Delete(cmd.Context(), name)
+				if errors.Is(err, engine.ErrCacheDeletePending) {
+					// The database is deleted: its cache follows when Valkey answers.
+					fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+err.Error())
+					return nil
+				}
+				return translate(err, name)
 			})
 		},
 	}
@@ -184,6 +228,14 @@ func translate(err error, name string) error {
 	}
 	var msg string
 	switch {
+	case errors.Is(err, engine.ErrCacheNameReserved): // also ErrInvalidName: first
+		msg = fmt.Sprintf("%s cannot have a cache: the name default and the names starting with basalith are reserved for Valkey.", name)
+	case errors.Is(err, engine.ErrCacheOff):
+		msg = msgCacheOff
+	case errors.Is(err, engine.ErrCacheExists):
+		msg = fmt.Sprintf("Database %s already has a cache. To change its password: sudo basalith project cache reset-password %s", name, name)
+	case errors.Is(err, engine.ErrCacheNotFound):
+		msg = fmt.Sprintf("Database %s has no cache. To add one: sudo basalith project cache add %s", name, name)
 	case errors.Is(err, engine.ErrProjectExists):
 		msg = fmt.Sprintf("Project %s already exists.", name)
 	case errors.Is(err, engine.ErrProjectNotFound):
@@ -214,4 +266,73 @@ func formatSize(b int64) string {
 		return fmt.Sprintf("%.1f", r) + " " + units[k]
 	}
 	return fmt.Sprintf("%.0f %s", v, units[k])
+}
+
+func cacheCell(p engine.ProjectInfo) string {
+	switch {
+	case p.CacheUnknown:
+		return "?"
+	case p.Cache:
+		return "yes"
+	}
+	return "no"
+}
+
+// newCacheCommand: basalith project cache add|remove|reset-password <name>.
+func newCacheCommand(withService func(context.Context, func(ProjectService) error) error) *cobra.Command {
+	cache := &cobra.Command{Use: "cache", Short: "Manage the cache of a database (cache module)"}
+	credsCommand := func(use, short string, call func(ProjectService, context.Context, string) (engine.CacheCredentials, error)) *cobra.Command {
+		return &cobra.Command{
+			Use:   use + " <name>",
+			Short: short,
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				name := args[0]
+				return withService(cmd.Context(), func(svc ProjectService) error {
+					c, err := call(svc, cmd.Context(), name)
+					if err != nil {
+						return translate(err, name)
+					}
+					printCacheLines(cmd, c)
+					fmt.Fprintln(cmd.ErrOrStderr(), cacheNotice)
+					return nil
+				})
+			},
+		}
+	}
+	var confirm string
+	remove := &cobra.Command{
+		Use:   "remove <name>",
+		Short: "Remove the cache of a database and its keys (the database stays)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			typed := confirm
+			if !cmd.Flags().Changed("confirm") {
+				fmt.Fprint(cmd.ErrOrStderr(), "Type the database name to remove its cache and its keys: ")
+				line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n') // EOF without input: empty, so canceled
+				typed = strings.TrimSpace(line)
+				if line == "" || !strings.HasSuffix(line, "\n") {
+					fmt.Fprintln(cmd.ErrOrStderr())
+				}
+			}
+			if typed != name {
+				return &ExitError{Code: 1, Msg: "Canceled: nothing was removed."}
+			}
+			return withService(cmd.Context(), func(svc ProjectService) error {
+				if err := svc.RemoveCache(cmd.Context(), name); err != nil {
+					return translate(err, name)
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "Cache of %s removed.\n", name)
+				return nil
+			})
+		},
+	}
+	remove.Flags().StringVar(&confirm, "confirm", "", "database name, to skip the question")
+	cache.AddCommand(
+		credsCommand("add", "Give a database a cache", ProjectService.AddCache),
+		remove,
+		credsCommand("reset-password", "Regenerate the password of a database's cache", ProjectService.ResetCachePassword),
+	)
+	return cache
 }

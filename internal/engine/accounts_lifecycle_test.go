@@ -190,9 +190,9 @@ func TestAccountResetPassword_ThroughPooler_Integration(t *testing.T) {
 // Unsafe account (regeneration) or superuser (deletion).
 func TestAccountResetDelete_Refusals_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
-	_, err = te.Create(ctx, "other")
+	_, err = te.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 
 	_, err = te.ResetAccountPassword(ctx, "monapp", "Bad")
@@ -246,7 +246,7 @@ func TestAccountResetDelete_Refusals_Integration(t *testing.T) {
 // cut fails; the error does not contain the password.
 func TestAccountResetPassword_CredentialsOnCutFailure_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -270,7 +270,7 @@ func TestAccountDelete_ThroughPooler_Integration(t *testing.T) {
 	ctx := p.ctx
 	rp := &recordingPooler{Pooler: p.pooler}
 	p.pooler = rp
-	_, err := p.Create(ctx, "other")
+	_, err := p.Create(ctx, "other", CreateOptions{})
 	require.NoError(t, err)
 	app := p.mustDial(t, probeBase, p.ownerPw, probeBase)
 	appSession := p.mustDial(t, probeBase, p.ownerPw, probeBase+MigrateSuffix)
@@ -370,7 +370,7 @@ WHERE c.relname = 't' AND a.grantee NOT IN (SELECT oid FROM pg_roles)`))
 // marker is not touched.
 func TestDelete_RemovesAccounts_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	var conns []*pgx.Conn
 	for _, n := range []string{"reader", "writer"} {
@@ -399,7 +399,7 @@ func TestDelete_AccountsResume_Integration(t *testing.T) {
 	shortLockTimeout(t)
 	te, ctx := openEngine(t, nil)
 	for _, base := range []string{"monapp", "monapp2"} {
-		_, err := te.Create(ctx, base)
+		_, err := te.Create(ctx, base, CreateOptions{})
 		require.NoError(t, err)
 		for _, n := range []string{"reader", "writer"} {
 			_, err := te.CreateAccount(ctx, base, AccountSpec{Name: n, Preset: PresetWrite, ConnLimit: 2})
@@ -443,7 +443,7 @@ func TestDelete_AccountsResume_Integration(t *testing.T) {
 func TestDelete_ForeignPrefixedRoleNamed_Integration(t *testing.T) {
 	shortLockTimeout(t)
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	const pw = "foreign-password"
 	exec(t, ctx, te.admin, `CREATE ROLE "monapp.foreign" LOGIN PASSWORD '`+pw+`'`,
@@ -466,7 +466,7 @@ func TestDelete_ForeignPrefixedRoleNamed_Integration(t *testing.T) {
 func TestDelete_RetiredAccountNotResurrected_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
 	for _, b := range []string{"monapp", "other"} {
-		_, err := te.Create(ctx, b)
+		_, err := te.Create(ctx, b, CreateOptions{})
 		require.NoError(t, err)
 	}
 	_, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
@@ -478,7 +478,7 @@ func TestDelete_RetiredAccountNotResurrected_Integration(t *testing.T) {
 	require.False(t, canLogin(t, ctx, te, "monapp.reader"))
 	require.Empty(t, managedAccounts(t, ctx, te, "monapp"), "no more account marker")
 
-	_, err = te.Create(ctx, "monapp")
+	_, err = te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	accts, err := te.ListAccounts(ctx, "monapp")
 	require.NoError(t, err)
@@ -495,7 +495,7 @@ func TestDelete_RetiredAccountNotResurrected_Integration(t *testing.T) {
 func TestAccount_HalfDeleted_Integration(t *testing.T) {
 	shortLockTimeout(t)
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	_, err = te.CreateAccount(ctx, "monapp", AccountSpec{Name: "reader", Preset: PresetRead, ConnLimit: 2})
 	require.NoError(t, err)
@@ -542,7 +542,7 @@ func TestClientIDsFrom(t *testing.T) {
 // the account is set back to NOSUPERUSER.
 func TestDelete_SuperuserAccountOnResume_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
-	_, err := te.Create(ctx, "monapp")
+	_, err := te.Create(ctx, "monapp", CreateOptions{})
 	require.NoError(t, err)
 	for _, n := range []string{"reader", "master"} {
 		_, err := te.CreateAccount(ctx, "monapp", AccountSpec{Name: n, Preset: PresetRead, ConnLimit: 2})
@@ -577,7 +577,7 @@ func TestDelete_SuperuserAccountOnResume_Integration(t *testing.T) {
 func TestDelete_BlockedAccountDisabledAfterBaseGone_Integration(t *testing.T) {
 	te, ctx := openEngine(t, nil)
 	for _, b := range []string{"monapp", "other"} {
-		_, err := te.Create(ctx, b)
+		_, err := te.Create(ctx, b, CreateOptions{})
 		require.NoError(t, err)
 	}
 	var blockedConn *pgx.Conn

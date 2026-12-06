@@ -43,7 +43,7 @@ const (
 	confDir        = "/etc/basalith"
 	// cachePendingDelete: the cache users of deleted databases still to
 	// remove from Valkey (console, cache module). Kept with the ACL folder.
-	cachePendingDelete = dataRoot + "/cache-pending-delete"
+	cachePendingDelete = units.CachePendingDeleteDir
 	// confirmWord replaces the domain when the installation state has none.
 	confirmWord = "uninstall"
 )

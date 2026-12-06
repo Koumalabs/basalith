@@ -183,7 +183,8 @@ const (
 // alerts request folder (AlertsDropDir, AlertsSpoolDir included), where it only
 // drops files, and likewise the pool one (PoolDropDir) and the domain one
 // (DomainDropDir), each on its own line, and the Valkey socket folder
-// (ValkeySocketDir, cache module), which it connects to. These
+// (ValkeySocketDir, cache module), which it connects to, and the pending
+// cache deletes (CachePendingDeleteDir, made by the layout). These
 // folders come from tmpfiles (step 1, then at every boot, before
 // the services). They are written with the "-" prefix: if they are missing, the
 // console starts anyway (without them, systemd would refuse it with 226/NAMESPACE
@@ -214,6 +215,7 @@ ReadWritePaths=/etc/basalith/pgbouncer/aliases /var/lib/basalith/backups /var/li
 ReadWritePaths=-` + PoolDropDir + `
 ReadWritePaths=-` + DomainDropDir + `
 ReadWritePaths=-` + ValkeySocketDir + `
+ReadWritePaths=-` + CachePendingDeleteDir + `
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallFilter=@system-service

@@ -56,7 +56,7 @@ func (te *testEngine) dbExists(t *testing.T, ctx context.Context, db string) boo
 
 func TestReplace_SwapsDataAndKeepsPassword(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "rep1")
+	cr, err := e.Create(ctx, "rep1", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep1", 1, 2)
 
@@ -106,7 +106,7 @@ func TestReplace_WithoutExplorerRoleStillRestores(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	var logs strings.Builder
 	e.log = slog.New(slog.NewTextHandler(&logs, nil))
-	_, err := e.Create(ctx, "rep9")
+	_, err := e.Create(ctx, "rep9", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep9", 1)
 	for _, q := range []string{`DROP OWNED BY basalith_x_rep9`, `DROP ROLE basalith_x_rep9`} {
@@ -127,7 +127,7 @@ func TestReplace_WithoutExplorerRoleStillRestores(t *testing.T) {
 
 func TestReplace_RestoreFailureKeepsProject(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "rep2")
+	cr, err := e.Create(ctx, "rep2", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep2", 1, 2)
 
@@ -161,7 +161,7 @@ func TestReplace_RefusesLeftoverDatabases(t *testing.T) {
 	for _, suffix := range []string{"_rtmp", "_rold"} {
 		t.Run(suffix, func(t *testing.T) {
 			e, ctx := openEngine(t, nil)
-			_, err := e.Create(ctx, "rep3")
+			_, err := e.Create(ctx, "rep3", CreateOptions{})
 			require.NoError(t, err)
 			e.seedTable(t, ctx, "rep3", 1)
 			_, err = e.admin.Exec(ctx, `CREATE DATABASE rep3`+suffix)
@@ -191,9 +191,9 @@ func TestReplace_RefusesLeftoverDatabases(t *testing.T) {
 // dropping it.
 func TestReplace_RefusesWhenTmpNameIsAProject(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep4")
+	_, err := e.Create(ctx, "rep4", CreateOptions{})
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "rep4_rtmp")
+	_, err = e.Create(ctx, "rep4_rtmp", CreateOptions{})
 	require.NoError(t, err)
 
 	err = e.replace(ctx, "rep4", func(context.Context, string) error { return nil })
@@ -207,7 +207,7 @@ func TestReplace_SwapFailureRollsBack(t *testing.T) {
 	for _, failAt := range []string{stepSwapOld, stepSwapNew, stepSwapMark, stepSwapCommit} {
 		t.Run(failAt, func(t *testing.T) {
 			e, ctx := openEngine(t, nil)
-			cr, err := e.Create(ctx, "rep5")
+			cr, err := e.Create(ctx, "rep5", CreateOptions{})
 			require.NoError(t, err)
 			e.seedTable(t, ctx, "rep5", 1, 2)
 			e.swapHook = func(step string) error {
@@ -242,7 +242,7 @@ func TestReplace_CutsOpenConnectionsAndKillsPooler(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	rp := &recordingPooler{Pooler: e.pooler}
 	e.pooler = rp
-	cr, err := e.Create(ctx, "rep6")
+	cr, err := e.Create(ctx, "rep6", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep6", 1)
 	open := connect(t, ctx, cr.DatabaseURL) // pooled session opened before the replacement
@@ -269,7 +269,7 @@ func TestReplace_CutsOpenConnectionsAndKillsPooler(t *testing.T) {
 // still see the original project, marked, and no _rold copy.
 func TestReplace_SwapIsAtomicForOtherSessions(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep7")
+	_, err := e.Create(ctx, "rep7", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep7", 1)
 	checked := false
@@ -340,7 +340,7 @@ func TestReplace_DetectsInterruptedSwap(t *testing.T) {
 			e, ctx := openEngine(t, nil)
 			rp := &recordingPooler{Pooler: e.pooler}
 			e.pooler = rp
-			cr, err := e.Create(ctx, "rep8")
+			cr, err := e.Create(ctx, "rep8", CreateOptions{})
 			require.NoError(t, err)
 			require.NoError(t, ping(ctx, cr.DatabaseURL)) // PgBouncer knows rep8
 			e.seedTable(t, ctx, "rep8", 1)
@@ -365,7 +365,7 @@ func TestReplace_DetectsInterruptedSwap(t *testing.T) {
 // The displayed commands do put the project back in shape.
 func TestReplace_InterruptedSwapRecoveryCommandsWork(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep9")
+	_, err := e.Create(ctx, "rep9", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep9", 1, 2)
 	e.disconnect(t, ctx, "rep9")
@@ -387,7 +387,7 @@ func TestReplace_InterruptedSwapRecoveryCommandsWork(t *testing.T) {
 // the ALTER (55006) is retried.
 func TestReplace_RetriesWhenDatabaseInUse(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep10")
+	_, err := e.Create(ctx, "rep10", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep10", 1)
 	attempts := 0
@@ -411,7 +411,7 @@ func TestReplace_RenameExhaustsRetries(t *testing.T) {
 	renameRetries, renameWait = 3, time.Millisecond
 	t.Cleanup(func() { renameRetries, renameWait = 10, 200*time.Millisecond })
 	e, ctx := openEngine(t, nil)
-	cr, err := e.Create(ctx, "rep11")
+	cr, err := e.Create(ctx, "rep11", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep11", 1)
 	attempts := 0
@@ -436,7 +436,7 @@ func TestReplace_RenameExhaustsRetries(t *testing.T) {
 // transaction, <name> keeps the old database and the temporary copy is removed.
 func TestReplace_ConnectionLostBeforeCommitRollsBack(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep12")
+	_, err := e.Create(ctx, "rep12", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep12", 1, 2)
 	e.swapHook = func(step string) error {
@@ -469,7 +469,7 @@ func TestReplace_ConnectionLostBeforeCommitRollsBack(t *testing.T) {
 // the old copy is dropped.
 func TestReplace_CommitLandedReplyLost(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep16")
+	_, err := e.Create(ctx, "rep16", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep16", 1)
 	e.swapHook = func(step string) error {
@@ -537,7 +537,7 @@ func TestReplace_UnexpectedStateGivesSwapIncomplete(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	rp := &recordingPooler{Pooler: e.pooler}
 	e.pooler = rp
-	cr, err := e.Create(ctx, "rep13")
+	cr, err := e.Create(ctx, "rep13", CreateOptions{})
 	require.NoError(t, err)
 	require.NoError(t, ping(ctx, cr.DatabaseURL))
 	e.seedTable(t, ctx, "rep13", 1)
@@ -567,7 +567,7 @@ func TestReplace_PoolerStillPausedAfterSwap(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	rp := &recordingPooler{Pooler: e.pooler, failResume: errors.New("console unreachable")}
 	e.pooler = rp
-	_, err := e.Create(ctx, "rep14")
+	_, err := e.Create(ctx, "rep14", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep14", 1)
 	err = e.replace(ctx, "rep14", func(ctx context.Context, tmp string) error {
@@ -582,7 +582,7 @@ func TestReplace_PoolerStillPausedAfterSwap(t *testing.T) {
 
 func TestReplace_OldCopyNotDropped(t *testing.T) {
 	e, ctx := openEngine(t, nil)
-	_, err := e.Create(ctx, "rep15")
+	_, err := e.Create(ctx, "rep15", CreateOptions{})
 	require.NoError(t, err)
 	e.seedTable(t, ctx, "rep15", 1)
 	e.swapHook = func(step string) error {
@@ -616,7 +616,7 @@ func TestReplace_LegacyProjectNamedLikeExplorerIsUntouched(t *testing.T) {
 	e, ctx := openEngine(t, nil)
 	_, err := e.admin.Exec(ctx, `CREATE ROLE keep_me`)
 	require.NoError(t, err)
-	_, err = e.Create(ctx, "foo")
+	_, err = e.Create(ctx, "foo", CreateOptions{})
 	require.NoError(t, err)
 	// The previous version had no explorer: basalith_x_foo was a project there.
 	for _, q := range []string{`DROP OWNED BY basalith_x_foo`, `DROP ROLE basalith_x_foo`} {

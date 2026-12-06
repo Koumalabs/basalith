@@ -19,19 +19,20 @@ import (
 // with the same permissions (/etc/basalith, /etc/basalith/postgres,
 // /var/lib/basalith, /var/lib/basalith/postgres).
 var wantDirs = map[string]fs.FileMode{
-	"/etc/basalith":                   0o755,
-	"/etc/basalith/pgbouncer":         0o755,
-	"/etc/basalith/pgbouncer/aliases": 0o775 | fs.ModeSetgid,
-	"/etc/basalith/postgres":          0o755,
-	"/etc/basalith/valkey":            0o755,
-	"/etc/basalith/tls":               0o750,
-	"/etc/basalith/acme":              0o700,
-	"/var/lib/basalith":               0o711,
-	"/var/lib/basalith/postgres":      0o711,
-	"/var/lib/basalith/backups":       0o770 | fs.ModeSetgid,
-	"/var/lib/basalith/valkey-acl":    0o700,
-	"/var/log/basalith":               0o700,
-	"/var/lib/basalith/logs":          0o750,
+	"/etc/basalith":                          0o755,
+	"/etc/basalith/pgbouncer":                0o755,
+	"/etc/basalith/pgbouncer/aliases":        0o775 | fs.ModeSetgid,
+	"/etc/basalith/postgres":                 0o755,
+	"/etc/basalith/valkey":                   0o755,
+	"/etc/basalith/tls":                      0o750,
+	"/etc/basalith/acme":                     0o700,
+	"/var/lib/basalith":                      0o711,
+	"/var/lib/basalith/postgres":             0o711,
+	"/var/lib/basalith/backups":              0o770 | fs.ModeSetgid,
+	"/var/lib/basalith/valkey-acl":           0o700,
+	"/var/lib/basalith/cache-pending-delete": 0o750,
+	"/var/log/basalith":                      0o700,
+	"/var/lib/basalith/logs":                 0o750,
 }
 
 const poolerLog = "/var/lib/basalith/logs/pgbouncer.log"

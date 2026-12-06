@@ -26,6 +26,12 @@ const (
 	codeProjectNotFound = "project_not_found"
 	codeNotAProject     = "not_a_project"
 	codeConfirmMismatch = "confirm_mismatch"
+
+	codeCacheOff          = "cache_off"
+	codeCacheNameReserved = "cache_name_reserved"
+	codeCacheExists       = "cache_exists"
+	codeCacheNotFound     = "cache_not_found"
+	codeCacheUnavailable  = "cache_unavailable"
 )
 
 // msgPoolerChanging: the PgBouncer admin console is not answering;
@@ -55,10 +61,15 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, b)
 }
 
-var dsnRe = regexp.MustCompile(`postgres(?:ql)?://[^\s@]*@`)
+var (
+	dsnRe   = regexp.MustCompile(`postgres(?:ql)?://[^\s@]*@`)
+	cacheRe = regexp.MustCompile(`rediss?://[^\s@]*@`)
+)
 
-// redact removes the credentials from connection URLs.
-func redact(s string) string { return dsnRe.ReplaceAllString(s, "postgresql://***@") }
+// redact removes the credentials from connection URLs (Postgres and cache).
+func redact(s string) string {
+	return cacheRe.ReplaceAllString(dsnRe.ReplaceAllString(s, "postgresql://***@"), "rediss://***@")
+}
 
 // writeInternal answers 500 without revealing anything and only logs the step and
 // the SQLSTATE, never the error text (Postgres copies values into it),
