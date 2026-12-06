@@ -200,6 +200,14 @@ le texte exact).
   de base réservés dans `internal/engine/names.go` ; une base existante qui
   s'appellerait déjà `default` garde sa base Postgres, mais la console refuse
   de lui ajouter un cache et dit pourquoi.
+- Scripts Lua : `+@scripting` reste ouvert (le rate limiting en a besoin),
+  mais Valkey n'a qu'un fil d'exécution : un script qui boucle bloque toutes
+  les bases. Garde-fou : `busy-reply-threshold 1000` dans `valkey.conf`, et le
+  relevé de métriques (qui passe par le socket d'admin) envoie `SCRIPT KILL`
+  dès qu'il reçoit `BUSY`. Si le script a déjà écrit (`UNKILLABLE`), il envoie
+  `SHUTDOWN NOSAVE` : Docker relance le conteneur (`unless-stopped`) et le
+  cache repart vide, ce qui est acceptable pour un cache. Un événement est
+  journalisé et une alerte part.
 - Pas de limite de connexions par utilisateur (Valkey n'en a pas) : la limite
   globale `maxclients` protège le serveur.
 
