@@ -155,7 +155,9 @@ test("cache routes: add, regenerate, remove", async () => {
   expect((await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "nope" })).body).toEqual(err("confirm_mismatch", "The retyped name does not match: nothing was deleted."));
   expect(await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "blog" })).toEqual({ status: 204, body: null });
   expect((await call("POST", "/api/v1/projects/blog/cache/reset-password")).body).toEqual(err("cache_not_found", "Database blog has no cache."));
-  expect((await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "blog" })).status).toBe(404);
+  expect((await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "blog" })).status).toBe(204);
+  expect((await call("DELETE", "/api/v1/projects/ghost/cache", { confirm: "nope" })).status).toBe(400);
+  expect((await call("DELETE", "/api/v1/projects/ghost/cache", { confirm: "ghost" })).status).toBe(404);
   expect((await call<{ projects: Project[] }>("GET", "/api/v1/projects")).body.projects.find((p) => p.name === "blog")?.cache).toBe(false);
   expect((await call("POST", "/api/v1/projects/ghost/cache")).status).toBe(404);
 });

@@ -201,13 +201,19 @@ route("POST", "/api/v1/projects/{name}/cache/reset-password", (req) => {
   return ok(cacheConnection(p.name, generatePassword(), true));
 });
 
+// Idempotent like engine.RemoveCache: a database without a cache answers 204.
+// As in the Go, the retyped name is checked before the database is looked up.
 route("DELETE", "/api/v1/projects/{name}/cache", (req) => {
-  const p = cacheProject(req);
-  if (isResponse(p)) return p;
+  const name = req.params.name;
+  const bad = validateProjectName(name);
+  if (bad) return fail(400, "invalid_name", bad);
+  const reserved = validateCacheName(name);
+  if (reserved) return fail(422, "cache_name_reserved", reserved);
   const d = decodeStrict(req.body, { confirm: "string" });
   if (!d) return invalidRequest();
-  if ((d.confirm ?? "") !== p.name) return fail(400, "confirm_mismatch", msgConfirmMismatch);
-  if (!p.cache) return fail(404, "cache_not_found", `Database ${p.name} has no cache.`);
+  if ((d.confirm ?? "") !== name) return fail(400, "confirm_mismatch", msgConfirmMismatch);
+  const p = findProject(name);
+  if (!p) return projectNotFound(name);
   p.cache = false;
   return noContent();
 });
