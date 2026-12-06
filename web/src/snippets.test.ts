@@ -83,9 +83,12 @@ describe("cache", () => {
     expect(env).toContain('REDIS_URL="rediss://');
     expect(env).not.toContain("REDIS_CA");
   });
-  it("envFile in IP mode adds REDIS_CA, never rejectUnauthorized", () => {
-    const env = envFile("a", "b", { url, ca });
-    expect(env).toContain('REDIS_CA="-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"');
+  // REDIS_CA (several lines) is given on its own: a paste of it in Vercel's
+  // .env import is not verified.
+  it("envFile with a self-signed cache: REDIS_URL only, never REDIS_CA nor rejectUnauthorized", () => {
+    const env = envFile("a", "b", { url, ca } as { url: string });
+    expect(env).toBe(`DATABASE_URL="a"\nDIRECT_URL="b"\nREDIS_URL="${url}"`);
+    expect(env).not.toContain("REDIS_CA");
     expect(env).not.toContain("rejectUnauthorized");
   });
   it("cacheSnippet: the ioredis options measured in Task 3", () => {

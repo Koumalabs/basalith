@@ -405,6 +405,19 @@ describe("New database, cache", () => {
     expect(screen.getByText(/The cache module is off/)).toBeInTheDocument();
   });
 
+  it("server unreadable: the box stays disabled and says why; while reading, it says so", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((url: string) => (String(url) === "/api/v1/server" ? new Promise<Response>((r) => { answer = r; }) : Promise.resolve(json({})))));
+    renderPage();
+    const box = screen.getByRole("checkbox", { name: /Add a Valkey cache/ });
+    expect(box).toBeDisabled();
+    expect(screen.getByText("Checking the cache module…")).toBeInTheDocument();
+    await act(async () => answer(json({ error: { code: "internal", message: "boom" } }, 500)));
+    expect(await screen.findByText(/Could not read the server, so the cache cannot be added here/)).toBeInTheDocument();
+    expect(box).toBeDisabled();
+    expect(screen.queryByText(/A user on the shared Valkey/)).not.toBeInTheDocument();
+  });
+
   it("a name Valkey keeps for itself: no Continue with the box ticked", async () => {
     mockFetch(undefined, cacheOn);
     const user = userEvent.setup();

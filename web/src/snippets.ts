@@ -83,15 +83,15 @@ export function ormGuide(orm: Orm): Guide {
   return GUIDES[orm];
 }
 
-// The cache in the .env: REDIS_URL, and on a self-signed server (IP mode) the
-// served certificate as REDIS_CA, on several lines inside the quotes (dotenv
-// and Vercel read it so).
-export type CacheEnv = { url: string; ca?: string };
+// The cache in the .env: REDIS_URL only. REDIS_CA (IP mode) is a certificate
+// on several lines: dotenv and @next/env read a double-quoted multi-line
+// value in a local .env, but a paste into Vercel's .env import is not
+// verified, so the panel gives REDIS_CA on its own, with its own copy.
+export type CacheEnv = { url: string };
 
 export function envFile(databaseUrl: string, directUrl: string, cache?: CacheEnv): string {
   let env = `DATABASE_URL="${databaseUrl}"\nDIRECT_URL="${directUrl}"`;
   if (cache) env += `\nREDIS_URL="${cache.url}"`;
-  if (cache?.ca) env += `\nREDIS_CA="${cache.ca.trim()}"`;
   return env;
 }
 

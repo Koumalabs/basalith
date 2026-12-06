@@ -639,6 +639,13 @@ describe("ConnectPanel, cache", () => {
     expect(section.textContent).toContain("When the server certificate changes, update REDIS_CA in your applications");
     expect(within(section).getByRole("tabpanel").textContent).toContain("tls: { ca: process.env.REDIS_CA },");
     expect(section.textContent).not.toContain("rejectUnauthorized");
+    // REDIS_CA goes into Vercel on its own: never in the .env copy.
+    expect(section.textContent).toContain("Add REDIS_CA on its own in Vercel: copy the value into the value field, which takes several lines.");
+    await user.click(screen.getByRole("button", { name: "Copy all in .env format" }));
+    const env = String((writeText.mock.calls.at(-1) as unknown[] | undefined)?.[0]);
+    expect(env).toContain(`\nREDIS_URL="${cacheNoPw.url}"`);
+    expect(env).not.toContain("REDIS_CA");
+    expect(env).not.toContain("BEGIN CERTIFICATE");
   });
 
   it("cache just added: read the URLs, cache password masked then shown, confirmation on close", async () => {
@@ -659,6 +666,31 @@ describe("ConnectPanel, cache", () => {
     expect(screen.getByText(/Did you copy it/)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(f.mock.calls.some((c) => String(c[0]).includes(CACHE_PW))).toBe(false);
+  });
+
+  // The password already changed on the server: a failed read of the
+  // Postgres URLs must not hide it, nor let the panel close without asking.
+  it("cache just added, /connection failing: the cache section and its password still shown, confirmation on close", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/server")) return json({ vercelRegion: "" });
+      if (u.endsWith("/connection")) return json({ error: { code: "internal", message: "Internal error, see the console log." } }, 500);
+      throw new Error(`unexpected ${u}`);
+    }));
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<MemoryRouter><ConnectPanel name="monapp" connection={null} cache={cacheWithPw} onClose={onClose} /></MemoryRouter>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Internal error, see the console log.");
+    const section = screen.getByRole("region", { name: /^Cache/ });
+    expect(screen.getByText("The cache password is shown only once: copy REDIS_URL now.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show the password" }));
+    expect(within(section).getByRole("group", { name: "REDIS_URL" }).textContent).toContain(CACHE_PW);
+    // Not the bare Close of a failed read: the usual footer, with its confirmation.
+    await user.click(screen.getByRole("button", { name: "I've copied it" }));
+    expect(screen.getByText(/Did you copy it/)).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Yes, close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("no styles.css class and no colored stroke in the Cache section", async () => {

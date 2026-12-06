@@ -143,8 +143,10 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
   }, [name, given]);
 
   // The Postgres password, the cache password, or neither, is on screen.
+  // A given cache counts even when the URLs could not be read: its password
+  // already changed on the server and is only here.
   const pgPw = conn?.passwordShown === true;
-  const cachePw = conn?.cache?.passwordShown === true;
+  const cachePw = (cache ?? conn?.cache)?.passwordShown === true;
   const withPw = pgPw || cachePw;
 
   // Control that asked for the close: it takes the focus back if cancelled.
@@ -208,6 +210,25 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
   useEffect(() => {
     if (toCache) cacheRef.current?.scrollIntoView?.({ block: "start" });
   }, [toCache]);
+
+  const shownCache = cache ?? conn?.cache ?? null;
+
+  function cacheBlock(c: CacheConnection) {
+    return (
+      <div ref={cacheRef}>
+        <CacheSection
+          cache={c}
+          shown={shown}
+          certMode={certMode}
+          fingerprint={fingerprint}
+          note={<>
+            <span className="u-pw">PASSWORD</span>: the cache password you received when the cache was added.
+            Lost it? <SettingsLink onSettings={onSettings} section="cache" />.
+          </>}
+        />
+      </div>
+    );
+  }
 
   function body() {
     if (!conn) {
@@ -286,25 +307,11 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
           {view === "direct" && <DirectView connection={conn} shown={shown} />}
           <ServerCertificate certMode={certMode} fingerprint={fingerprint} />
         </div>
-        {conn.cache && (
-          <div ref={cacheRef}>
-            <CacheSection
-              cache={conn.cache}
-              shown={shown}
-              certMode={certMode}
-              fingerprint={fingerprint}
-              note={<>
-                <span className="u-pw">PASSWORD</span>: the cache password you received when the cache was added.
-                Lost it? <SettingsLink onSettings={onSettings} section="cache" />.
-              </>}
-            />
-          </div>
-        )}
       </>
     );
   }
 
-  const footer = !conn && loadError ? (
+  const footer = !conn && loadError && !withPw ? (
     // Nothing to copy: just a way to close.
     <Button variant="primary" onClick={onClose}>Close</Button>
   ) : confirming ? (
@@ -342,6 +349,10 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
           </Callout>
         )}
         {body()}
+        {/* Out of body(): a cache received on its add or regeneration shows
+            without waiting for the Postgres URLs, even if their read fails,
+            and stays the same element once they arrive. */}
+        {shownCache && cacheBlock(shownCache)}
       </div>
     </Sheet>
   );

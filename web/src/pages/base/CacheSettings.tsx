@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useLocation } from "react-router";
-import { Check, Copy, MemoryStick, X } from "lucide-react";
+import { MemoryStick, X } from "lucide-react";
 import { api, ApiError } from "../../api";
 import type { CacheConnection, Project } from "../../api-types";
 import { useConnect } from "../../connect/ConnectContext";
-import { Button, Card, CardBody, Dialog, Input, Label, PageError, cn } from "../../ui";
-import { useCopy } from "../../useCopy";
+import { Button, Card, CardBody, Dialog, Label, PageError } from "../../ui";
+import { TypedNameConfirm } from "../TypedNameConfirm";
 import CommandBlock from "../server/CommandBlock";
 
 const CACHE_ON_CMD = "sudo basalith module enable cache";
@@ -25,7 +25,6 @@ function RemoveCacheDialog({ name, onClose, onRemoved }: { name: string; onClose
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { state: copied, copy } = useCopy({ resetMs: 1500 });
   const exact = typed === name;
 
   function close() {
@@ -48,10 +47,6 @@ function RemoveCacheDialog({ name, onClose, onRemoved }: { name: string; onClose
     }
     onRemoved();
   }
-
-  const hint = exact
-    ? "Exact name: removal is possible."
-    : typed ? "Not the exact name yet." : "The button is enabled once the name matches.";
 
   return (
     <Dialog
@@ -80,49 +75,7 @@ function RemoveCacheDialog({ name, onClose, onRemoved }: { name: string; onClose
             </li>
           ))}
         </ul>
-        <div>
-          <div className="leading-7 text-t2">
-            To confirm, type{" "}
-            <Button
-              size="sm"
-              copied={copied === "ok"}
-              className="mx-0.5 max-w-full gap-0.5 pr-1 align-middle font-mono"
-              aria-label={`Copy the name ${name}`}
-              onClick={() => void copy(name)}
-            >
-              {name}
-              <Copy size={13} strokeWidth={1.6} aria-hidden className={cn("ml-1 shrink-0", copied !== "ok" && "text-t3")} />
-              <span aria-hidden className={cn("ml-0.5 font-sans", copied !== "ok" && "text-t3")}>
-                {copied === "ok" ? "copied" : copied === "fail" ? "failed" : "copy"}
-              </span>
-            </Button>{" "}
-            below
-          </div>
-          <span className="sr-only" role="status">
-            {copied === "ok" ? "Name copied" : copied === "fail" ? "Can't copy here: type the name by hand." : ""}
-          </span>
-          <Input
-            size="lg"
-            frameClassName="mt-1.5"
-            className="font-mono placeholder:font-sans"
-            aria-label={`To confirm, type ${name} below`}
-            aria-describedby={hintId}
-            placeholder={name}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-          <p
-            id={hintId}
-            aria-live="polite"
-            className={cn("mt-2 mb-0 flex min-h-[18px] items-center gap-1.5 text-[12px]", exact ? "text-err-text" : "text-t3")}
-          >
-            {exact && <Check size={14} strokeWidth={1.6} aria-hidden />}
-            {hint}
-          </p>
-        </div>
+        <TypedNameConfirm name={name} typed={typed} onTyped={setTyped} action="removal" hintId={hintId} />
         {error && <PageError>{error}</PageError>}
       </form>
     </Dialog>
@@ -233,7 +186,7 @@ export function CacheSettings({ name, project, moduleOn }: { name: string; proje
                   <p id="cache-regen-msg" className="m-0 text-t1">The cache connections open with the old password will be cut.</p>
                   <div className="mt-3 flex items-center gap-2">
                     <Button disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
-                    <Button variant="primary" disabled={busy} onClick={() => void run("regenerated")}>Regenerate</Button>
+                    <Button variant="primary" disabled={busy} onClick={() => void run("regenerated")}>{busy ? "Regenerating…" : "Regenerate"}</Button>
                   </div>
                 </div>
               )}

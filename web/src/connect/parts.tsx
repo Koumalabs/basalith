@@ -120,7 +120,7 @@ export function ConnVariables({ connection, shown, onToggleShown, certMode = "",
       <Variable name="DIRECT_URL" tag="migrations · session mode" url={directUrl} mask={mask} />
       <div className="mt-1 flex flex-wrap gap-2">
         <CopyButton
-          text={envFile(databaseUrl, directUrl, cache)}
+          text={envFile(databaseUrl, directUrl, cache && { url: cache.url })}
           label={cache ? "Copy all in .env format" : "Copy both in .env format"}
           size="md"
         />
@@ -183,6 +183,10 @@ function CaVariable({ pem, fingerprint }: { pem: string; fingerprint?: string })
           {pem.trim()}
         </pre>
       </div>
+      <p className={NOTE}>
+        <b>Add REDIS_CA on its own in Vercel</b>: copy the value into the value field, which takes several lines. It
+        is not in the .env copy.
+      </p>
       <p className={cn(NOTE, "mb-3")}>
         {fingerprint
           ? <>REDIS_CA is the certificate with fingerprint <span className="font-mono text-[12px] break-all">{fingerprint}</span>. </>

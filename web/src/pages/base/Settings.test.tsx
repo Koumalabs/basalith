@@ -345,6 +345,22 @@ describe("Settings, cache", () => {
     expect(calls[0][1]?.method).toBe("POST");
   });
 
+  it("regenerate the cache password: \"Regenerating…\" and disabled while the request runs", async () => {
+    let answer!: (r: Response) => void;
+    const base = serve({ cache: true });
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => (String(url).endsWith("/cache/reset-password")
+      ? new Promise<Response>((r) => { answer = r; })
+      : base(url, init))));
+    const user = userEvent.setup();
+    renderPage();
+    const card = await cacheCard();
+    await user.click(within(card).getByRole("button", { name: "Regenerate cache password" }));
+    await user.click(within(card).getByRole("button", { name: "Regenerate" }));
+    expect(within(card).getByRole("button", { name: "Regenerating…" })).toBeDisabled();
+    await act(async () => answer(json(200, cacheConn)));
+    expect(await screen.findByText("The cache password is shown only once: copy REDIS_URL now.")).toBeInTheDocument();
+  });
+
   it("remove: needs the typed name, then DELETE with the confirmation", async () => {
     const f = serve({ cache: true }, cacheOn, (u, init) => (u.endsWith("/monapp/cache") && init?.method === "DELETE" ? new Response(null, { status: 204 }) : undefined));
     const user = userEvent.setup();

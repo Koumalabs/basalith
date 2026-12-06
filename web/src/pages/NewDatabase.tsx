@@ -64,6 +64,7 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [shown, setShown] = useState(false);
   const [server, setServer] = useState<ServerInfo | null>(null);
+  const [serverFailed, setServerFailed] = useState(false);
   const [cache, setCache] = useState(false);
   // Created without its cache (warning): Retry adds it.
   const [retrying, setRetrying] = useState(false);
@@ -88,7 +89,10 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
     api
       .get<ServerInfo>("/api/v1/server", { signal: ctrl.signal })
       .then(setServer)
-      .catch(() => { /* the "Backups" line is optional */ });
+      .catch((e) => {
+        // The "Backups" line is optional; the cache box says it could not tell.
+        if ((e as Error)?.name !== "AbortError") setServerFailed(true);
+      });
     return () => ctrl.abort();
   }, []);
 
@@ -252,7 +256,11 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
             <p id="db-cache-help" className="mt-1 mb-0 pl-6 text-[12px] text-t3 [overflow-wrap:anywhere]">
               {cacheOff
                 ? "The cache module is off. Turn it on on the server, then open this panel again:"
-                : <>A user on the shared Valkey, with its own password. Its keys start with <code className="font-mono">{shownName}:</code></>}
+                : serverFailed
+                  ? "Could not read the server, so the cache cannot be added here. You can add it later in the database Settings."
+                  : server === null
+                    ? "Checking the cache module…"
+                    : <>A user on the shared Valkey, with its own password. Its keys start with <code className="font-mono">{shownName}:</code></>}
             </p>
             {cacheOff && <div className="pl-6"><CommandBlock cmd={CACHE_ON_CMD} /></div>}
             {cacheReserved && (
