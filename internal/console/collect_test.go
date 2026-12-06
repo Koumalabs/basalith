@@ -68,6 +68,21 @@ func TestCacheDialer_OnlyWithModule(t *testing.T) {
 	assert.Nil(t, a, "a failed dial gives a nil interface")
 }
 
+// The watchdog runs only with the cache module on; Valkey absent is a quiet
+// round, dialed again on the next one.
+func TestCacheWatchdog_OnlyWithModule(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	cfg := config.Config{Settings: config.Settings{Modules: modules.Defaults()}}
+	assert.Nil(t, cacheWatchdog(cfg, log), "cache module off by default: no watchdog")
+	cfg.Modules = modules.Defaults()
+	cfg.Modules[modules.Cache] = true
+	cfg.ValkeySocket = filepath.Join(t.TempDir(), "absent.sock")
+	w := cacheWatchdog(cfg, log)
+	require.NotNil(t, w)
+	w.Check(context.Background())
+	assert.Empty(t, w.Event())
+}
+
 // The engine gets its cache handle only with the module on; Valkey absent
 // does not stop the engine from opening: the handle dials on demand.
 func TestWithCache(t *testing.T) {

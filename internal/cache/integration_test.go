@@ -597,3 +597,44 @@ func TestWatchdog_UnkillableShutsDown(t *testing.T) {
 		return err != nil
 	}, 10*time.Second, 200*time.Millisecond, "Valkey stopped")
 }
+
+// A fresh connection of the watchdog works while a script blocks Valkey:
+// AUTH is accepted, PING answers BUSY, and SCRIPT KILL gets through.
+func TestWatchdog_FreshDialDuringBusy(t *testing.T) {
+	_, done, v := busyValkey(t, "while true do end")
+	ctx := context.Background()
+	_, err := cache.DialAddr(ctx, v.addr, v.tls, adminPwIT)
+	require.True(t, cache.IsBusy(err), "a plain dial is refused under BUSY: %v", err)
+
+	g, err := cache.DialGuardAddr(ctx, v.addr, v.tls, adminPwIT)
+	require.NoError(t, err)
+	t.Cleanup(g.Close)
+	require.True(t, cache.IsBusy(g.Ping(ctx)))
+	require.NoError(t, g.KillScript(ctx))
+	select {
+	case err := <-done:
+		require.Error(t, err, "the looping script is stopped")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the script still runs")
+	}
+	require.NoError(t, g.Ping(ctx))
+}
+
+// A wrong password is still refused by the watchdog's dial.
+func TestWatchdog_DialGuardWrongPassword(t *testing.T) {
+	v := startValkey(t)
+	_, err := cache.DialGuardAddr(context.Background(), v.addr, v.tls, "wrong")
+	require.Error(t, err)
+}
+
+// SHUTDOWN NOSAVE sent on a connection that never reached Valkey is not a
+// restart.
+func TestWatchdog_ShutdownOnClosedConnection(t *testing.T) {
+	v := startValkey(t)
+	a, err := cache.DialAddr(context.Background(), v.addr, v.tls, adminPwIT)
+	require.NoError(t, err)
+	a.Close()
+	require.Error(t, a.ShutdownNoSave(context.Background()))
+	_, err = v.admin(t).Info(context.Background())
+	require.NoError(t, err, "Valkey still runs")
+}

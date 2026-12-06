@@ -28,6 +28,12 @@ func Dial(ctx context.Context, socket, password string) (*Admin, error) {
 type dialFunc func(ctx context.Context, d *net.Dialer) (net.Conn, error)
 
 func dial(ctx context.Context, addr string, fn dialFunc, password string) (*Admin, error) {
+	return dialWith(ctx, addr, fn, password, false)
+}
+
+// dialWith connects and checks the connection with a PING; allowBusy: a BUSY
+// answer to it counts as a live, logged-in connection (DialGuard).
+func dialWith(ctx context.Context, addr string, fn dialFunc, password string, allowBusy bool) (*Admin, error) {
 	c, err := valkey.NewClient(valkey.ClientOption{
 		InitAddress: []string{addr},
 		DialCtxFn: func(ctx context.Context, _ string, d *net.Dialer, _ *tls.Config) (net.Conn, error) {
@@ -42,7 +48,7 @@ func dial(ctx context.Context, addr string, fn dialFunc, password string) (*Admi
 		return nil, fmt.Errorf("connect to Valkey at %s as %s: %w", addr, AdminUser, err)
 	}
 	a := &Admin{c: c}
-	if err := a.c.Do(ctx, a.c.B().Ping().Build()).Error(); err != nil {
+	if err := a.c.Do(ctx, a.c.B().Ping().Build()).Error(); err != nil && !(allowBusy && IsBusy(err)) {
 		a.Close()
 		return nil, fmt.Errorf("ping Valkey at %s: %w", addr, err)
 	}

@@ -33,3 +33,10 @@ func RepairBootstrapAddr(ctx context.Context, addr string, cfg *tls.Config, admi
 		return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", addr)
 	}, adminPassword)
 }
+
+// DialGuardAddr is DialGuard over TLS on TCP.
+func DialGuardAddr(ctx context.Context, addr string, cfg *tls.Config, password string) (*Admin, error) {
+	return dialGuard(ctx, addr, func(ctx context.Context, d *net.Dialer) (net.Conn, error) {
+		return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", addr)
+	}, password)
+}

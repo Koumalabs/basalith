@@ -171,11 +171,15 @@ type fakeStore struct {
 	times    [][]store.BaseTime
 	top      [][]store.TopQuery
 	cache    []store.CacheSample
+	cacheErr error
 }
 
 func (s *fakeStore) InsertCacheSample(_ context.Context, x store.CacheSample) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cacheErr != nil {
+		return s.cacheErr
+	}
 	s.cache = append(s.cache, x)
 	return nil
 }

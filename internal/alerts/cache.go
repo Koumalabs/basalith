@@ -80,7 +80,7 @@ func cacheProblems(ctx context.Context, d DetectDeps, now time.Time) []Problem {
 	return out
 }
 
-const cacheScriptFix = "Find the app whose Lua script (EVAL) loops and fix it: each time, Basalith stops such a script within a minute, " +
+const cacheScriptFix = "Find the app whose Lua script (EVAL) loops and fix it: each time, Basalith stops such a script within about 2 seconds, " +
 	"and restarts Valkey, emptying the cache, when the script already wrote."
 
 // growth adds the increases of a counter over pts; a decrease is a restart

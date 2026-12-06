@@ -17,12 +17,10 @@ import (
 // fakeCacheAdmin answers like Valkey through the admin socket: infos one per
 // call (the last one repeats).
 type fakeCacheAdmin struct {
-	mu       sync.Mutex
-	infos    []infoReply
-	kill     error
-	shutdown error
-	calls    []string
-	closed   int
+	mu     sync.Mutex
+	infos  []infoReply
+	calls  []string
+	closed int
 }
 
 type infoReply struct {
@@ -47,16 +45,6 @@ func (a *fakeCacheAdmin) callsOf(cmd string) []string {
 		}
 	}
 	return out
-}
-
-func (a *fakeCacheAdmin) KillScript(context.Context) error {
-	a.calls = append(a.calls, "SCRIPT KILL")
-	return a.kill
-}
-
-func (a *fakeCacheAdmin) ShutdownNoSave(context.Context) error {
-	a.calls = append(a.calls, "SHUTDOWN NOSAVE")
-	return a.shutdown
 }
 
 func (a *fakeCacheAdmin) Close() { a.closed++ }
@@ -130,63 +118,91 @@ func TestCollector_CacheUnreachableLogsOncePerOutage(t *testing.T) {
 	assert.Equal(t, 5, *dials)
 }
 
-func TestCollector_CacheBusyKillsScript(t *testing.T) {
+// BUSY on the pass's INFO: the watchdog deals with the script; the pass
+// writes nothing, keeps its connection and logs no outage.
+func TestCollector_CacheBusyIsNotAnOutage(t *testing.T) {
 	e := newCollEnv(t)
 	admin := &fakeCacheAdmin{infos: []infoReply{{err: cache.ErrBusy}, {info: cacheInfo}}}
-	e.withCache(admin)
+	dials, _ := e.withCache(admin)
 	e.collect(t)
 
-	assert.Equal(t, []string{"INFO", "SCRIPT KILL", "INFO"}, admin.calls)
-	require.Len(t, e.st.cache, 1)
-	assert.Equal(t, store.CacheScriptKilled, e.st.cache[0].Event)
-	assert.Equal(t, int64(10<<20), e.st.cache[0].Used, "read again once the script is stopped")
-	assert.Contains(t, e.log.String(), "step=cache_watchdog")
-	assert.Contains(t, e.log.String(), "action=script_kill")
+	assert.Equal(t, []string{"INFO"}, admin.calls, "the pass never stops a script itself")
+	assert.Empty(t, e.st.cache)
 	assert.Zero(t, admin.closed)
+	assert.NotContains(t, e.log.String(), "cache unreachable")
+	e.at(collectEvery)
+	e.collect(t)
+	assert.Len(t, e.st.cache, 1)
+	assert.Equal(t, 1, *dials)
 }
 
-func TestCollector_CacheBusyEndedByItself(t *testing.T) {
+// withWatchdog gives the collector a watchdog that has just done event.
+func (e *collEnv) withWatchdog(t *testing.T, event string) *CacheWatchdog {
+	t.Helper()
+	g := &fakeGuard{pings: []error{cache.ErrBusy}}
+	if event == store.CacheRestarted {
+		g.kill = cache.ErrUnkillable
+	}
+	w := NewCacheWatchdog(func(context.Context) (CacheGuard, error) { return g, nil }, nil)
+	w.Check(context.Background())
+	require.Equal(t, event, w.Event())
+	e.c.d.Watchdog = w
+	return w
+}
+
+func TestCollector_CacheWritesWatchdogEvent(t *testing.T) {
 	e := newCollEnv(t)
-	admin := &fakeCacheAdmin{infos: []infoReply{{err: cache.ErrBusy}, {info: cacheInfo}}, kill: cache.ErrNotBusy}
+	admin := &fakeCacheAdmin{infos: []infoReply{{info: cacheInfo}}}
 	e.withCache(admin)
+	w := e.withWatchdog(t, store.CacheScriptKilled)
 	e.collect(t)
 
-	assert.Equal(t, []string{"INFO", "SCRIPT KILL", "INFO"}, admin.calls)
 	require.Len(t, e.st.cache, 1)
-	assert.Empty(t, e.st.cache[0].Event)
-	assert.NotContains(t, e.log.String(), "cache_watchdog")
+	assert.Equal(t, store.CacheSample{At: e.now, Used: 10 << 20, Max: 64 << 20, Evicted: 7, AuthFailures: 95, Clients: 4, Event: store.CacheScriptKilled},
+		e.st.cache[0], "the event goes with the real counters")
+	assert.Empty(t, w.Event(), "written once")
+	e.at(collectEvery)
+	e.collect(t)
+	assert.Empty(t, e.st.cache[1].Event)
 }
 
-func TestCollector_CacheUnkillableRestarts(t *testing.T) {
+// After a restart the pass dials anew instead of reading on the connection
+// that went with Valkey, and logs no outage.
+func TestCollector_CacheRestartDialsAgain(t *testing.T) {
 	e := newCollEnv(t)
 	admin := &fakeCacheAdmin{infos: []infoReply{{info: cacheInfo}}}
 	dials, _ := e.withCache(admin)
 	e.collect(t)
-
-	admin.infos, admin.calls, admin.kill = []infoReply{{err: cache.ErrBusy}}, nil, cache.ErrUnkillable
+	w := e.withWatchdog(t, store.CacheRestarted)
 	e.at(collectEvery)
 	e.collect(t)
 
-	assert.Equal(t, []string{"INFO", "SCRIPT KILL", "SHUTDOWN NOSAVE"}, admin.calls)
+	assert.Equal(t, 1, admin.closed)
+	assert.Equal(t, 2, *dials)
 	require.Len(t, e.st.cache, 2)
-	assert.Equal(t, store.CacheSample{At: e.now, Max: 64 << 20, Event: store.CacheRestarted}, e.st.cache[1],
-		"the last known limit, the cache starting over empty")
-	assert.Contains(t, e.log.String(), "action=shutdown_nosave")
-	assert.Equal(t, 1, admin.closed, "the connection went with Valkey")
-	assert.NotContains(t, e.log.String(), "cache unreachable", "a restart asked for is not an outage")
-
-	admin.infos = []infoReply{{info: cacheInfo}}
-	e.at(collectEvery)
-	e.collect(t)
-	assert.Equal(t, 2, *dials, "dialed again after the restart")
+	assert.Equal(t, store.CacheRestarted, e.st.cache[1].Event)
+	assert.Empty(t, w.Event())
+	assert.NotContains(t, e.log.String(), "cache unreachable")
 }
 
-func TestCollector_CacheShutdownRefused(t *testing.T) {
+// An event the pass could not write waits for the next pass.
+func TestCollector_CacheEventKeptUntilWritten(t *testing.T) {
 	e := newCollEnv(t)
-	admin := &fakeCacheAdmin{infos: []infoReply{{err: cache.ErrBusy}}, kill: cache.ErrUnkillable, shutdown: errors.New("ERR Errors trying to SHUTDOWN")}
+	admin := &fakeCacheAdmin{infos: []infoReply{{err: errors.New("i/o timeout")}, {info: cacheInfo}}}
 	e.withCache(admin)
+	w := e.withWatchdog(t, store.CacheScriptKilled)
 	e.collect(t)
-	assert.Empty(t, e.st.cache)
-	assert.Contains(t, e.log.String(), "step=cache_watchdog")
-	assert.Equal(t, 1, admin.closed)
+	assert.Equal(t, store.CacheScriptKilled, w.Event(), "INFO failed: nothing written")
+
+	e.st.cacheErr = errors.New("database down")
+	e.at(collectEvery)
+	e.collect(t)
+	assert.Equal(t, store.CacheScriptKilled, w.Event(), "the write failed")
+
+	e.st.cacheErr = nil
+	e.at(collectEvery)
+	e.collect(t)
+	require.Len(t, e.st.cache, 1)
+	assert.Equal(t, store.CacheScriptKilled, e.st.cache[0].Event)
+	assert.Empty(t, w.Event())
 }

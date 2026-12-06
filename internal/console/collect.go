@@ -37,8 +37,16 @@ func RunCollector(ctx context.Context, cfg config.Config, log *slog.Logger) erro
 		return err
 	}
 	secrets := []string{cfg.AdminDSN, cfg.PoolerAdminDSN, cfg.AuthPassword, cfg.ExplorerPassword, cfg.ValkeyAdminPassword}
+	// The cache watchdog starts first and on its own: Postgres down, or the
+	// collector waiting for it, must not leave a looping script running.
+	wd := cacheWatchdog(cfg, log)
+	if wd != nil {
+		go wd.Run(ctx)
+	}
 	return runWithRetry(ctx, log, secrets, time.Second, 30*time.Second, sleepCtx,
-		func(ctx context.Context) (func(context.Context), func(), error) { return openCollector(ctx, cfg, log) })
+		func(ctx context.Context) (func(context.Context), func(), error) {
+			return openCollector(ctx, cfg, log, wd)
+		})
 }
 
 // sleepCtx waits for d; false if ctx is canceled before.
@@ -81,7 +89,7 @@ func runWithRetry(ctx context.Context, log *slog.Logger, secrets []string, base,
 
 // openCollector opens the engine, the store and the pool, and returns the collection
 // loop with the closing of everything it opened.
-func openCollector(ctx context.Context, cfg config.Config, log *slog.Logger) (func(context.Context), func(), error) {
+func openCollector(ctx context.Context, cfg config.Config, log *slog.Logger, wd *status.CacheWatchdog) (func(context.Context), func(), error) {
 	pooler := engine.NewPgBouncerPooler(cfg.PgBouncerProjectsFile, cfg.PoolerAdminDSN, cfg.BackendHost, cfg.BackendPort)
 	e, err := engine.Open(ctx, cfg.AdminDSN, engine.Secrets{AuthPassword: cfg.AuthPassword, ExplorerPassword: cfg.ExplorerPassword}, pooler, engine.Settings{
 		PublicHost:  cfg.PublicHost,
@@ -113,6 +121,7 @@ func openCollector(ctx context.Context, cfg config.Config, log *slog.Logger) (fu
 	smp := hostinfo.NewSampler(diskPath)
 	c := status.NewCollector(status.CollectorDeps{
 		Cache:    cacheDialer(cfg),
+		Watchdog: wd,
 		Store:    st,
 		PG:       pool,
 		Host:     smp.Snapshot,
@@ -139,4 +148,19 @@ func cacheDialer(cfg config.Config) func(ctx context.Context) (status.CacheAdmin
 		}
 		return a, nil
 	}
+}
+
+// cacheWatchdog returns the watchdog that stops the scripts blocking Valkey,
+// on its own admin connection; nil when the cache module is off.
+func cacheWatchdog(cfg config.Config, log *slog.Logger) *status.CacheWatchdog {
+	if !cfg.Modules.On(modules.Cache) {
+		return nil
+	}
+	return status.NewCacheWatchdog(func(ctx context.Context) (status.CacheGuard, error) {
+		a, err := cache.DialGuard(ctx, cfg.ValkeySocket, cfg.ValkeyAdminPassword)
+		if err != nil {
+			return nil, err // never a nil *cache.Admin inside the interface
+		}
+		return a, nil
+	}, log)
 }

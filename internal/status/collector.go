@@ -63,8 +63,6 @@ type CollectorStore interface {
 // CacheAdmin is the connection to Valkey as basalith-admin (cache.Admin).
 type CacheAdmin interface {
 	Info(ctx context.Context) (cache.Info, error)
-	KillScript(ctx context.Context) error
-	ShutdownNoSave(ctx context.Context) error
 	Close()
 }
 
@@ -82,8 +80,11 @@ type CollectorDeps struct {
 	// Cache dials Valkey through its admin socket; nil: the cache module is
 	// off and nothing about the cache is read or logged.
 	Cache func(ctx context.Context) (CacheAdmin, error)
-	Now   func() time.Time
-	Log   *slog.Logger
+	// Watchdog stops the scripts that block Valkey on its own clock; the
+	// pass writes what it did with its sample. nil: nothing to write.
+	Watchdog *CacheWatchdog
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 // Collector samples the server state and writes it to the store.
@@ -114,10 +115,9 @@ type Collector struct {
 	// readPgLogs reads the Postgres logs (ReadPgLogs; replaced in tests).
 	readPgLogs func(ctx context.Context) (IngestResult, error)
 
-	// The cache: the open admin connection (nil: dial on the next pass),
-	// the last memory limit read, and the outage log.
+	// The cache: the open admin connection (nil: dial on the next pass)
+	// and the outage log.
 	cacheAdmin  CacheAdmin
-	cacheMax    int64
 	cacheOutage *engine.OutageLog
 }
 
@@ -213,8 +213,6 @@ func rate(prev, cur int64, secs float64) *float64 {
 func (c *Collector) pass(ctx context.Context) error {
 	now := c.d.Now()
 	s := store.Sample{At: now}
-	// First: a script that blocks Valkey is stopped without waiting for the
-	// Postgres reads.
 	cs, haveCache := c.readCache(ctx, now)
 
 	if c.d.Host != nil {
@@ -312,6 +310,8 @@ func (c *Collector) pass(ctx context.Context) error {
 	if haveCache {
 		if err := c.d.Store.InsertCacheSample(ctx, cs); err != nil {
 			c.fail("cache_save", err)
+		} else if cs.Event != "" {
+			c.d.Watchdog.Recorded(cs.Event)
 		}
 	}
 

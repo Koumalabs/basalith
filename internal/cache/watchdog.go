@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
+	"syscall"
 
 	"github.com/valkey-io/valkey-go"
 )
@@ -51,16 +54,50 @@ func (a *Admin) KillScript(ctx context.Context) error {
 
 // ShutdownNoSave stops Valkey without saving (SHUTDOWN NOSAVE): Docker starts
 // the container again (--restart unless-stopped) and the cache starts empty.
-// The connection closing is the expected answer; only a refusal from Valkey
-// is an error.
+// Valkey closing the connection is the expected answer and the proof that it
+// stopped; any other outcome (a refusal, a timeout, a connection that was
+// already closed on this side) is an error: nothing says Valkey restarted.
 func (a *Admin) ShutdownNoSave(ctx context.Context) error {
 	err := a.do(ctx, "SHUTDOWN", "NOSAVE").Error()
-	var verr *valkey.ValkeyError
 	switch {
-	case errors.As(err, &verr):
-		return fmt.Errorf("stop Valkey (SHUTDOWN NOSAVE): %w", err)
-	case err != nil && ctx.Err() != nil:
+	case closedByServer(err):
+		return nil
+	case err == nil:
+		return errors.New("stop Valkey (SHUTDOWN NOSAVE): Valkey answered instead of stopping")
+	case ctx.Err() != nil:
 		return fmt.Errorf("stop Valkey (SHUTDOWN NOSAVE): %w", ctx.Err())
+	}
+	return fmt.Errorf("stop Valkey (SHUTDOWN NOSAVE): %w", err)
+}
+
+// closedByServer says whether err is the other end closing the connection.
+func closedByServer(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+}
+
+// DialGuard connects the watchdog to Valkey as basalith-admin on its Unix
+// socket. Unlike Dial, it works while a script blocks Valkey: the login is
+// accepted then, and only the PING that checks the connection gets BUSY.
+// That BUSY proves a live, logged-in connection, the one SCRIPT KILL and
+// SHUTDOWN NOSAVE need.
+func DialGuard(ctx context.Context, socket, password string) (*Admin, error) {
+	return dialGuard(ctx, socket, func(ctx context.Context, d *net.Dialer) (net.Conn, error) {
+		return d.DialContext(ctx, "unix", socket)
+	}, password)
+}
+
+func dialGuard(ctx context.Context, addr string, fn dialFunc, password string) (*Admin, error) {
+	return dialWith(ctx, addr, fn, password, true)
+}
+
+// Ping checks the connection; IsBusy(err) while a script blocks Valkey.
+func (a *Admin) Ping(ctx context.Context) error {
+	if err := a.do(ctx, "PING").Error(); err != nil {
+		if IsBusy(err) {
+			return err
+		}
+		return fmt.Errorf("ping Valkey: %w", err)
 	}
 	return nil
 }
