@@ -231,7 +231,7 @@ watch_valkey() {
 	branch="image-watch/valkey-$(printf '%s' "$dig" | cut -c8-19)"
 	already "$branch" && return 0
 
-	replace "$olddig" "$dig" "$valkeyfile" deploy/e2e/clients/valkey/run.sh
+	replace "$olddig" "$dig" "$valkeyfile"
 	grep -q "$dig" "$valkeyfile" || die "$valkeyfile did not get the digest"
 
 	publish "$branch" "chore(valkey): valkey/valkey:$tag digest (image watch)" "The tag \`valkey/valkey:$tag\` now points to \`$dig\` (multi-architecture index) instead of \`$olddig\`, in \`internal/cachesetup/image.go\`.

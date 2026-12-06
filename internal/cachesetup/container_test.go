@@ -47,6 +47,18 @@ type fakeAdmin struct {
 	safe    []error // successive answers of CheckSafe; the last one repeats
 	repairs int
 	closed  bool
+	// live: the settings Valkey runs with; missing keys answer the wanted ones.
+	live map[string]string
+}
+
+func (a *fakeAdmin) Setting(_ context.Context, key string) (string, error) {
+	if v, ok := a.live[key]; ok {
+		return v, nil
+	}
+	return map[string]string{
+		"tls-port": "6380", "maxmemory": "1073741824", "maxclients": "1000",
+		"tls-cert-file": cachesetup.CertFile, "tls-key-file": cachesetup.KeyFile,
+	}[key], nil
 }
 
 func (a *fakeAdmin) CheckSafe(context.Context) error {
@@ -205,6 +217,30 @@ func TestEnsure_PortChangeRestarts(t *testing.T) {
 	assert.True(t, changed)
 	assert.True(t, e.ran("docker restart basalith-valkey"))
 	assert.Contains(t, e.read(cachesetup.ConfPath), "tls-port 7000")
+}
+
+// A run that wrote valkey.conf and stopped before the restart: the file is
+// already right, Valkey still listens on the old port.
+func TestEnsure_RestartsOnLiveSettingsNotOnFile(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.root, cachesetup.ConfPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	require.NoError(t, os.WriteFile(p, testConfig().Conf(), 0o644))
+	existing(e, "running", cachesetup.Image)
+	e.admin.live = map[string]string{"tls-port": "6381"}
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.True(t, e.ran("docker restart basalith-valkey"))
+}
+
+func TestEnsure_NoRestartWhenLiveSettingsMatch(t *testing.T) {
+	e := newEnv(t)
+	existing(e, "running", cachesetup.Image)
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.False(t, e.ran("docker restart"))
 }
 
 func TestEnsure_NewImageRecreates(t *testing.T) {

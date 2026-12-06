@@ -234,6 +234,11 @@ func (a *Admin) userFlags(ctx context.Context, user string) (map[string]bool, er
 	return set, nil
 }
 
+// Setting returns a Valkey setting as CONFIG GET reports it.
+func (a *Admin) Setting(ctx context.Context, key string) (string, error) {
+	return a.config(ctx, key)
+}
+
 func (a *Admin) config(ctx context.Context, key string) (string, error) {
 	m, err := a.do(ctx, "CONFIG", "GET", key).AsStrMap()
 	if err != nil {

@@ -1,7 +1,6 @@
 package cachesetup
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +29,8 @@ var (
 type Admin interface {
 	CheckSafe(ctx context.Context) error
 	Repair(ctx context.Context, adminPassword string) error
+	// Setting is CONFIG GET of one setting.
+	Setting(ctx context.Context, key string) (string, error)
 	Close()
 }
 
@@ -81,8 +82,6 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	}
 
 	conf := c.Conf()
-	oldConf, _ := f.Read(ConfPath)
-	confChanged := !bytes.Equal(oldConf, conf)
 	if err := f.MkdirAll(ConfDir, 0o755, "root", "root"); err != nil {
 		return false, fsFailure(err)
 	}
@@ -140,12 +139,6 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 			}
 			changed = true
 		}
-		if confChanged {
-			if _, err := docker(ctx, r, "restart", Container); err != nil {
-				return false, diagnose(ctx, r, c.Port, err)
-			}
-			changed = true
-		}
 	default:
 		if _, err := docker(ctx, r, "start", Container); err != nil {
 			return false, diagnose(ctx, r, c.Port, err)
@@ -157,11 +150,57 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	if err != nil {
 		return false, err
 	}
+	// What Valkey runs with is decided on its live settings, never on a
+	// comparison of the file: a run stopped after writing valkey.conf and
+	// before the restart would leave the old settings for good.
+	stale, err := staleSettings(ctx, a, c)
+	if err != nil {
+		a.Close()
+		return false, err
+	}
+	if stale != "" {
+		a.Close()
+		if _, err := docker(ctx, r, "restart", Container); err != nil {
+			return false, diagnose(ctx, r, c.Port, err)
+		}
+		changed = true
+		if a, err = waitReady(ctx, r, c.Port, adminPassword); err != nil {
+			return false, err
+		}
+	}
 	defer a.Close()
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
 		return false, err
 	}
 	return changed, nil
+}
+
+// staleSettings returns the name of the first live setting that differs from
+// c, "" if Valkey runs with all of them.
+func staleSettings(ctx context.Context, a Admin, c Config) (string, error) {
+	want := []struct{ key, val string }{
+		{"tls-port", strconv.Itoa(c.Port)},
+		{"maxmemory", strconv.FormatInt(c.MaxMemory, 10)},
+		{"maxclients", strconv.Itoa(c.MaxClients)},
+		{"tls-cert-file", c.CertFile},
+		{"tls-key-file", c.KeyFile},
+	}
+	for _, w := range want {
+		got, err := a.Setting(ctx, w.key)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", &StartError{
+				Cause: "Valkey runs but its setting " + w.key + " cannot be read: " + err.Error() + ".",
+				Fix:   "Run \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
+			}
+		}
+		if got != w.val {
+			return w.key, nil
+		}
+	}
+	return "", nil
 }
 
 // lookup returns the uid of basalith-valkey, the gid of the console group
@@ -175,7 +214,10 @@ func lookup() (uid, gid, keyGID int, err error) {
 		return 0, 0, 0, accountError(err)
 	}
 	if uid <= 0 || gid <= 0 || keyGID <= 0 {
-		return 0, 0, 0, errors.New("Valkey must not run as root: the IDs of its account and groups must be strictly positive")
+		return 0, 0, 0, &StartError{
+			Cause: "Valkey would run as root: the IDs of " + User + " and of the groups basalith and basalith-pgbouncer must be strictly positive.",
+			Fix:   "Run \"id " + User + "\" and \"getent group basalith basalith-pgbouncer\" to see which one is 0, fix it, then run sudo basalith install again.",
+		}
 	}
 	return uid, gid, keyGID, nil
 }
