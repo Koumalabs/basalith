@@ -956,3 +956,52 @@ func TestPlanModule_EnableCache_Actions(t *testing.T) {
 	assert.Contains(t, all, "6380")
 	assert.Contains(t, all, "30 new connections per second")
 }
+
+// A failed removal puts the module back on, with nothing pending: the
+// disable can be run again.
+func TestApplyModule_CacheDisableRemovalFails(t *testing.T) {
+	fx := newFixture(t)
+	calls := fx.installedWithCache()
+	fx.inst.hooks.removeCache = func(context.Context, system.Runner) error {
+		return errors.New("docker: daemon not responding")
+	}
+	p, err := fx.inst.PlanModule(context.Background(), modules.Cache, false, ModuleOptions{})
+	require.NoError(t, err)
+	p.Confirmation = CacheRemovePhrase
+	_, err = fx.inst.ApplyModule(context.Background(), p)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "The cache module stays enabled.")
+	assert.Contains(t, se.Fix, "sudo basalith module disable cache again")
+	assert.Equal(t, "on", fx.conf()[modules.Cache.Key()])
+	assert.True(t, fx.view().Modules[modules.Cache])
+	assert.Equal(t, fx.confSettings().Digest(), fx.state().SettingsDigest, "nothing pending")
+
+	fx.inst.hooks.removeCache = func(context.Context, system.Runner) error { calls.removed++; return nil }
+	p, err = fx.inst.PlanModule(context.Background(), modules.Cache, false, ModuleOptions{})
+	require.NoError(t, err)
+	p.Confirmation = CacheRemovePhrase
+	_, err = fx.inst.ApplyModule(context.Background(), p)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls.removed)
+	assert.Empty(t, fx.conf()[modules.Cache.Key()])
+}
+
+// With the cache on and the firewall off, Valkey listens publicly: enabling
+// the firewall must not offer its port for the extra ports list.
+func TestPlanModule_EnableFirewall_CachePortNotOffered(t *testing.T) {
+	fx := newFixture(t)
+	fx.fakeCache()
+	in := fx.inputs()
+	in.With = []modules.Name{modules.Cache}
+	in.Without = []modules.Name{modules.Firewall}
+	_, err := fx.inst.Run(context.Background(), in)
+	require.NoError(t, err)
+	fx.asInstalled()
+	fx.fake.On("ss -ltnpH", out(`LISTEN 0 511 0.0.0.0:6380 0.0.0.0:* users:(("valkey-server",pid=1234,fd=6))`+"\n"+
+		`LISTEN 0 511 0.0.0.0:443 0.0.0.0:* users:(("caddy",pid=1235,fd=6))`+"\n"), nil)
+	p, err := fx.inst.PlanModule(context.Background(), modules.Firewall, true, ModuleOptions{})
+	require.NoError(t, err)
+	require.Len(t, p.Exposed, 1)
+	assert.Equal(t, 443, p.Exposed[0].Port)
+}

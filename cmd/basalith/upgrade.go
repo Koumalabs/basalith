@@ -197,7 +197,8 @@ func updatesUpgradeNotice(f system.Files) string {
 	return upgrade.UpdatesNotice(vals, s, install.UpdatesNoticed(f))
 }
 
-// installFinished returns an error if the 8 steps are not all done.
+// installFinished returns an error if the steps are not all done (a state
+// from before the cache step is migrated by install.Load).
 func installFinished() error {
 	st, err := install.Load(system.Files{}, install.StatePath)
 	if err != nil {

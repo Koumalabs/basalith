@@ -262,6 +262,10 @@ func (i *Installer) exposed(ctx context.Context, in Inputs) ([]hostcheck.Exposed
 	if s.Modules.On(modules.Certificate) {
 		known = append(known, 80)
 	}
+	// Valkey: the cache module opens its port itself (0 when off).
+	if p := cachePort(s); p != 0 {
+		known = append(known, p)
+	}
 	known = append(known, s.ExtraPorts...)
 	all, err := i.Host.Exposed(ctx, known)
 	if err != nil {

@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,4 +199,86 @@ func TestRun_LegacyHalfStateResumes(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(fx.root, StatePath))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"steps": 9`)
+}
+
+// installedWithCache installs with the cache module on, Valkey holding users
+// (its ACL file exists), and the machine answering as installed.
+func (fx *fixture) installedWithCache() *cacheCalls {
+	fx.t.Helper()
+	calls := fx.fakeCache()
+	in := fx.inputs()
+	in.With = []modules.Name{modules.Cache}
+	_, err := fx.inst.Run(context.Background(), in)
+	require.NoError(fx.t, err)
+	fx.drain()
+	fx.asInstalled()
+	fx.fake.On("docker inspect -f {{.State.Status}} basalith-pgbouncer", out("running\n"), nil)
+	fx.inst.hooks.reload = func(context.Context, string) error { return nil }
+	require.NoError(fx.t, fx.inst.Files.MkdirAll(cachesetup.ACLDir, 0o700, "", ""))
+	require.NoError(fx.t, fx.inst.Files.Write(cachesetup.ACLFile, []byte("user myapp on\n"), 0o600, "", ""))
+	return calls
+}
+
+// Turning the cache off through install or upgrade is refused: Valkey and
+// its users would stay, unconfirmed.
+func TestPrepare_CacheOnToOffRefused(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedWithCache()
+	before := fx.snapshot()
+
+	in := fx.inputs()
+	in.Without = []modules.Name{modules.Cache}
+	_, err := fx.inst.Run(context.Background(), in)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, MsgCacheOffRefused, se.Cause)
+	assert.Contains(t, se.Fix, "sudo basalith module disable cache")
+	assert.Equal(t, before, fx.snapshot(), "nothing written")
+
+	// Edited by hand, then upgrade.
+	vals := fx.conf()
+	delete(vals, modules.Cache.Key())
+	fx.writeConf(vals)
+	_, err = fx.inst.Reconcile(context.Background())
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Fix, "sudo basalith upgrade")
+	require.ErrorAs(t, fx.inst.FirewallOffCheck(context.Background()), &se, "the upgrade preflight refuses too")
+
+	// Without the ACL file (cache already removed), the change goes through.
+	require.NoError(t, os.RemoveAll(filepath.Join(fx.root, cachesetup.ACLDir)))
+	_, err = fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+}
+
+func TestReadConf_ValkeyPasswordLost(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedWithCache()
+	vals := fx.conf()
+	delete(vals, keyValkeyPw)
+	fx.writeConf(vals)
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, MsgValkeyPasswordLost, se.Cause)
+	assert.Contains(t, se.Fix, cachesetup.ACLFile)
+	_, ok := fx.conf()[keyValkeyPw]
+	assert.False(t, ok, "never regenerated silently")
+}
+
+func TestStepCache_RAMUnreadable(t *testing.T) {
+	fx := newFixture(t)
+	calls := fx.fakeCache()
+	fx.inst.Host.Resources = func() (int, uint64, uint64, string, error) {
+		return 0, 0, 0, "", errors.New("no /proc/meminfo")
+	}
+	s := fx.settings()
+	s.Modules[modules.Cache] = true
+	r := &run{i: fx.inst, h: fx.inst.hooks.withDefaults(), ctx: context.Background(), settings: s}
+	_, err := stepCache(context.Background(), r)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "The RAM could not be measured")
+	assert.Contains(t, se.Fix, config.KeyCacheMaxMemory)
+	assert.Contains(t, se.Fix, LogPath)
+	assert.Empty(t, calls.ensure)
 }

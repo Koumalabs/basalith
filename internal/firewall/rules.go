@@ -199,10 +199,12 @@ func (s Spec) Nft() ([]byte, error) {
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.sshPorts()))
 	if s.CachePort != 0 {
 		// Before the accept: past 30 new connections per second (burst 60)
-		// from one address, the next ones are dropped. One meter per
-		// family, each with its own name.
-		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache4 { ip saddr %s } drop\n", s.CachePort, cacheLimit)
-		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache6 { ip6 saddr %s } drop\n", s.CachePort, cacheLimit)
+		// from one source, the next ones are dropped. One meter per family,
+		// each with its own name; IPv6 counts per /64 (one host usually
+		// holds the whole /64). An entry idle for 60 s is forgotten, so the
+		// meters do not grow without bound.
+		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache4 { ip saddr timeout 60s %s } drop\n", s.CachePort, cacheLimit)
+		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache6 { ip6 saddr and ffff:ffff:ffff:ffff:: timeout 60s %s } drop\n", s.CachePort, cacheLimit)
 	}
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.OpenPorts()))
 	if s.Tailscale {

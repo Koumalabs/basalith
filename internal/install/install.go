@@ -1116,6 +1116,9 @@ func (r *run) prepare() (State, error) {
 	if err := r.offFirewallCheck(st); err != nil {
 		return State{}, err
 	}
+	if err := r.offCacheCheck(st); err != nil {
+		return State{}, err
+	}
 
 	if r.in.UseTailscale {
 		ip, name, ok := hostcheck.Tailscale(r.ctx, i.Runner)
@@ -1195,6 +1198,33 @@ func (r *run) offFirewallCheck(st State) error {
 	return r.i.ufwKeepsOpen(r.ctx, r.settings, again)
 }
 
+// offCacheCheck refuses that install or upgrade turn the cache module from
+// on to off (BASALITH_MODULE_CACHE edited by hand, box unchecked): step 9
+// does not touch Valkey without the module, so it would keep running with
+// every cache user valid, and nobody would have confirmed their deletion.
+// "On": step 9 is done and the ACL file of Valkey exists (it holds the
+// users; "module disable cache" removes it). Read only, before any write.
+// ApplyModule does the change itself, confirmed.
+func (r *run) offCacheCheck(st State) error {
+	if r.moduleChange || r.settings.Modules.On(modules.Cache) || !st.IsDone(cacheStep) {
+		return nil
+	}
+	if !aclExists(r.i.Files) {
+		return nil
+	}
+	again := "sudo basalith install"
+	if r.reconcile {
+		again = "sudo basalith upgrade"
+	}
+	return &StepError{
+		Cause: MsgCacheOffRefused,
+		Fix:   "Put " + modules.Cache.Key() + "=\"on\" back in " + config.DefaultFile + " (or check the cache box again), then run sudo basalith module disable cache, which asks for confirmation and removes Valkey and its users. To keep the cache, just run " + again + " again with the module on.",
+	}
+}
+
+// MsgCacheOffRefused: install or upgrade would turn the cache module off.
+const MsgCacheOffRefused = "The cache module would go from on to off: install does not remove Valkey and its users, which would stay reachable."
+
 // FirewallOffCheck is offFirewallCheck on the settings of basalith.conf,
 // as Reconcile would read them: "upgrade" runs it with the binary in
 // place, before any change. Read only.
@@ -1213,7 +1243,10 @@ func (i *Installer) FirewallOffCheck(ctx context.Context) error {
 		return err
 	}
 	r.settings = settings
-	return r.offFirewallCheck(st)
+	if err := r.offFirewallCheck(st); err != nil {
+		return err
+	}
+	return r.offCacheCheck(st)
 }
 
 // consoleStep is the step that creates the administrator account.
@@ -1333,18 +1366,25 @@ func (r *run) readConf(st State) error {
 		}
 	}
 
-	// A secret already given to Postgres (step 4) or to the pgbouncer_auth role
-	// (step 5) is not regenerated: the database keeps the old one.
+	// A secret already given to Postgres (step 4), to the pgbouncer_auth role
+	// (step 5) or to Valkey (its ACL file) is not regenerated: each keeps the
+	// old one.
 	lost := []struct {
 		key  string
 		gone bool
 	}{
 		{keyPostgresPw, st.IsDone(4) || postgresDataExists(r.i.Files)},
 		{keyAuthPw, st.IsDone(5)},
+		// The ACL file of Valkey holds the hash of the admin password: a new
+		// one would be refused, and only deleting the cache users gets out.
+		{keyValkeyPw, aclExists(r.i.Files)},
 	}
 	for _, l := range lost {
 		if r.conf[l.key] != "" || !l.gone {
 			continue
+		}
+		if l.key == keyValkeyPw {
+			return &StepError{Cause: MsgValkeyPasswordLost, Fix: valkeyLostFix}
 		}
 		cause := "basalith.conf has disappeared while Postgres is already installed: its passwords are lost."
 		if !missing {
@@ -1406,9 +1446,24 @@ func (r *run) loadConf(st State) error {
 
 const confFix = "Check " + config.DefaultFile + " (format KEY=\"value\") and the disk space, then run sudo basalith install again."
 
+// MsgValkeyPasswordLost: the admin password of the cache is gone while its
+// ACL file, which holds its hash, is still there.
+const MsgValkeyPasswordLost = "basalith.conf no longer contains " + keyValkeyPw + " while the cache is installed: Valkey would refuse a new one."
+
+// valkeyLostFix: put the password back, or start the cache over without its
+// users.
+const valkeyLostFix = "Put " + keyValkeyPw + " back in " + config.DefaultFile + " from a backup of /etc/basalith, then run sudo basalith install again. Without a backup, delete " + cachesetup.ACLFile + " (every cache user is lost; Valkey starts over empty), then run sudo basalith install again."
+
 // lostSecretFix: what can honestly be done when a secret already given
 // to Postgres has disappeared.
 const lostSecretFix = "Put " + config.DefaultFile + " back from a backup of /etc/basalith (or from " + ConfKeptPath + ", left by sudo basalith uninstall --keep-data), then run sudo basalith install again; without a backup, you have to start over from a blank server (sudo basalith uninstall --delete-data resets the machine)."
+
+// aclExists says whether the ACL file of Valkey exists (a link or a special
+// file counts: something is there).
+func aclExists(f system.Files) bool {
+	_, err := f.Lstat(cachesetup.ACLFile)
+	return err == nil
+}
 
 // postgresDataExists says whether the Postgres data folder is not empty
 // (container already created by a run interrupted before the end of step 4).

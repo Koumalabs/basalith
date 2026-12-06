@@ -457,12 +457,33 @@ func TestValidate_CachePortCollides(t *testing.T) {
 	for _, p := range []int{6432, 5432, 7400, 80, 443, 9000} {
 		s := DefaultSettings()
 		s.PublicHost = "db.exemple.com"
+		s.Modules[modules.Cache] = true
 		s.CachePort = p
 		s.ExtraPorts = []int{9000}
 		err := s.Validate()
 		require.Error(t, err, p)
 		assert.Contains(t, err.Error(), KeyCachePort, p)
 	}
+}
+
+// A server from before the cache may already use 6380: without the cache
+// module, the cache port collides with nothing.
+func TestValidate_CachePortOnlyWithModule(t *testing.T) {
+	s := DefaultSettings()
+	s.PublicHost = "db.exemple.com"
+	s.ExtraPorts = []int{6380}
+	require.NoError(t, s.Validate())
+	s.PoolerPort = 6380
+	s.ExtraPorts = nil
+	require.NoError(t, s.Validate())
+
+	s = DefaultSettings()
+	s.PublicHost = "db.exemple.com"
+	s.ExtraPorts = []int{6380}
+	s.Modules[modules.Cache] = true
+	err := s.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), KeyCachePort)
 }
 
 func TestParseSettings_CacheBadValues(t *testing.T) {

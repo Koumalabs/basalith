@@ -173,6 +173,17 @@ Action: Put … back from a backup of /etc/basalith (or from …, left by sudo b
 
 **What to do.** Put the file back from a backup, as the action says. Without a backup, start over from a blank server. **Never delete `/etc/basalith/basalith.conf`.**
 
+### The cache password has disappeared
+
+```text
+Message: basalith.conf no longer contains BASALITH_VALKEY_ADMIN_PASSWORD while the cache is installed: Valkey would refuse a new one.
+Action: Put BASALITH_VALKEY_ADMIN_PASSWORD back in /etc/basalith/basalith.conf from a backup of /etc/basalith, then run sudo basalith install again. Without a backup, delete /var/lib/basalith/valkey-acl/users.acl (every cache user is lost; Valkey starts over empty), then run sudo basalith install again.
+```
+
+**Why.** The cache users file of Valkey (`/var/lib/basalith/valkey-acl/users.acl`) holds the admin password that Basalith generated. Basalith cannot guess it, and Valkey would refuse a new one. Nothing was changed.
+
+**What to do.** Put the line back from a backup. Without a backup, delete the users file as the action says: the applications then need new cache users.
+
 ### The kept configuration is not trustworthy
 
 ```text
@@ -332,7 +343,7 @@ cache port 6380: no limit of new connections per IP address with UFW (only with 
 ### The cache port is refused by the firewall
 
 ```text
-Message: The cache port 0 is invalid: it must be between 1 and 65535.
+Message: The cache port 70000 is invalid: it must be between 1 and 65535.
 Message: The cache port cannot be 5432: it is the Postgres one, which Basalith never opens.
 Message: The cache port cannot be 7400: it is the console one, which Basalith never opens.
 Message: The cache port cannot be 443: Basalith never opens it.
@@ -778,9 +789,10 @@ This step runs only if the `cache` module is on (`--with cache`, or `sudo basali
 ### Measuring the RAM failed
 
 ```text
-Message: measuring the RAM: …
+Message: The RAM could not be measured to size the cache: …
+Action: Write a size in bytes in BASALITH_CACHE_MAXMEMORY in /etc/basalith/basalith.conf (for example 268435456 for 256 MiB), then run sudo basalith install again. The log: /var/log/basalith/install.log.
 ```
 
 **Why.** Without `BASALITH_CACHE_MAXMEMORY`, the memory of the cache is a tenth of the RAM (64 MiB at least), and the RAM could not be read.
 
-**What to do.** Run the installation again. If it fails again, write a size in bytes in `BASALITH_CACHE_MAXMEMORY` in `/etc/basalith/basalith.conf` (for example `268435456` for 256 MiB).
+**What to do.** Write a size in bytes in `BASALITH_CACHE_MAXMEMORY`, as the action says, then run the installation again. The log gives the exact error.

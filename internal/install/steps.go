@@ -1193,7 +1193,8 @@ func stepCache(ctx context.Context, r *run) (string, error) {
 	if mem == 0 {
 		ram, err := r.i.ram()
 		if err != nil {
-			return "", fmt.Errorf("measuring the RAM: %w", err)
+			return "", &StepError{Cause: "The RAM could not be measured to size the cache: " + shortErr(err) + ".",
+				Fix: "Write a size in bytes in " + config.KeyCacheMaxMemory + " in " + config.DefaultFile + " (for example 268435456 for 256 MiB), then run sudo basalith install again. The log: " + LogPath + "."}
 		}
 		mem = config.CacheMaxMemoryFor(int64(ram))
 	}

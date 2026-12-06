@@ -429,7 +429,19 @@ func (r *run) applyModule(p ModulePlan, old string) error {
 	case modules.Cache:
 		if !p.Enable {
 			if err := r.removeCache(); err != nil {
-				return err
+				if r.ctx.Err() != nil {
+					return r.ctx.Err()
+				}
+				// The module goes back on, nothing pending: the disable can
+				// simply be run again (Remove and RemoveAll accept what is
+				// already gone).
+				se := toStepError(err, r.redact)
+				if rerr := r.restoreModule(p.Module, old, false, false); rerr != nil {
+					re := toStepError(rerr, r.redact)
+					return &StepError{Cause: se.Cause + " The old setting could not be put back in place: " + re.Cause,
+						Fix: "Run sudo basalith install again to bring the machine back in line with " + config.DefaultFile + "."}
+				}
+				return &StepError{Cause: se.Cause + " The cache module stays enabled.", Fix: se.Fix}
 			}
 		}
 		// The cache port follows the module.
@@ -459,11 +471,11 @@ func (r *run) removeCache() error {
 			return r.ctx.Err()
 		}
 		return &StepError{Cause: system.Redact("The Valkey container could not be removed: "+shortErr(err)+".", r.redact),
-			Fix: "Run \"sudo docker rm -f " + cachesetup.Container + "\", then run sudo basalith install again."}
+			Fix: "Check Docker (sudo systemctl status docker), then run sudo basalith module disable cache again."}
 	}
 	if err := r.i.Files.RemoveAll(cachesetup.ACLDir); err != nil {
 		return &StepError{Cause: "Valkey is removed, but its users could not be deleted (" + cachesetup.ACLDir + "): " + shortErr(err) + ".",
-			Fix: "Run \"sudo rm -rf " + cachesetup.ACLDir + "\", then run sudo basalith install again."}
+			Fix: "Check the disk and the permissions of " + cachesetup.ACLDir + ", then run sudo basalith module disable cache again."}
 	}
 	line := "Cache: Valkey removed, its users deleted"
 	r.i.logf("   %s", line)
@@ -527,7 +539,12 @@ func (r *run) replay(n int) error {
 func (r *run) restoreModule(n modules.Name, old string, firewallOn, redoCert bool) error {
 	r.i.logf("   %s put back to %s", n.Key(), old)
 	r.conf[n.Key()] = old
-	settings, err := mergeSettings(r.conf, *r.st, r.in, true)
+	// The choices carry the module's new state (withSettings): without it,
+	// the file's old value wins.
+	in := r.in
+	in.With = slices.DeleteFunc(slices.Clone(in.With), func(m modules.Name) bool { return m == n })
+	in.Without = slices.DeleteFunc(slices.Clone(in.Without), func(m modules.Name) bool { return m == n })
+	settings, err := mergeSettings(r.conf, *r.st, in, true)
 	if err != nil {
 		return err
 	}

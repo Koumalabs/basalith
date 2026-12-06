@@ -35,8 +35,8 @@ type Config struct {
 	PoolerAdminPassword string
 	BackupDir           string
 	// ValkeyAdminPassword: password of the basalith-admin user of the cache,
-	// generated at install when the cache module is on. ValkeySocket: the
-	// Unix socket of Valkey.
+	// generated once at install, whether or not the cache module is on.
+	// ValkeySocket: the Unix socket of Valkey.
 	ValkeyAdminPassword string
 	ValkeySocket        string
 	BackupRetentionDays int

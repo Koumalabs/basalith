@@ -330,9 +330,12 @@ func (s Settings) Validate() error {
 			}
 		}
 	}
+	// The cache port collides with the others only when the cache runs: a
+	// server from before the cache may already use 6380 elsewhere.
+	cacheOn := s.Modules.On(modules.Cache)
 	if !valid(s.CachePort) {
 		add(KeyCachePort + " must be an integer between 1 and 65535")
-	} else {
+	} else if cacheOn {
 		for _, o := range []struct {
 			label string
 			port  int
@@ -392,7 +395,7 @@ func (s Settings) Validate() error {
 			add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
 		case p == s.PostgresPort:
 			add(fmt.Sprintf("%s contains %d, the Postgres port: Postgres is never opened to the Internet", KeyExtraPorts, p))
-		case p == s.CachePort:
+		case cacheOn && p == s.CachePort:
 			add(fmt.Sprintf("%s contains %d, which is %s: the cache port is opened by the cache module itself", KeyExtraPorts, p, KeyCachePort))
 		case p == s.ConsolePort:
 			add(fmt.Sprintf("%s contains %d, the console port: the console is never opened to the Internet", KeyExtraPorts, p))

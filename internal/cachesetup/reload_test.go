@@ -2,7 +2,6 @@ package cachesetup_test
 
 import (
 	"bufio"
-
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"

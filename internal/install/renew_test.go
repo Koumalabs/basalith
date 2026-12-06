@@ -316,3 +316,16 @@ func TestReloadRenewed_ValkeyFailureStaysPending(t *testing.T) {
 	assert.Len(t, *calls, 1)
 	assert.Equal(t, SourceACME, servedSource(fx.files))
 }
+
+func TestRenewCert_SelfSignedPendingReloadsValkey(t *testing.T) {
+	fx := selfSignedRenewFix(t, SourceSelfSignedPending)
+	calls := fx.withCache()
+	fx.d.Config.PublicHost = testPublicIP
+	res, err := RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.True(t, res.Reloaded)
+	assert.True(t, res.SelfSigned)
+	assert.Equal(t, []string{"reload", "reload valkey"}, fx.order)
+	assert.Len(t, *calls, 1)
+	assert.Equal(t, SourceSelfSigned, servedSource(fx.files))
+}

@@ -207,8 +207,8 @@ func TestNft_CachePortLimited(t *testing.T) {
 	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380}.Nft()
 	require.NoError(t, err)
 	s := string(got)
-	limit4 := "tcp dport 6380 ct state new meter basalith_cache4 { ip saddr limit rate over 30/second burst 60 packets } drop"
-	limit6 := "tcp dport 6380 ct state new meter basalith_cache6 { ip6 saddr limit rate over 30/second burst 60 packets } drop"
+	limit4 := "tcp dport 6380 ct state new meter basalith_cache4 { ip saddr timeout 60s limit rate over 30/second burst 60 packets } drop"
+	limit6 := "tcp dport 6380 ct state new meter basalith_cache6 { ip6 saddr and ffff:ffff:ffff:ffff:: timeout 60s limit rate over 30/second burst 60 packets } drop"
 	accept := "tcp dport { 80, 6380, 6432 } accept"
 	require.Contains(t, s, limit4)
 	require.Contains(t, s, limit6)
