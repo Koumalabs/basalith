@@ -17,7 +17,7 @@ The `cache` module is **off** by default, so that an update never opens a public
 sudo basalith module enable cache
 ```
 
-Or at installation: `sudo basalith install --with cache`. This starts the `basalith-valkey` container, opens the cache port in the firewall (port `6380` by default) and limits new connections per IP address.
+Or at installation: `sudo basalith install --with cache`. This starts the `basalith-valkey` container on port `6380` by default. With the `firewall` module on, it also opens that port in the firewall and limits new connections per IP address; with the module off, opening the port on the server is up to you.
 
 **Open port 6380 at your hosting provider**, as you did for port 6432: the firewall of the provider is separate from the one on the server. Then check from your computer:
 
@@ -95,7 +95,7 @@ const limiter = new RateLimiterRedis({
 
 ## Without a domain
 
-On a server without a domain, the certificate is self-signed. Never turn certificate verification off (`rejectUnauthorized: false`): give the client the server's certificate instead, so that it still checks it talks to your server.
+On a server without a domain, the certificate is self-signed. Never turn certificate verification off: give the client the server's certificate instead, so that it still checks it talks to your server.
 
 1. In the **Connect** panel, copy the **REDIS_CA** value (the server certificate, which is public). The command line does not print it: take it from the console.
 2. In Vercel, add `REDIS_CA` as its own variable, by itself, and not inside a pasted `.env`: the certificate has several lines.
@@ -124,7 +124,7 @@ If the self-signed certificate changes, update `REDIS_CA`. When you [add a domai
 - **The cache is emptied** when Valkey restarts, and when Basalith updates the Valkey image: nothing is written to disk. Only the users and their passwords survive. It is not backed up.
 - **No client-side caching**: `CLIENT TRACKING` is refused, because it would leak the names of other databases' keys. Leave the option off (it is off by default in ioredis and node-redis).
 - **Refused commands**: `INFO`, `KEYS`, `SCAN`, `FLUSHDB`, `FLUSHALL`, `SELECT`, `DBSIZE`, pub/sub, and the other commands that list or touch the whole keyspace. There is one logical database only.
-- **A Lua script that runs for more than 1 second** blocks every database, because Valkey runs one command at a time. Basalith stops it. If it had already written, it cannot be stopped without a restart: Valkey restarts, the cache starts empty, and an alert is sent.
+- **A Lua script that runs for more than 1 second** blocks every database, because Valkey runs one command at a time. Basalith stops it within about 2 seconds after that first second. If it had already written, it cannot be stopped without a restart: Valkey restarts, the cache starts empty, and an alert is sent.
 
 ## What protects the cache
 

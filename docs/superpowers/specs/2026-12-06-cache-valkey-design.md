@@ -203,11 +203,21 @@ le texte exact).
   de lui ajouter un cache et dit pourquoi.
 - Scripts Lua : `+@scripting` reste ouvert (le rate limiting en a besoin),
   mais Valkey n'a qu'un fil d'exécution : un script qui boucle bloque toutes
-  les bases. Garde-fou : `busy-reply-threshold 1000` dans `valkey.conf`, et le
-  relevé de métriques (qui passe par le socket d'admin) envoie `SCRIPT KILL`
-  dès qu'il reçoit `BUSY`. Si le script a déjà écrit (`UNKILLABLE`), il envoie
+  les bases. Garde-fou : `busy-reply-threshold 1000` dans `valkey.conf`, et une
+  boucle de surveillance dédiée dans le processus du collecteur
+  (`basalith-collector`), sur sa propre connexion d'admin par le socket. Toutes
+  les 2 secondes environ elle envoie `PING` ; sur `BUSY`, elle envoie
+  `SCRIPT KILL`. Si le script a déjà écrit (`UNKILLABLE`), elle envoie
   `SHUTDOWN NOSAVE` : Docker relance le conteneur (`unless-stopped`) et le
-  cache repart vide, ce qui est acceptable pour un cache. Un événement est
+  cache repart vide, ce qui est acceptable pour un cache. Le redémarrage n'est
+  compté que si Valkey a bien fermé la connexion. Cette boucle ne dépend ni du
+  passage minute du collecteur, ni de son verrou Postgres, ni de Postgres : un
+  script bloquant est donc arrêté environ 2 secondes après le seuil de
+  1 seconde. Une nouvelle connexion ouverte pendant `BUSY` compte comme
+  vivante (l'authentification passe, seul le `PING` reçoit `BUSY`), pour que la
+  boucle agisse même après avoir perdu la sienne. Module `cache` désactivé :
+  la boucle ne tourne pas. Le passage minute garde le relevé (`INFO`) et
+  enregistre avec son échantillon ce que la boucle a fait ; un événement est
   journalisé et une alerte part.
 - Pas de limite de connexions par utilisateur (Valkey n'en a pas) : la limite
   globale `maxclients` protège le serveur.

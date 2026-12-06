@@ -756,9 +756,11 @@ password into this file.
    `FLUSHDB`, `FLUSHALL`, `INFO`, `DBSIZE`, `SELECT 1`, `PUBLISH c m`.
 10. `CLIENT TRACKING ON BCAST` is refused (`NOPERM`).
 11. `EVAL "return redis.call('get','other:a')" 0` is refused (`NOPERM`).
-12. A Lua `while true do end` through `EVAL` is killed after about 1 second
+12. A Lua `while true do end` through `EVAL` is killed within about 2 seconds
+    after the 1-second threshold, even with Postgres stopped
     (`EVAL "while true do end" 0` returns an error, other databases keep
-    answering), and the alert `Script stopped` arrives within a few minutes.
+    answering), and the `Cache` alert "a Lua script ran for more than 1
+    second…" arrives within a few minutes.
 13. With an ioredis app (`keyPrefix`, `enableReadyCheck: false`) and
     `rate-limiter-flexible`: no warning on connection, the 6th `consume` of 5
     points is rejected, the keys are under `myapp:rl:`.
@@ -785,8 +787,10 @@ password into this file.
 20. `sudo basalith cert renew --force` (or a domain change): Valkey serves the
     new certificate without restart, `doctor` stays green.
 21. Fill the memory (`SET` large values in a loop): keys are evicted, the Server
-    page shows the evictions; after 30 minutes full, the `Cache full` alert.
-22. Failed logins above 100 in 10 minutes: the `Failed logins` alert.
+    page shows the evictions; after 30 minutes full, the `Cache` alert "more
+    than 95% of the cache memory used…".
+22. Failed logins above 100 in 10 minutes: the `Cache` alert "N failed logins
+    on the cache…".
 23. `sudo docker restart basalith-valkey`: users and passwords survive, the
     cache is empty, apps reconnect.
 24. `sudo basalith install --without cache` and `sudo basalith upgrade` with the

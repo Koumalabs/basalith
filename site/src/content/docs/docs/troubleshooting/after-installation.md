@@ -765,14 +765,14 @@ No channel left: disable the module (sudo basalith module disable alerts) or set
 
 ### The cache alerts
 
-With the `cache` module and the `alerts` module on, four alerts watch the cache. They arrive like the others (see [Alerts](/docs/guides/alerts/)).
+With the `cache` module and the `alerts` module on, four alerts watch the cache. They arrive like the others (see [Alerts](/docs/guides/alerts/)), all titled `Cache`: the message tells them apart.
 
-| Alert | Message | What to do |
+| Title | Message | What to do |
 |---|---|---|
-| Failed logins | `N failed logins on the cache in 10 minutes (more than 100): someone is trying passwords, or an app uses an old one` | Compare the `REDIS_URL` of your apps with the console: a reset password stops the old one at once. If no app of yours is failing, close the cache port at your hosting provider to the addresses that do not need it. The passwords are 32 random characters: guessing one is hopeless. |
-| Cache full | `more than 95% of the cache memory used for 30 minutes, and keys keep being evicted` | Rate limiting is only best effort while the cache is full. Raise `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again; or shorten the lifetime of the keys of the database that fills it. |
-| Script stopped | `a Lua script ran for more than 1 second and blocked the cache of every database; Basalith stopped it (SCRIPT KILL)` | Find the app whose Lua script (`EVAL`) loops and fix it. Nothing was lost. |
-| Valkey restarted | `a Lua script that had already written blocked the cache of every database; Basalith restarted Valkey and the cache is empty since` | Same fix. A script that already wrote cannot be stopped, so Basalith restarts Valkey (`SHUTDOWN NOSAVE`); Docker starts it again and the cache is empty. |
+| Cache | `N failed logins on the cache in 10 minutes (more than 100): someone is trying passwords, or an app uses an old one` | Compare the `REDIS_URL` of your apps with the console: a reset password stops the old one at once. If no app of yours is failing, close the cache port at your hosting provider to the addresses that do not need it. The passwords are 32 random characters: guessing one is hopeless. |
+| Cache | `more than 95% of the cache memory used for 30 minutes, and keys keep being evicted` | Rate limiting is only best effort while the cache is full. Raise `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again; or shorten the lifetime of the keys of the database that fills it. |
+| Cache | `a Lua script ran for more than 1 second and blocked the cache of every database; Basalith stopped it (SCRIPT KILL) at HH:MM UTC` | Find the app whose Lua script (`EVAL`) loops and fix it. Nothing was lost. Basalith stops such a script within about 2 seconds after its first second. |
+| Cache | `a Lua script that had already written blocked the cache of every database; Basalith restarted Valkey at HH:MM UTC and the cache is empty since` | Same fix. A script that already wrote cannot be stopped, so Basalith restarts Valkey (`SHUTDOWN NOSAVE`); Docker starts it again and the cache is empty. |
 
 A stopped or restarting `basalith-valkey` container raises the usual "service" alert.
 
@@ -889,9 +889,11 @@ The cache module is off. Turn it on first: sudo basalith module enable cache
 #### The cache already exists, or does not exist
 
 ```text
-Database <name> already has a cache.
-Database <name> has no cache.
+Database <name> already has a cache. To change its password: sudo basalith project cache reset-password <name>
+Database <name> has no cache. To add one: sudo basalith project cache add <name>
 ```
+
+In the console, the messages stop after the first sentence.
 
 **Why.** You added a cache that is already there, or removed or reset one that is not.
 
@@ -906,6 +908,17 @@ The cache did not answer: try again in a few seconds. If it lasts, run "sudo bas
 **Why.** Valkey is stopped, restarting, or was refused its admin socket. No password appears in this message or in the logs.
 
 **What to do.** Wait a few seconds and try again. Then `sudo basalith doctor` (the `Cache` line) and `sudo docker logs basalith-valkey`.
+
+#### The cache works, but a step after the change failed
+
+```text
+The cache is added and works, but Valkey could not save it to its ACL file: it would be lost if Valkey restarted before its next successful save. Run sudo basalith doctor.
+The new cache password works, but a step after the change failed: connections opened with the old password may stay open until they reconnect, and the change would be lost if Valkey restarted before its next successful save. Run sudo basalith doctor.
+```
+
+**Why.** Valkey took the new user or password, then failed to save its ACL file or to close the old connections. The URL shown with the message is the one that works: the old password no longer does.
+
+**What to do.** Copy the URL shown. Then run `sudo basalith doctor` (the `Cache` line) and `sudo docker logs basalith-valkey`. Once Valkey saves again, the next cache change saves this one too; until then, a restart of Valkey would lose it, and the cache must then be regenerated.
 
 #### The database was created without its cache
 
