@@ -79,6 +79,14 @@ func (a *Admin) DeleteUser(ctx context.Context, name string) error {
 	if err := a.do(ctx, "ACL", "DELUSER", name).Error(); err != nil {
 		return fmt.Errorf("delete the cache user %s: %w", name, err)
 	}
+	// Saved at once: if what follows fails and Valkey restarts, the user
+	// does not come back from the ACL file.
+	if err := a.save(ctx); err != nil {
+		return err
+	}
+	if err := afterDelUser(); err != nil {
+		return err
+	}
 	if err := a.killClients(ctx, name); err != nil {
 		return err
 	}
@@ -87,6 +95,9 @@ func (a *Admin) DeleteUser(ctx context.Context, name string) error {
 	}
 	return a.save(ctx)
 }
+
+// afterDelUser lets the tests fail a delete right after ACL DELUSER.
+var afterDelUser = func() error { return nil }
 
 // ResetPassword gives the cache user of a database a new password and closes
 // its clients: the old password stops working at once.

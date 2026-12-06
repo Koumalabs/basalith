@@ -18,7 +18,7 @@ func TestProjectRule(t *testing.T) {
 		"-keys", "-scan", "-randomkey", "-dbsize", "-select", "-swapdb", "-move",
 		"-flushdb", "-flushall", "-script|flush", "-script|kill", "-function",
 		"-wait", "-waitaof", "-object", "-migrate",
-		"-@dangerous", "-@admin", "-@pubsub", "-client|tracking",
+		"-@dangerous", "-@admin", "-@pubsub", "-client|tracking", "-script|show",
 	} {
 		assert.Contains(t, rule, want)
 	}

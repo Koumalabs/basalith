@@ -22,6 +22,9 @@ const AdminUser = "basalith-admin"
 // without checking its key patterns, so a database could watch the key names
 // of all the others. Client-side caching is lost; ioredis and node-redis do
 // not turn it on by default.
+//
+// -script|show is added too: the script cache is shared, and SCRIPT SHOW
+// would return the body of another database's script.
 func ProjectRule(name, passwordSHA256Hex string) []string {
 	return []string{
 		"reset", "on", "#" + passwordSHA256Hex,
@@ -32,7 +35,7 @@ func ProjectRule(name, passwordSHA256Hex string) []string {
 		"-@dangerous", "-@admin", "-@pubsub",
 		"-keys", "-scan", "-randomkey", "-dbsize", "-select", "-swapdb", "-move", "-flushdb", "-flushall",
 		"-script|flush", "-script|kill", "-function", "-wait", "-waitaof", "-object", "-migrate",
-		"-client|tracking",
+		"-client|tracking", "-script|show",
 	}
 }
 

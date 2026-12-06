@@ -18,3 +18,11 @@ func DialAddr(ctx context.Context, addr string, cfg *tls.Config, password string
 
 // Client exposes the admin connection to the tests.
 func (a *Admin) Client() valkey.Client { return a.c }
+
+// FailAfterDelUser makes DeleteUser fail right after ACL DELUSER, until the
+// test ends.
+func FailAfterDelUser(t interface{ Cleanup(func()) }, err error) {
+	old := afterDelUser
+	afterDelUser = func() error { return err }
+	t.Cleanup(func() { afterDelUser = old })
+}

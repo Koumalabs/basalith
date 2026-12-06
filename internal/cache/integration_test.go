@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -263,6 +264,7 @@ func TestProjectUser_Denied(t *testing.T) {
 		{"DEBUG", "SLEEP", "0"},
 		{"SCRIPT", "FLUSH"},
 		{"SCRIPT", "KILL"},
+		{"SCRIPT", "SHOW", "0123456789012345678901234567890123456789"},
 		{"FUNCTION", "LIST"},
 		{"FUNCTION", "FLUSH"},
 		{"SUBSCRIBE", "x"},
@@ -403,6 +405,22 @@ func TestDeleteUser_RemovesKeysAndClients(t *testing.T) {
 	// Idempotent: deleting a missing user again is not an error.
 	require.NoError(t, a.DeleteUser(ctx, "myapp"))
 	require.NoError(t, a.DeleteUser(ctx, "neverexisted"))
+}
+
+// TestDeleteUser_SavedBeforeCleanup: a delete that fails after ACL DELUSER
+// (closing clients, deleting keys) has already saved the ACL file, so the
+// user does not come back when Valkey reloads it (restart).
+func TestDeleteUser_SavedBeforeCleanup(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, _, _ := projectUsers(t, v)
+	cache.FailAfterDelUser(t, errors.New("injected failure"))
+	require.Error(t, a.DeleteUser(ctx, "myapp"))
+
+	require.NoError(t, do(ctx, a.Client(), "ACL", "LOAD").Error())
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"other": true}, users)
 }
 
 func TestResetPassword_OldFails(t *testing.T) {
