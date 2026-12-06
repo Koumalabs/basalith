@@ -147,22 +147,43 @@ func cacheSource(cfg config.Config, st *store.Store, certPEM func(ctx context.Co
 	if !cfg.Modules.On(modules.Cache) {
 		return nil, func() {}
 	}
-	port := cfg.Settings.WithDefaultPorts().CachePort
-	admin := cache.NewLazy(cfg.ValkeySocket, cfg.ValkeyAdminPassword)
-	svc := cacheaccess.New(admin, st, cacheaccess.Settings{
-		Host:       cfg.PublicHost,
-		Port:       port,
-		SelfSigned: cfg.CertMode() == "selfsigned",
-		CA:         certPEM,
-	}, units.CacheLockPath, log)
+	svc, closeCache := CacheAccesses(cfg, st, certPEM, log)
 	return &api.CacheSource{
 		Host:     cfg.PublicHost,
-		Port:     port,
+		Port:     cfg.Settings.WithDefaultPorts().CachePort,
 		Latest:   st.LatestCacheSample,
 		Since:    st.CacheSince,
 		Accesses: svc,
 		Now:      time.Now,
-	}, admin.Close
+	}, closeCache
+}
+
+// CacheAccesses returns the service of the cache accesses, shared by the
+// console and the command line (basalith cache), on a Valkey handle dialed
+// on demand; nil when the cache module is off. certPEM gives the served
+// certificate in self-signed mode (CertPEM). The returned function closes
+// the Valkey handle.
+func CacheAccesses(cfg config.Config, d cacheaccess.Dates, certPEM func(ctx context.Context) []byte, log *slog.Logger) (*cacheaccess.Service, func()) {
+	if !cfg.Modules.On(modules.Cache) {
+		return nil, func() {}
+	}
+	admin := cache.NewLazy(cfg.ValkeySocket, cfg.ValkeyAdminPassword)
+	svc := cacheaccess.New(admin, d, cacheaccess.Settings{
+		Host:       cfg.PublicHost,
+		Port:       cfg.Settings.WithDefaultPorts().CachePort,
+		SelfSigned: cfg.CertMode() == "selfsigned",
+		CA:         certPEM,
+	}, units.CacheLockPath, log)
+	return svc, admin.Close
+}
+
+// CertPEM returns a reader of the served self-signed certificate (nil in
+// any other mode), for the command line; log nil discards.
+func CertPEM(cfg config.Config, log *slog.Logger) func(ctx context.Context) []byte {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return newCertStatus(cfg, log).PEM
 }
 
 // updatesSource: the update files (read as basalith, 0640

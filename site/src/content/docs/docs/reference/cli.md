@@ -89,6 +89,51 @@ Back up all databases (run every night by systemd).
 basalith backup run
 ```
 
+## basalith cache
+
+Manage the accesses to the shared Valkey cache.
+
+- [`basalith cache create`](#basalith-cache-create): Create a cache access and print its credentials
+- [`basalith cache delete`](#basalith-cache-delete): Delete a cache access and all its keys
+- [`basalith cache list`](#basalith-cache-list): List the cache accesses
+- [`basalith cache password`](#basalith-cache-password): Give a cache access a new password and print its credentials
+
+### basalith cache create
+
+Create a cache access and print its credentials.
+
+```sh
+basalith cache create <name>
+```
+
+### basalith cache delete
+
+Delete a cache access and all its keys.
+
+```sh
+basalith cache delete <name> [flags]
+```
+
+| Option | Description |
+| --- | --- |
+| `--confirm <string>` | Access name, to skip the question. |
+
+### basalith cache list
+
+List the cache accesses.
+
+```sh
+basalith cache list
+```
+
+### basalith cache password
+
+Give a cache access a new password and print its credentials.
+
+```sh
+basalith cache password <name>
+```
+
 ## basalith cert
 
 TLS certificate.

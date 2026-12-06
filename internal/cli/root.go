@@ -22,6 +22,10 @@ type Deps struct {
 	In  io.Reader
 	// Projects returns a ProjectService and a cleanup function.
 	Projects func(ctx context.Context) (ProjectService, func(), error)
+	// CacheAccess returns the service of the cache accesses (basalith cache)
+	// and a cleanup function; a nil service and cacheaccess.ErrOff when the
+	// cache module is off.
+	CacheAccess func(ctx context.Context) (CacheAccessService, func(), error)
 	// Admins returns an AdminService and a cleanup function.
 	Admins func(ctx context.Context) (AdminService, func(), error)
 	// Collect runs the metrics collector until ctx is cancelled (basalith
@@ -143,6 +147,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	if deps.In != nil {
 		root.SetIn(deps.In)
 	}
-	root.AddCommand(newVersionCommand(), newProjectCommand(deps), newAdminCommand(deps), newConsoleCommand(deps), newCollectCommand(deps), newFirewallCommand(deps), newBackupCommand(deps), newRestoreCommand(deps), newInstallCommand(deps), newStatusCommand(deps), newDoctorCommand(deps), newCertCommand(deps), newUpgradeCommand(deps), newUninstallCommand(deps), newLogsCommand(deps), newModuleCommand(deps), newAlertsCommand(deps), newInventoryCommand(deps), newUpdatesCommand(deps), newPoolCommand(deps), newDomainCommand(deps))
+	root.AddCommand(newVersionCommand(), newProjectCommand(deps), newAdminCommand(deps), newConsoleCommand(deps), newCollectCommand(deps), newFirewallCommand(deps), newBackupCommand(deps), newRestoreCommand(deps), newInstallCommand(deps), newStatusCommand(deps), newDoctorCommand(deps), newCertCommand(deps), newUpgradeCommand(deps), newUninstallCommand(deps), newLogsCommand(deps), newModuleCommand(deps), newAlertsCommand(deps), newInventoryCommand(deps), newUpdatesCommand(deps), newPoolCommand(deps), newDomainCommand(deps), newCacheCommand(deps))
 	return root
 }
