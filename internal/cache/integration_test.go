@@ -1,0 +1,495 @@
+package cache_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/valkey-io/valkey-go"
+
+	"github.com/basalith/basalith/internal/cache"
+	"github.com/basalith/basalith/internal/cachesetup"
+)
+
+const adminPwIT = "valkey-admin-test-password"
+
+// valkeyIT is a real Valkey at the pinned image, configured like production
+// (port 0, TLS port, databases 1, aclfile with default off and
+// basalith-admin), except that the tests reach it over TLS on TCP instead of
+// the Unix socket, which Docker Desktop does not share with macOS.
+type valkeyIT struct {
+	addr string
+	tls  *tls.Config
+}
+
+func startValkey(t *testing.T) *valkeyIT {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("integration test: skipped with -short")
+	}
+	ctx := context.Background()
+	certPEM, keyPEM, pool := selfSigned(t)
+	conf := strings.Join([]string{
+		"port 0",
+		"tls-port 6379",
+		"bind * -::*",
+		"tls-cert-file /usr/local/etc/valkey/cert.pem",
+		"tls-key-file /usr/local/etc/valkey/key.pem",
+		"tls-auth-clients no",
+		`tls-protocols "TLSv1.2 TLSv1.3"`,
+		"unixsocket /tmp/valkey.sock",
+		"unixsocketperm 770",
+		"aclfile /data/users.acl",
+		"databases 1",
+		`save ""`,
+		"appendonly no",
+		"maxmemory 64mb",
+		"maxmemory-policy allkeys-lru",
+		"protected-mode yes",
+		"",
+	}, "\n")
+	acl := "user default off\nuser basalith-admin on #" + cache.HashPassword(adminPwIT) + " ~* &* +@all\n"
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        cachesetup.Image,
+			ExposedPorts: []string{"6379/tcp"},
+			Cmd:          []string{"valkey-server", "/usr/local/etc/valkey/valkey.conf"},
+			Files: []testcontainers.ContainerFile{
+				{Reader: strings.NewReader(conf), ContainerFilePath: "/usr/local/etc/valkey/valkey.conf", FileMode: 0o644},
+				{Reader: strings.NewReader(string(certPEM)), ContainerFilePath: "/usr/local/etc/valkey/cert.pem", FileMode: 0o644},
+				{Reader: strings.NewReader(string(keyPEM)), ContainerFilePath: "/usr/local/etc/valkey/key.pem", FileMode: 0o644},
+				{Reader: strings.NewReader(acl), ContainerFilePath: "/data/users.acl", FileMode: 0o600},
+			},
+			WaitingFor: wait.ForAll(
+				wait.ForLog("Ready to accept connections"),
+				wait.ForListeningPort("6379/tcp"),
+			).WithDeadline(60 * time.Second),
+		},
+		Started: true,
+	})
+	testcontainers.CleanupContainer(t, c)
+	require.NoError(t, err)
+	host, err := c.Host(ctx)
+	require.NoError(t, err)
+	port, err := c.MappedPort(ctx, "6379/tcp")
+	require.NoError(t, err)
+	return &valkeyIT{
+		addr: net.JoinHostPort(host, port.Port()),
+		tls:  &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12},
+	}
+}
+
+func selfSigned(t *testing.T) (certPEM, keyPEM []byte, pool *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"},
+		DNSNames:  []string{"localhost"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true,
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	kder, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+	crt, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	pool = x509.NewCertPool()
+	pool.AddCert(crt)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder}), pool
+}
+
+func (v *valkeyIT) admin(t *testing.T) *cache.Admin {
+	t.Helper()
+	a, err := cache.DialAddr(context.Background(), v.addr, v.tls, adminPwIT)
+	require.NoError(t, err)
+	t.Cleanup(a.Close)
+	return a
+}
+
+// client connects as a project user, the way an app would (TLS, user and
+// password, no client-side caching).
+func (v *valkeyIT) client(t *testing.T, user, pw string) (valkey.Client, error) {
+	t.Helper()
+	c, err := valkey.NewClient(valkey.ClientOption{
+		InitAddress:       []string{v.addr},
+		TLSConfig:         v.tls,
+		Username:          user,
+		Password:          pw,
+		DisableCache:      true,
+		ForceSingleClient: true,
+		DisableRetry:      true,
+	})
+	if err == nil {
+		t.Cleanup(c.Close)
+	}
+	return c, err
+}
+
+func do(ctx context.Context, c valkey.Client, args ...string) valkey.ValkeyResult {
+	return c.Do(ctx, c.B().Arbitrary(args[0]).Args(args[1:]...).Build())
+}
+
+// projectUsers creates myapp and other, each with one key, and returns their
+// clients.
+func projectUsers(t *testing.T, v *valkeyIT) (a *cache.Admin, myapp, other valkey.Client) {
+	t.Helper()
+	ctx := context.Background()
+	a = v.admin(t)
+	require.NoError(t, a.SetUser(ctx, "myapp", "myapp-pw"))
+	require.NoError(t, a.SetUser(ctx, "other", "other-pw"))
+	var err error
+	myapp, err = v.client(t, "myapp", "myapp-pw")
+	require.NoError(t, err)
+	other, err = v.client(t, "other", "other-pw")
+	require.NoError(t, err)
+	require.NoError(t, do(ctx, other, "SET", "other:a", "secret").Error())
+	return a, myapp, other
+}
+
+// requireNoPerm checks an ACL refusal: NOPERM for a command, "ACL failure in
+// script" for a key reached from inside a Lua script.
+func requireNoPerm(t *testing.T, err error, cmd string) {
+	t.Helper()
+	require.Error(t, err, cmd)
+	assert.Regexp(t, `^NOPERM |ACL failure in script: No permissions`, err.Error(), cmd)
+}
+
+func TestProjectUser_OwnKeys(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	_, myapp, _ := projectUsers(t, v)
+
+	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
+	got, err := do(ctx, myapp, "GET", "myapp:a").ToString()
+	require.NoError(t, err)
+	assert.Equal(t, "1", got)
+	n, err := do(ctx, myapp, "INCR", "myapp:a").AsInt64()
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	require.NoError(t, do(ctx, myapp, "PEXPIRE", "myapp:a", "60000").Error())
+	require.NoError(t, do(ctx, myapp, "EXPIRE", "myapp:a", "60").Error())
+
+	res := myapp.DoMulti(ctx,
+		myapp.B().Multi().Build(),
+		myapp.B().Incr().Key("myapp:b").Build(),
+		myapp.B().Pexpire().Key("myapp:b").Milliseconds(60000).Build(),
+		myapp.B().Exec().Build(),
+	)
+	for _, r := range res {
+		require.NoError(t, r.Error())
+	}
+
+	script := "return redis.call('INCR', KEYS[1])"
+	n, err = do(ctx, myapp, "EVAL", script, "1", "myapp:c").AsInt64()
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	sha, err := do(ctx, myapp, "SCRIPT", "LOAD", script).ToString()
+	require.NoError(t, err)
+	n, err = do(ctx, myapp, "EVALSHA", sha, "1", "myapp:c").AsInt64()
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+
+	// What a connection pool and rate-limiter-flexible also send.
+	require.NoError(t, do(ctx, myapp, "PING").Error())
+	require.NoError(t, do(ctx, myapp, "PTTL", "myapp:c").Error())
+	require.NoError(t, do(ctx, myapp, "DEL", "myapp:c").Error())
+}
+
+func TestProjectUser_OtherKeys(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	_, myapp, _ := projectUsers(t, v)
+	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
+
+	for _, cmd := range [][]string{
+		{"GET", "other:a"},
+		{"EXISTS", "other:a"},
+		{"DEL", "other:a"},
+		{"RENAME", "myapp:a", "other:b"},
+		{"EVAL", "return redis.call('GET', KEYS[1])", "1", "other:a"},
+		{"EVAL", "return redis.call('GET','other:a')", "0"},
+		{"SORT", "myapp:l", "BY", "other:*"},
+		{"SORT", "myapp:l", "GET", "other:*"},
+	} {
+		requireNoPerm(t, do(ctx, myapp, cmd...).Error(), strings.Join(cmd, " "))
+	}
+}
+
+func TestProjectUser_Denied(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, myapp, _ := projectUsers(t, v)
+	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
+
+	// notRun: commands valkey-go cannot send on a plain connection, or that
+	// would stop the server if the rule let them through. ACL DRYRUN checks
+	// them without running them.
+	notRun := map[string]bool{"SUBSCRIBE": true, "PSUBSCRIBE": true, "SSUBSCRIBE": true, "MONITOR": true, "SHUTDOWN": true}
+	for _, cmd := range [][]string{
+		{"KEYS", "*"},
+		{"SCAN", "0"},
+		{"RANDOMKEY"},
+		{"DBSIZE"},
+		{"SELECT", "0"},
+		{"SWAPDB", "0", "0"},
+		{"MOVE", "myapp:a", "0"},
+		{"FLUSHDB"},
+		{"FLUSHALL"},
+		{"CONFIG", "GET", "*"},
+		{"ACL", "LIST"},
+		{"ACL", "WHOAMI"},
+		{"DEBUG", "SLEEP", "0"},
+		{"SCRIPT", "FLUSH"},
+		{"SCRIPT", "KILL"},
+		{"FUNCTION", "LIST"},
+		{"FUNCTION", "FLUSH"},
+		{"SUBSCRIBE", "x"},
+		{"PSUBSCRIBE", "*"},
+		{"SSUBSCRIBE", "x"},
+		{"PUBLISH", "x", "y"},
+		{"WAIT", "0", "0"},
+		{"WAITAOF", "0", "0", "0"},
+		{"OBJECT", "ENCODING", "myapp:a"},
+		{"MIGRATE", "127.0.0.1", "1", "myapp:a", "0", "1"},
+		{"INFO"},
+		{"INFO", "keyspace"},
+		{"CLIENT", "LIST"},
+		{"CLIENT", "KILL", "USER", "other"},
+		{"MONITOR"},
+		{"SAVE"},
+		{"BGSAVE"},
+		{"SHUTDOWN"},
+		{"MEMORY", "STATS"},
+		{"SLOWLOG", "GET"},
+		{"LATENCY", "LATEST"},
+		{"CLIENT", "TRACKING", "ON", "BCAST"},
+		{"CLIENT", "NO-EVICT", "ON"},
+		{"CLIENT", "PAUSE", "1"},
+		{"PUBSUB", "CHANNELS"},
+		{"SPUBLISH", "x", "y"},
+		{"SORT", "myapp:l"},
+		{"CLUSTER", "GETKEYSINSLOT", "0", "10"},
+	} {
+		name := strings.Join(cmd, " ")
+		dry, err := do(ctx, a.Client(), append([]string{"ACL", "DRYRUN", "myapp"}, cmd...)...).ToString()
+		require.NoError(t, err, name)
+		require.NotEqual(t, "OK", dry, name)
+		if notRun[cmd[0]] {
+			continue
+		}
+		err = do(ctx, myapp, cmd...).Error()
+		if cmd[0] == "DEBUG" {
+			// Valkey refuses DEBUG (enable-debug-command no) before the ACL.
+			require.Error(t, err, name)
+			continue
+		}
+		requireNoPerm(t, err, name)
+	}
+
+	// With databases 1 there is no other database to copy into.
+	err := do(ctx, myapp, "COPY", "myapp:a", "myapp:b", "DB", "1").Error()
+	require.Error(t, err)
+	assert.Regexp(t, "NOPERM|DB index is out of range", err.Error())
+}
+
+// TestProjectUser_Connection: what clients send when they connect (valkey-go,
+// ioredis, node-redis) goes through.
+func TestProjectUser_Connection(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, _, _ := projectUsers(t, v)
+	for _, cmd := range [][]string{
+		{"HELLO", "3", "AUTH", "myapp", "myapp-pw"},
+		{"HELLO", "2"},
+		{"AUTH", "myapp", "myapp-pw"},
+		{"CLIENT", "SETINFO", "LIB-NAME", "ioredis"},
+		{"CLIENT", "SETINFO", "LIB-VER", "5.0.0"},
+		{"CLIENT", "SETNAME", "app"},
+		{"CLIENT", "GETNAME"},
+		{"CLIENT", "ID"},
+		{"CLIENT", "INFO"},
+		{"PING"},
+		{"ECHO", "x"},
+		{"RESET"},
+		{"QUIT"},
+	} {
+		dry, err := do(ctx, a.Client(), append([]string{"ACL", "DRYRUN", "myapp"}, cmd...)...).ToString()
+		require.NoError(t, err)
+		assert.Equal(t, "OK", dry, strings.Join(cmd, " "))
+	}
+}
+
+// TestProjectUser_NoKeyNamesFromTracking: a tracking client in BCAST mode
+// would receive the invalidation of every changed key, other databases'
+// included. The rule refuses CLIENT TRACKING, and no invalidation arrives.
+func TestProjectUser_NoKeyNamesFromTracking(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	_, _, other := projectUsers(t, v)
+
+	conn, err := tls.Dial("tcp", v.addr, v.tls)
+	require.NoError(t, err)
+	defer conn.Close()
+	for _, args := range [][]string{
+		{"HELLO", "3", "AUTH", "myapp", "myapp-pw"},
+		{"CLIENT", "TRACKING", "ON", "BCAST"},
+	} {
+		req := fmt.Sprintf("*%d\r\n", len(args))
+		for _, a := range args {
+			req += fmt.Sprintf("$%d\r\n%s\r\n", len(a), a)
+		}
+		_, err := conn.Write([]byte(req))
+		require.NoError(t, err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	require.NoError(t, do(ctx, other, "SET", "other:secretname", "x").Error())
+	time.Sleep(200 * time.Millisecond)
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(500*time.Millisecond)))
+	out, _ := io.ReadAll(conn)
+	assert.Contains(t, string(out), "-NOPERM", "CLIENT TRACKING is refused")
+	assert.NotContains(t, string(out), "invalidate")
+	assert.NotContains(t, string(out), "other:secretname")
+}
+
+func TestDeleteUser_RemovesKeysAndClients(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, myapp, other := projectUsers(t, v)
+	// More keys than one SCAN page.
+	for i := range 2500 {
+		require.NoError(t, do(ctx, myapp, "SET", "myapp:"+strconv.Itoa(i), "x").Error())
+	}
+	require.NoError(t, a.DeleteUser(ctx, "myapp"))
+
+	// The open client of myapp is closed or no longer authenticated.
+	require.Error(t, do(ctx, myapp, "GET", "myapp:1").Error())
+	_, err := v.client(t, "myapp", "myapp-pw")
+	require.Error(t, err)
+
+	info, err := a.Info(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), info.Keys, "only other:a is left")
+	got, err := do(ctx, other, "GET", "other:a").ToString()
+	require.NoError(t, err)
+	assert.Equal(t, "secret", got)
+
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"other": true}, users)
+
+	// Idempotent: deleting a missing user again is not an error.
+	require.NoError(t, a.DeleteUser(ctx, "myapp"))
+	require.NoError(t, a.DeleteUser(ctx, "neverexisted"))
+}
+
+func TestResetPassword_OldFails(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, myapp, _ := projectUsers(t, v)
+	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
+
+	require.NoError(t, a.ResetPassword(ctx, "myapp", "new-pw"))
+	require.Error(t, do(ctx, myapp, "GET", "myapp:a").Error(), "the old connection is killed")
+	_, err := v.client(t, "myapp", "myapp-pw")
+	require.Error(t, err, "the old password fails")
+	c, err := v.client(t, "myapp", "new-pw")
+	require.NoError(t, err)
+	got, err := do(ctx, c, "GET", "myapp:a").ToString()
+	require.NoError(t, err)
+	assert.Equal(t, "1", got, "keys survive a password reset")
+	requireNoPerm(t, do(ctx, c, "GET", "other:a").Error(), "GET other:a after reset")
+}
+
+func TestUsers_HidesInternal(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, users)
+	require.NoError(t, a.SetUser(ctx, "myapp", "pw"))
+	users, err = a.Users(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"myapp": true}, users)
+}
+
+func TestReservedNames(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	for _, name := range []string{"default", "basalith-admin", "basalith", "Bad", "a:b", "x*"} {
+		require.Error(t, a.SetUser(ctx, name, "pw"), name)
+		require.Error(t, a.DeleteUser(ctx, name), name)
+		require.Error(t, a.ResetPassword(ctx, name, "pw"), name)
+	}
+	// The default user is still off: no login without a user name.
+	_, err := v.client(t, "", "pw")
+	require.Error(t, err)
+}
+
+func TestCheckSafe(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	require.NoError(t, a.CheckSafe(ctx))
+
+	require.NoError(t, do(ctx, a.Client(), "CONFIG", "SET", "maxmemory", "0").Error())
+	err := a.CheckSafe(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "maxmemory")
+	require.NoError(t, do(ctx, a.Client(), "CONFIG", "SET", "maxmemory", "64mb").Error())
+
+	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "default", "on", "nopass").Error())
+	err = a.CheckSafe(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "default")
+	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "default", "off").Error())
+
+	require.NoError(t, do(ctx, a.Client(), "CONFIG", "SET", "port", "6380").Error())
+	err = a.CheckSafe(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "port")
+	require.NoError(t, do(ctx, a.Client(), "CONFIG", "SET", "port", "0").Error())
+	require.NoError(t, a.CheckSafe(ctx))
+}
+
+func TestInfo(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, myapp, _ := projectUsers(t, v)
+	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
+	_, err := v.client(t, "myapp", "wrong")
+	require.Error(t, err)
+
+	info, err := a.Info(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), info.Keys)
+	assert.Equal(t, int64(64<<20), info.MaxMemory)
+	assert.Positive(t, info.UsedMemory)
+	assert.GreaterOrEqual(t, info.Clients, 3)
+	assert.GreaterOrEqual(t, info.AuthFailures, int64(1))
+	assert.Equal(t, int64(0), info.EvictedKeys)
+}

@@ -1,0 +1,20 @@
+package cache
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+
+	"github.com/valkey-io/valkey-go"
+)
+
+// DialAddr connects as basalith-admin over TLS on TCP: the tests run Valkey in
+// Docker Desktop, which does not share a Unix socket with macOS.
+func DialAddr(ctx context.Context, addr string, cfg *tls.Config, password string) (*Admin, error) {
+	return dial(ctx, addr, func(ctx context.Context, d *net.Dialer) (net.Conn, error) {
+		return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", addr)
+	}, password)
+}
+
+// Client exposes the admin connection to the tests.
+func (a *Admin) Client() valkey.Client { return a.c }
