@@ -34,13 +34,7 @@ func cacheProblems(ctx context.Context, d DetectDeps, now time.Time) []Problem {
 		return []Problem{{Key: "cache-", Keep: true}}
 	}
 	var out []Problem
-	var recent []store.CacheSample
-	for _, p := range pts {
-		if !p.At.Before(now.Add(-CacheAuthWindow - 30*time.Second)) {
-			recent = append(recent, p)
-		}
-	}
-	if n := growth(recent, func(p store.CacheSample) int64 { return p.AuthFailures }); n > CacheAuthBurst {
+	if n, _ := CacheAuthFailures(pts, now); n > CacheAuthBurst {
 		out = append(out, Problem{
 			Key: "cache-auth", Title: "Cache", Repeat: RemindEvery,
 			Detail: fmt.Sprintf("%d failed logins on the cache in %d minutes (more than %d): someone is trying passwords, or an app uses an old one",
@@ -82,6 +76,25 @@ func cacheProblems(ctx context.Context, d DetectDeps, now time.Time) []Problem {
 
 const cacheScriptFix = "Find the app whose Lua script (EVAL) loops and fix it: each time, Basalith stops such a script within about 2 seconds, " +
 	"and restarts Valkey, emptying the cache, when the script already wrote."
+
+// CacheAuthFailures returns the failed logins on Valkey over the window of
+// the cache-auth alert (CacheAuthWindow, plus 30 s for a pass), from the
+// collector's samples; a counter falling back counts from zero (Valkey
+// restarted). false: fewer than two samples in the window, the count is
+// unknown.
+func CacheAuthFailures(pts []store.CacheSample, now time.Time) (int64, bool) {
+	since := now.Add(-CacheAuthWindow - 30*time.Second)
+	var recent []store.CacheSample
+	for _, p := range pts {
+		if !p.At.Before(since) {
+			recent = append(recent, p)
+		}
+	}
+	if len(recent) < 2 {
+		return 0, false
+	}
+	return growth(recent, func(p store.CacheSample) int64 { return p.AuthFailures }), true
+}
 
 // growth adds the increases of a counter over pts; a decrease is a restart
 // of Valkey, the counter starting again from 0.

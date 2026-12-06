@@ -343,3 +343,16 @@ func TestCacheAccess_NoPasswordInLog(t *testing.T) {
 		assert.NotContains(t, e.log.String(), s)
 	}
 }
+
+// An empty or missing name: a message with a subject, never one starting
+// with a space.
+func TestCacheAccess_CreateEmptyName(t *testing.T) {
+	e, f := newCacheEnv(t)
+	f.create = func(name string) (cacheaccess.Credentials, error) {
+		return cacheaccess.Credentials{}, cacheaccess.ValidateName(name)
+	}
+	for _, body := range []string{`{"name":""}`, `{}`} {
+		got := expectError(t, e.call("POST", "/api/v1/cache/accesses", body), 400, "invalid_name")
+		assert.Equal(t, "The access name is not valid: 1 to 48 characters (lowercase letters, digits, - and _), starting with a letter.", got.Error.Message)
+	}
+}

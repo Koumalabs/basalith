@@ -150,38 +150,23 @@ func (s *server) valkeyNumbers(ctx context.Context) valkeyNumbers {
 	return v
 }
 
-// authFailures: the failed logins on Valkey over the window of the alert
-// (alerts.CacheAuthWindow), from the stored samples; a counter falling
-// back counts from zero (Valkey restarted). nil: fewer than two samples,
-// or unreadable.
+// authFailures: the failed logins on Valkey over the window of the
+// cache-auth alert, from the stored samples (alerts.CacheAuthFailures).
+// nil: unknown (too few samples, or unreadable).
 func (s *server) authFailures(ctx context.Context) *int64 {
 	c := s.d.Cache
 	if c.Since == nil {
 		return nil
 	}
-	since := c.now().Add(-alerts.CacheAuthWindow - 30*time.Second)
-	pts, err := c.Since(ctx, since)
+	now := c.now()
+	pts, err := c.Since(ctx, now.Add(-alerts.CacheAuthWindow-30*time.Second))
 	if err != nil {
 		s.log.Warn("cache samples unavailable", "err", redact(err.Error()))
 		return nil
 	}
-	var recent []store.CacheSample
-	for _, p := range pts {
-		if !p.At.Before(since) {
-			recent = append(recent, p)
-		}
-	}
-	if len(recent) < 2 {
+	n, ok := alerts.CacheAuthFailures(pts, now)
+	if !ok {
 		return nil
-	}
-	var n int64
-	for i := 1; i < len(recent); i++ {
-		prev, cur := recent[i-1].AuthFailures, recent[i].AuthFailures
-		if cur >= prev {
-			n += cur - prev
-		} else {
-			n += cur
-		}
 	}
 	return &n
 }
@@ -270,8 +255,12 @@ func cacheAccessError(err error, name string) (status int, code, msg string, ok 
 	case errors.Is(err, cacheaccess.ErrOff):
 		return http.StatusConflict, codeCacheOff, msgCacheOff, true
 	case errors.Is(err, cacheaccess.ErrInvalidName):
+		subject := name + " is not a valid access name"
+		if name == "" {
+			subject = "The access name is not valid"
+		}
 		return http.StatusBadRequest, codeInvalidName,
-			name + " is not a valid access name: 1 to 48 characters (lowercase letters, digits, - and _), starting with a letter.", true
+			subject + ": 1 to 48 characters (lowercase letters, digits, - and _), starting with a letter.", true
 	case errors.Is(err, cacheaccess.ErrNameReserved):
 		return http.StatusUnprocessableEntity, codeCacheNameReserved,
 			name + " is reserved: the name default and the names starting with basalith belong to Valkey and Basalith.", true
