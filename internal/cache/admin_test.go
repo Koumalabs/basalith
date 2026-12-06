@@ -101,12 +101,46 @@ func TestDisableUser_CutsAndKeepsUser(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A standard rule with a flag Basalith never sets (nopass) is custom.
+// skip-sanitize-payload is accepted by Valkey 9.2 but neither reported by
+// ACL GETUSER nor saved in the ACL file: the user stays standard.
+func TestUsers_FlagsExtraFlags(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	for name, flag := range map[string]string{"open": "nopass", "raw": "skip-sanitize-payload"} {
+		require.NoError(t, a.CreateUser(ctx, name, "pw"))
+		require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", name, flag).Error())
+	}
+	require.NoError(t, a.CreateUser(ctx, "plain", "pw"))
+	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "plain", "sanitize-payload").Error())
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []cacheaccess.User{
+		{Name: "open", On: true, Standard: false},
+		{Name: "raw", On: true, Standard: true},
+		{Name: "plain", On: true, Standard: true},
+	}, users)
+}
+
+// Reserved names (default, basalith*) are never listed: they cannot be
+// deleted either.
+func TestUsers_HidesReserved(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "basalith-old", "on", ">pw", "~*", "+@all").Error())
+	users, err := a.Users(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, users)
+}
+
 // DisableUser does not create a user that is not there.
 func TestDisableUser_Missing(t *testing.T) {
 	v := startValkey(t)
 	ctx := context.Background()
 	a := v.admin(t)
-	require.ErrorIs(t, a.DisableUser(ctx, "nobody"), cache.ErrNoSuchUser)
+	require.ErrorIs(t, a.DisableUser(ctx, "nobody"), cacheaccess.ErrNotFound)
 	users, err := a.Users(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, users)

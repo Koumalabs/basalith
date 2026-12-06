@@ -59,7 +59,7 @@ func (l *Lazy) call(ctx context.Context, fn func(a *Admin) error) error {
 	err := fn(l.a)
 	var verr *valkey.ValkeyError
 	switch {
-	case err == nil, errors.Is(err, cacheaccess.ErrInvalidName), errors.Is(err, cacheaccess.ErrNameReserved), errors.Is(err, ErrNoSuchUser):
+	case err == nil, errors.Is(err, cacheaccess.ErrInvalidName), errors.Is(err, cacheaccess.ErrNameReserved), errors.Is(err, cacheaccess.ErrNotFound):
 		// refused before any change, or answered: the connection is fine
 	case errors.As(err, &verr):
 		// Valkey answered: the connection is fine, and the caller must not

@@ -10,6 +10,8 @@ var (
 	// ErrNameReserved: Valkey or Basalith keeps this name for itself
 	// (default, or a name starting with basalith).
 	ErrNameReserved = errors.New("name reserved by the cache")
+	// ErrNotFound: no Valkey user has this name.
+	ErrNotFound = errors.New("no such cache access")
 	// ErrUserSet: Valkey took the new user or password (ACL SETUSER), then a
 	// follow-up step failed (ACL SAVE, CLIENT KILL). The new password is the
 	// one that works: the caller still returns it.

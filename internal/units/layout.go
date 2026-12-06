@@ -46,7 +46,7 @@ var layout = []dirSpec{
 	{"/var/lib/basalith", "root", "root", 0o711},
 	{"/var/lib/basalith/postgres", "root", "root", 0o711},
 	{"/var/lib/basalith/backups", "root", userConsole, 0o770 | fs.ModeSetgid},
-	// The Valkey ACL file (project users and their password hashes): Valkey
+	// The Valkey ACL file (accesses and their password hashes): Valkey
 	// alone reads and rewrites it, mounted as a folder because it saves by
 	// renaming a temporary file. /run/basalith/valkey is not here: it is on
 	// tmpfs, so tmpfiles creates it (SpoolTmpfiles).

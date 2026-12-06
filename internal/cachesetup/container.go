@@ -91,7 +91,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	if err := f.MkdirAll(ACLDir, 0o700, User, User); err != nil {
 		return false, fsFailure(err)
 	}
-	// The ACL file belongs to Valkey once it exists: it holds the project users.
+	// The ACL file belongs to Valkey once it exists: it holds the accesses.
 	// Lstat, never a read: a link or a FIFO must be neither followed nor opened.
 	newACL := false
 	if st, err := f.Lstat(ACLFile); errors.Is(err, fs.ErrNotExist) {

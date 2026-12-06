@@ -109,13 +109,10 @@ func (a *Admin) setUser(ctx context.Context, name, password string) error {
 // ACL SETUSER.
 var afterSetUser = func() error { return nil }
 
-// ErrNoSuchUser: the Valkey user is not there.
-var ErrNoSuchUser = errors.New("no such cache user")
-
 // DisableUser is the first step of a delete: the user is turned off and
 // loses its password (ACL SETUSER off resetpass), the ACL file is saved, and
 // its clients are closed. Nobody can log in with it any more; it stays, off,
-// until RemoveUser. A user that is not there is ErrNoSuchUser: ACL SETUSER
+// until RemoveUser. A user that is not there is cacheaccess.ErrNotFound: ACL SETUSER
 // would create it.
 //
 // The steps of a delete take any user but default and basalith*, custom ones
@@ -129,7 +126,7 @@ func (a *Admin) DisableUser(ctx context.Context, name string) error {
 		return err
 	}
 	if flags == nil {
-		return fmt.Errorf("%w: %s", ErrNoSuchUser, name)
+		return fmt.Errorf("%w: %s", cacheaccess.ErrNotFound, name)
 	}
 	if err := a.do(ctx, "ACL", "SETUSER", name, "off", "resetpass").Error(); err != nil {
 		return fmt.Errorf("turn off the cache user %s: %w", name, err)
@@ -188,10 +185,16 @@ func checkDeletable(name string) error {
 	if name == "" {
 		return fmt.Errorf("%w: empty name", cacheaccess.ErrInvalidName)
 	}
-	if name == "default" || strings.HasPrefix(name, "basalith") {
+	if reserved(name) {
 		return fmt.Errorf("%w: %q", cacheaccess.ErrNameReserved, name)
 	}
 	return nil
+}
+
+// reserved says whether a Valkey user belongs to Valkey or Basalith (default,
+// basalith*): never listed, never deleted.
+func reserved(name string) bool {
+	return name == "default" || strings.HasPrefix(name, "basalith")
 }
 
 // killClients closes the connections of a user. Valkey answers "No such user"
@@ -212,8 +215,9 @@ func (a *Admin) save(ctx context.Context) error {
 	return nil
 }
 
-// Users returns the Valkey users but default and basalith-admin, sorted by
-// name, each with its state (on or off) and whether it is a standard access.
+// Users returns the Valkey users but the reserved ones (default, basalith*),
+// sorted by name, each with its state (on or off) and whether it is a
+// standard access.
 // One ACL USERS, then the ACL GETUSER of every user in a single round trip.
 func (a *Admin) Users(ctx context.Context) ([]cacheaccess.User, error) {
 	all, err := a.do(ctx, "ACL", "USERS").AsStrSlice()
@@ -222,7 +226,7 @@ func (a *Admin) Users(ctx context.Context) ([]cacheaccess.User, error) {
 	}
 	var names []string
 	for _, n := range all {
-		if n != "default" && n != AdminUser {
+		if !reserved(n) {
 			names = append(names, n)
 		}
 	}
@@ -264,9 +268,10 @@ var standardCommands = func() string {
 	return strings.Join(cmds, " ")
 }()
 
-// readUser reads the reply of ACL GETUSER. The rule is standard when the key
-// patterns are exactly ~<name>:*, there is no channel, no selector, and the
-// commands are those of AccessRule. Fields this Valkey may not report
+// readUser reads the reply of ACL GETUSER. The rule is standard when the
+// flags hold nothing but on/off and sanitize-payload, the key patterns are
+// exactly ~<name>:*, there is no channel, no selector, and the commands are
+// those of AccessRule. Fields this Valkey may not report
 // (databases, roles) count only when present: every database (alldbs) and no
 // role.
 func readUser(name string, m map[string]valkey.ValkeyMessage) (cacheaccess.User, error) {
@@ -276,9 +281,16 @@ func readUser(name string, m map[string]valkey.ValkeyMessage) (cacheaccess.User,
 	if err != nil {
 		return u, fmt.Errorf("read the flags of the Valkey user %s: %w", name, err)
 	}
+	// Flags Basalith never sets (nopass, skip-sanitize-payload...) make the
+	// rule custom.
+	plainFlags := true
 	for _, f := range flags {
-		if f == "on" {
+		switch f {
+		case "on":
 			u.On = true
+		case "off", "sanitize-payload":
+		default:
+			plainFlags = false
 		}
 	}
 	str := func(field string) (string, bool) {
@@ -305,7 +317,7 @@ func readUser(name string, m map[string]valkey.ValkeyMessage) (cacheaccess.User,
 	commands, mok := str("commands")
 	dbs, dok := str("databases")
 	_, hasDBs := m["databases"]
-	u.Standard = cacheaccess.ValidateName(name) == nil &&
+	u.Standard = cacheaccess.ValidateName(name) == nil && plainFlags &&
 		kok && keys == "~"+name+":*" &&
 		cok && channels == "" &&
 		mok && commands == standardCommands &&

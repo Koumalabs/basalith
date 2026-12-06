@@ -18,7 +18,7 @@ func AdminRule(passwordSHA256Hex string) []string {
 
 // Repair brings back what CheckSafe needs and the ACL file should already
 // hold: the default user off and basalith-admin with this password. It then
-// saves the ACL file. It is idempotent and keeps every project user.
+// saves the ACL file. It is idempotent and keeps every access.
 func (a *Admin) Repair(ctx context.Context, adminPassword string) error {
 	return repair(ctx, a.do, adminPassword)
 }
