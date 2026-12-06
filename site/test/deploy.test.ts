@@ -11,16 +11,15 @@ test("install.sh redirects to the latest release asset", () => {
   });
 });
 
-test("every response says noindex before launch", () => {
+test("no response says noindex after launch", () => {
   const v = JSON.parse(readFileSync("vercel.json", "utf8"));
-  expect(v.headers).toContainEqual({
-    source: "/(.*)",
-    headers: [{ key: "X-Robots-Tag", value: "noindex" }],
-  });
+  expect(JSON.stringify(v.headers)).not.toContain("X-Robots-Tag");
 });
 
-test("robots.txt disallows everything", () => {
-  expect(readFileSync("public/robots.txt", "utf8")).toBe("User-agent: *\nDisallow: /\n");
+test("robots.txt allows everything and names the sitemap", () => {
+  expect(readFileSync("public/robots.txt", "utf8")).toBe(
+    "User-agent: *\nAllow: /\n\nSitemap: https://basalith.dev/sitemap-index.xml\n",
+  );
 });
 
 test("config builds the command from the domain", () => {

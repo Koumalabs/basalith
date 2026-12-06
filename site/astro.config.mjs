@@ -1,9 +1,12 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import starlightLinksValidator from "starlight-links-validator";
-import { LAUNCHED, REPO_URL } from "./src/config.ts";
+import { LAUNCHED, REPO_URL, SITE_DOMAIN } from "./src/config.ts";
 
 export default defineConfig({
+  // With a site URL, Starlight adds @astrojs/sitemap itself: sitemap-index.xml
+  // lists every page, the landing page and /legal included.
+  site: `https://${SITE_DOMAIN}`,
   output: "static",
   integrations: [
     starlight({

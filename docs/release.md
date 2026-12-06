@@ -200,18 +200,16 @@ to stay away; launching means undoing that in three places at once.
   against vercel.com/legal.
 - [ ] **Re-check the Neon and Supabase verdicts** (`site/src/compare/data.ts`:
   claims, sources and dates) shortly before launch: vendor pages change.
-- [ ] **Remove all three noindex protections in one change**, and update
-  `site/test/deploy.test.ts` in the same change:
-  - set `LAUNCHED` to `true` in `site/src/config.ts` (the `noindex` meta tag
-    goes away and the canonical URL is added);
-  - remove the `X-Robots-Tag` header from `site/vercel.json` (keep the
-    `install.sh` redirect);
-  - generate the sitemap: from `site/`, `npm install --save-exact
-    @astrojs/sitemap@3.7.7`, add `sitemap()` to `integrations` in
-    `site/astro.config.mjs`, set ``site: `https://${SITE_DOMAIN}` `` there
-    (import `SITE_DOMAIN` from `./src/config.ts`), and replace
-    `site/public/robots.txt` with `User-agent: *`, `Allow: /` and
-    `Sitemap: https://<domain>/sitemap-index.xml`.
+- [x] **Remove all three noindex protections in one change**, with
+  `site/test/deploy.test.ts` updated in the same change:
+  - `LAUNCHED` is `true` in `site/src/config.ts` (no `noindex` meta tag, and
+    the canonical URL is added);
+  - the `X-Robots-Tag` header is gone from `site/vercel.json` (the
+    `install.sh` redirect stays);
+  - `site/astro.config.mjs` sets ``site: `https://${SITE_DOMAIN}` ``. Starlight
+    then adds `@astrojs/sitemap` itself (its own dependency, no extra install),
+    and `site/public/robots.txt` allows everything and names
+    `https://<domain>/sitemap-index.xml`.
 - [ ] In the Vercel project settings, keep "Automatically expose System
   Environment Variables" on: `/legal` reads `VERCEL_ENV` at build time, and
   without it production would show the Example values.
