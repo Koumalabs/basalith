@@ -26,6 +26,8 @@ var _ CacheAccessService = (*cacheaccess.Service)(nil)
 const (
 	msgCacheOff         = "The cache module is off. Turn it on first: sudo basalith module enable cache"
 	msgCacheUnavailable = "The cache did not answer, or another cache change is under way: try again in a few seconds. If it lasts, run \"sudo basalith doctor\"."
+	// msgCacheLockMissing: the path is units.CacheLockPath.
+	msgCacheLockMissing = "The cache lock file /var/lib/basalith/cache.lock is missing: run sudo basalith upgrade."
 	msgCacheRefused     = "Valkey refused the change: run sudo basalith doctor."
 	msgCacheConfirm     = "The retyped name does not match: nothing was deleted."
 )
@@ -275,6 +277,9 @@ func cacheAccessError(err error, name string) (status int, code, msg string, ok 
 	case errors.Is(err, cacheaccess.ErrTimeout):
 		return http.StatusGatewayTimeout, codeCacheTimeout,
 			"Valkey took too long to delete the keys of " + name + ": the access is disabled; delete it again to finish.", true
+	case errors.Is(err, cacheaccess.ErrLockMissing):
+		// Before ErrUnavailable, which it comes with: waiting will not help.
+		return http.StatusServiceUnavailable, codeCacheLockMissing, msgCacheLockMissing, true
 	case errors.Is(err, cacheaccess.ErrUnavailable):
 		return http.StatusServiceUnavailable, codeCacheUnavailable, msgCacheUnavailable, true
 	case errors.Is(err, cacheaccess.ErrReplied):

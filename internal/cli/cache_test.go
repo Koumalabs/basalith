@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/basalith/basalith/internal/cacheaccess"
+	"github.com/basalith/basalith/internal/poolersetup"
 )
 
 type fakeCache struct {
@@ -139,10 +140,10 @@ func TestCacheCreate_Warning(t *testing.T) {
 	assert.Equal(t, cacheNoticeLine+"Warning: "+c.Warning+"\n", r.err)
 }
 
-// Self-signed mode (the service gives the CA): the application needs
-// REDIS_CA, and the CLI says where to take it (the console gives it too).
+// Self-signed mode: the application needs REDIS_CA, and the CLI says
+// where to take it (the console gives it too), CA read or not.
 func TestCacheCreate_SelfSignedNamesREDIS_CA(t *testing.T) {
-	ca := cacheaccess.Credentials{Name: "pilot", Password: "C4chePw", URL: "rediss://pilot:C4chePw@203.0.113.10:6380", KeyPrefix: "pilot:", CA: "-----BEGIN CERTIFICATE-----\n"}
+	ca := cacheaccess.Credentials{Name: "pilot", Password: "C4chePw", URL: "rediss://pilot:C4chePw@203.0.113.10:6380", KeyPrefix: "pilot:", CA: "-----BEGIN CERTIFICATE-----\n", SelfSigned: true}
 	for _, sub := range []string{"create", "password"} {
 		r := runCache(t, &fakeCache{creds: ca}, nil, "", "cache", sub, "pilot")
 		assert.Equal(t, 0, r.code, r.err)
@@ -158,13 +159,25 @@ func TestCacheCreate_SelfSignedNamesREDIS_CA(t *testing.T) {
 	r = runCache(t, &fakeCache{creds: ca}, nil, "", "cache", "create", "pilot")
 	assert.Equal(t, cacheNoticeLine+cacheCANotice+"\nWarning: Valkey could not save.\n", r.err)
 
-	// No CA: a domain, or a provided certificate on an IP address.
+	// Not self-signed: a domain, or a provided certificate on an IP address.
 	for _, u := range []string{"rediss://pilot:C4chePw@db.example.com:6380", "rediss://pilot:C4chePw@203.0.113.10:6380", "rediss://pilot:C4chePw@[2001:db8::1]:6380"} {
 		c := domainCreds
 		c.URL = u
 		r = runCache(t, &fakeCache{creds: c}, nil, "", "cache", "create", "pilot")
 		assert.Equal(t, cacheNoticeLine, r.err, u)
 	}
+}
+
+// Self-signed mode with a certificate the service could not read: the
+// notice stays, and one line says to copy the certificate by hand.
+func TestCacheCreate_SelfSignedWithoutCA(t *testing.T) {
+	c := cacheaccess.Credentials{Name: "pilot", Password: "C4chePw", URL: "rediss://pilot:C4chePw@203.0.113.10:6380", KeyPrefix: "pilot:", SelfSigned: true}
+	for _, sub := range []string{"create", "password"} {
+		r := runCache(t, &fakeCache{creds: c}, nil, "", "cache", sub, "pilot")
+		assert.Equal(t, 0, r.code, r.err)
+		assert.Equal(t, cacheNoticeLine+cacheCANotice+"\n"+cacheCAUnread+"\n", r.err, sub)
+	}
+	assert.Contains(t, cacheCAUnread, "sudo cat "+poolersetup.CertFile)
 }
 
 func TestCache_ModuleOff(t *testing.T) {
@@ -215,6 +228,8 @@ func TestCache_Errors(t *testing.T) {
 			"No access named pilot. See the accesses: sudo basalith cache list"},
 		{[]string{"cache", "list"}, cacheaccess.ErrUnavailable,
 			"The cache did not answer, or another cache change is under way: try again in a few seconds. If it lasts, run sudo basalith doctor."},
+		{[]string{"cache", "create", "pilot"}, fmt.Errorf("%w: %w", cacheaccess.ErrUnavailable, cacheaccess.ErrLockMissing),
+			"The cache lock file /var/lib/basalith/cache.lock is missing: run sudo basalith upgrade."},
 		{[]string{"cache", "delete", "pilot", "--confirm", "pilot"}, cacheaccess.ErrTimeout,
 			"Valkey took too long to delete the keys of pilot: the access is disabled; run sudo basalith cache delete pilot again to finish."},
 		{[]string{"cache", "create", "Pilot"}, cacheaccess.ErrInvalidName,
@@ -253,14 +268,14 @@ func TestCacheDelete_Terminal(t *testing.T) {
 	f := &fakeCache{}
 	r := runCache(t, f, nil, "pilot\n", "cache", "delete", "pilot")
 	assert.Equal(t, 0, r.code, r.err)
-	assert.Equal(t, "Type pilot to delete the access and all its keys: ", r.err)
+	assert.Equal(t, "Type pilot to delete the access and its pilot:* keys: ", r.err)
 	assert.Equal(t, "Access pilot deleted.\n", r.out)
 	assert.Equal(t, []string{"delete pilot"}, f.calls)
 
 	f = &fakeCache{}
 	r = runCache(t, f, nil, "pilo\n", "cache", "delete", "pilot")
 	assert.Equal(t, 1, r.code)
-	assert.Equal(t, "Type pilot to delete the access and all its keys: Canceled: nothing was deleted.\n", r.err)
+	assert.Equal(t, "Type pilot to delete the access and its pilot:* keys: Canceled: nothing was deleted.\n", r.err)
 	assert.Empty(t, f.calls)
 }
 
@@ -271,7 +286,7 @@ func TestCacheDelete_NoTerminalNoConfirm(t *testing.T) {
 	r := runCache(t, f, nil, "pilot\n", "cache", "delete", "pilot")
 	assert.Equal(t, 1, r.code)
 	assert.Empty(t, r.out)
-	assert.Equal(t, "Not a terminal: add --confirm pilot to delete the access and all its keys. Nothing was deleted.\n", r.err)
+	assert.Equal(t, "Not a terminal: add --confirm pilot to delete the access and its pilot:* keys. Nothing was deleted.\n", r.err)
 	assert.Empty(t, f.calls)
 	assert.Equal(t, 0, r.opened, "refused before opening the service")
 }

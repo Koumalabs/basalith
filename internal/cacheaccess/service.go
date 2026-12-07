@@ -79,6 +79,9 @@ type Credentials struct {
 	Name, Password, URL, KeyPrefix string
 	// CA: the served certificate (PEM), in self-signed mode only.
 	CA string
+	// SelfSigned: the served certificate is self-signed (Settings), so the
+	// application needs it, even when CA could not be read.
+	SelfSigned bool
 	// Warning: the access works, but a step after the change failed.
 	Warning string
 }
@@ -381,7 +384,7 @@ func (s *Service) credentials(ctx context.Context, name, pw, warning string) Cre
 		User:   url.UserPassword(name, pw),
 		Host:   net.JoinHostPort(s.settings.Host, strconv.Itoa(s.settings.Port)),
 	}
-	c := Credentials{Name: name, Password: pw, URL: u.String(), KeyPrefix: name + ":", Warning: warning}
+	c := Credentials{Name: name, Password: pw, URL: u.String(), KeyPrefix: name + ":", Warning: warning, SelfSigned: s.settings.SelfSigned}
 	if s.settings.SelfSigned {
 		if s.settings.CA != nil {
 			c.CA = string(s.settings.CA(ctx))

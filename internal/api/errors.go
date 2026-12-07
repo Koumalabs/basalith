@@ -30,6 +30,7 @@ const (
 	codeCacheOff            = "cache_off"
 	codeCacheNameReserved   = "cache_name_reserved"
 	codeCacheUnavailable    = "cache_unavailable"
+	codeCacheLockMissing    = "cache_lock_missing"
 	codeCacheAccessExists   = "cache_access_exists"
 	codeCacheAccessCustom   = "cache_access_custom"
 	codeCacheAccessDeleting = "cache_access_deleting"

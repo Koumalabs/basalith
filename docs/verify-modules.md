@@ -803,6 +803,10 @@ database; item 21 now asks to keep writing.
     **Deletion not finished** (`deletion not finished` in `cache list`), its
     login is refused, **New password** and creating the same name are refused;
     **Delete** again finishes it.
+    Also measure the delete time on an access with millions of keys (fill it
+    with a pipelined loop of `SET`): each attempt erases keys from a scan that
+    restarts from the start of the keyspace, within 10 s, so note how many
+    attempts it takes and the time of each.
 19. A user made by hand through the admin socket with other rules (for example
     `ACL SETUSER handmade on >… ~handmade:* ~other:* +@all`) shows with
     **Custom rules** (`custom rules` in `cache list`), with only **Delete**;

@@ -271,6 +271,7 @@ func TestCreate_Credentials(t *testing.T) {
 	assert.Equal(t, "rediss://shop:"+c.Password+"@db.example.com:6380", c.URL)
 	assert.Equal(t, "shop:", c.KeyPrefix)
 	assert.Empty(t, c.CA)
+	assert.False(t, c.SelfSigned)
 	assert.Empty(t, c.Warning)
 	assert.Equal(t, c.Password, fx.admin.users["shop"].pw)
 	assert.Contains(t, fx.dates.dates, "shop")
@@ -284,6 +285,7 @@ func TestCreate_SelfSignedCA(t *testing.T) {
 	c, err := fx.svc.Create(t.Context(), "shop")
 	require.NoError(t, err)
 	assert.Equal(t, "-----BEGIN CERTIFICATE-----\n", c.CA)
+	assert.True(t, c.SelfSigned)
 }
 
 func TestCreate_SelfSignedNoCA(t *testing.T) {
@@ -294,6 +296,7 @@ func TestCreate_SelfSignedNoCA(t *testing.T) {
 	c, err := fx.svc.Create(t.Context(), "shop")
 	require.NoError(t, err)
 	assert.Empty(t, c.CA)
+	assert.True(t, c.SelfSigned, "the mode says so even without the CA")
 	assert.Equal(t, 1, logLines(fx.logs), fx.logs.String())
 	assert.Contains(t, fx.logs.String(), "level=WARN")
 	assert.NotContains(t, fx.logs.String(), c.Password)

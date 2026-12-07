@@ -94,7 +94,7 @@ basalith backup run
 Manage the accesses to the shared Valkey cache.
 
 - [`basalith cache create`](#basalith-cache-create): Create a cache access and print its credentials
-- [`basalith cache delete`](#basalith-cache-delete): Delete a cache access and all its keys
+- [`basalith cache delete`](#basalith-cache-delete): Delete a cache access and its &lt;name&gt;:\* keys
 - [`basalith cache list`](#basalith-cache-list): List the cache accesses
 - [`basalith cache password`](#basalith-cache-password): Give a cache access a new password and print its credentials
 
@@ -108,7 +108,7 @@ basalith cache create <name>
 
 ### basalith cache delete
 
-Delete a cache access and all its keys.
+Delete a cache access and its &lt;name&gt;:\* keys.
 
 ```sh
 basalith cache delete <name> [flags]

@@ -60,9 +60,9 @@ The page is read when you open it and after each action, never in a loop. With t
 
 ### Delete an access
 
-**Delete** asks you to type the name of the access, like `sudo basalith cache delete shop-production` (add `--confirm shop-production` in a script). It runs in three steps: the access is turned off and its connections cut, all its keys are erased, then its login is removed. The other accesses are not touched.
+**Delete** asks you to type the name of the access, like `sudo basalith cache delete shop-production` (add `--confirm shop-production` in a script). It runs in three steps: the access is turned off and its connections cut, all its keys are erased (for a user with custom rules, only the keys starting with `<name>:` are erased), then its login is removed. The other accesses are not touched.
 
-If a step stops on the way (Valkey did not answer, or erasing the keys took too long), the access stays in the list, turned off, with **Deletion not finished**. Its only action is **Delete**, which picks up where it stopped. Until then, creating an access with this name is refused.
+If a step stops on the way (Valkey did not answer, or erasing the keys took too long), the access stays in the list, turned off, with **Deletion not finished**. Its only action is **Delete**, which picks up where it stopped. Until then, creating an access with this name is refused. On a very large cache, a delete may need several attempts; each one restarts the scan.
 
 ### Users made by hand
 

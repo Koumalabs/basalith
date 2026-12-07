@@ -394,6 +394,7 @@ describe("Cache page, connect, new password, delete", () => {
     await table();
     await user.click(within(await menuOf(user, "shop-dev")).getByRole("menuitem", { name: "Delete" }));
     const d = screen.getByRole("dialog", { name: "Delete the access shop-dev?" });
+    expect(d).toHaveAccessibleDescription("Its connections are cut, its login removed and all its keys deleted. The other accesses are not touched.");
     const go = within(d).getByRole("button", { name: "Delete access" });
     expect(go).toBeDisabled();
     await user.type(within(d).getByRole("textbox"), "shop-de");
@@ -437,6 +438,8 @@ describe("Cache page, connect, new password, delete", () => {
     await table();
     await user.click(within(await menuOf(user, "Hand Made")).getByRole("menuitem", { name: "Delete" }));
     const d = screen.getByRole("dialog", { name: "Delete the access Hand Made?" });
+    // Custom rules: only the keys under its name go, not every key it reaches.
+    expect(d).toHaveAccessibleDescription("Its connections are cut, its login removed and its keys starting with Hand Made: deleted. The other accesses are not touched.");
     await user.type(within(d).getByRole("textbox"), "Hand Made");
     await user.click(within(d).getByRole("button", { name: "Delete access" }));
     await waitFor(() => expect(writes(f)).toHaveLength(1));

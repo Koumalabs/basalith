@@ -114,7 +114,11 @@ func TestLock_MissingFile(t *testing.T) {
 	fx.svc.lock = missing
 	_, err := fx.svc.Create(t.Context(), "shop")
 	assert.ErrorIs(t, err, ErrUnavailable)
+	assert.ErrorIs(t, err, ErrLockMissing, "the callers name the fix, not a retry")
 	assert.Contains(t, err.Error(), "sudo basalith upgrade")
+	_, err = fx.svc.ResetPassword(t.Context(), "shop")
+	assert.ErrorIs(t, err, ErrLockMissing)
+	assert.ErrorIs(t, fx.svc.Delete(t.Context(), "shop"), ErrLockMissing)
 	// never created
 	_, statErr := os.Stat(missing)
 	assert.True(t, os.IsNotExist(statErr))

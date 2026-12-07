@@ -288,6 +288,8 @@ func TestCacheAccess_ErrorsMapping(t *testing.T) {
 		{cacheaccess.ErrOff, 409, "cache_off", msgCacheOff},
 		{fmt.Errorf("%w: %q", cacheaccess.ErrNotFound, "app"), 404, "cache_access_not_found", "No access named app."},
 		{fmt.Errorf("list: %w", cacheaccess.ErrUnavailable), 503, "cache_unavailable", msgCacheUnavailable},
+		{fmt.Errorf("%w: %w: the cache lock file is missing", cacheaccess.ErrUnavailable, cacheaccess.ErrLockMissing), 503, "cache_lock_missing",
+			"The cache lock file /var/lib/basalith/cache.lock is missing: run sudo basalith upgrade."},
 		{fmt.Errorf("keys: %w", cacheaccess.ErrTimeout), 504, "cache_timeout",
 			"Valkey took too long to delete the keys of app: the access is disabled; delete it again to finish."},
 		{fmt.Errorf("save: %w", cacheaccess.ErrReplied), 502, "cache_refused", "Valkey refused the change: run sudo basalith doctor."},

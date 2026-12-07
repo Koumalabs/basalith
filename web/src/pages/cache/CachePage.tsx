@@ -264,7 +264,8 @@ function RenewDialog({ name, onClose, onDone }: { name: string; onClose: () => v
 
 // Delete, confirmed by typing the name. Its error (504: keys not all deleted)
 // stays in the dialog; the list is read again either way.
-function DeleteDialog({ name, onClose, onDone }: { name: string; onClose: () => void; onDone: (deleted: boolean) => void }) {
+// custom: a user with custom rules; only its keys starting with <name>: go.
+function DeleteDialog({ name, custom, onClose, onDone }: { name: string; custom: boolean; onClose: () => void; onDone: (deleted: boolean) => void }) {
   const formId = useId();
   const hintId = useId();
   const [typed, setTyped] = useState("");
@@ -299,7 +300,7 @@ function DeleteDialog({ name, onClose, onDone }: { name: string; onClose: () => 
       tone="danger"
       icon={<Trash2 size={18} strokeWidth={1.6} />}
       title={<>Delete the access <span className="font-mono [overflow-wrap:anywhere]">{name}</span>?</>}
-      description="Its connections are cut, its login removed and all its keys deleted. The other accesses are not touched."
+      description={`Its connections are cut, its login removed and ${custom ? `its keys starting with ${name}:` : "all its keys"} deleted. The other accesses are not touched.`}
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>Cancel</Button>
@@ -566,6 +567,7 @@ export default function CachePage() {
         <DeleteDialog
           key={deleting}
           name={deleting}
+          custom={list.find((a) => a.name === deleting)?.state === "custom"}
           onClose={() => setDeleting(null)}
           onDone={(deleted) => {
             if (deleted) {

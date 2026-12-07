@@ -24,6 +24,10 @@ var (
 	// ErrUnavailable: Valkey did not answer, or another cache change holds
 	// the lock (503).
 	ErrUnavailable = errors.New("the cache is unavailable")
+	// ErrLockMissing: with ErrUnavailable, the lock file of the cache
+	// changes is missing: waiting will not help, sudo basalith upgrade
+	// makes it again.
+	ErrLockMissing = errors.New("the cache lock file is missing")
 	// ErrTimeout: a delete stopped at the time limit while deleting the
 	// keys (504). The access stays off: deleting it again resumes.
 	ErrTimeout = errors.New("the cache access delete took too long")

@@ -14,6 +14,7 @@ import (
 
 	"github.com/basalith/basalith/internal/cacheaccess"
 	"github.com/basalith/basalith/internal/poolersetup"
+	"github.com/basalith/basalith/internal/units"
 )
 
 // CacheAccessService is what the `cache` commands ask of the accesses to
@@ -32,6 +33,9 @@ const (
 	// cacheCANotice: without a domain the certificate is self-signed, and a
 	// Redis client verifies it: the application needs it as REDIS_CA.
 	cacheCANotice = "The server has no domain: its certificate is self-signed. Add REDIS_CA too, with the whole content of " + poolersetup.CertFile + " (sudo cat " + poolersetup.CertFile + ", or the Connect panel of the console), and connect with tls: { ca: process.env.REDIS_CA }. Never turn certificate verification off."
+	// cacheCAUnread: self-signed mode, but the certificate could not be read
+	// here (the credentials carry no CA).
+	cacheCAUnread = "The certificate could not be read here: copy it with sudo cat " + poolersetup.CertFile + "."
 	msgCacheOff   = "The cache module is off. Turn it on first: sudo basalith module enable cache"
 )
 
@@ -106,18 +110,18 @@ func newCacheDeleteCommand(withService func(*cobra.Command, string, func(CacheAc
 	var confirm string
 	cmd := &cobra.Command{
 		Use:   "delete <name>",
-		Short: "Delete a cache access and all its keys",
+		Short: "Delete a cache access and its <name>:* keys",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			asked := !cmd.Flags().Changed("confirm")
 			if asked && !stdinIsTerminal(cmd.InOrStdin()) {
-				return &ExitError{Code: 1, Msg: "Not a terminal: add --confirm " + name + " to delete the access and all its keys. Nothing was deleted."}
+				return &ExitError{Code: 1, Msg: "Not a terminal: add --confirm " + name + " to delete the access and its " + name + ":* keys. Nothing was deleted."}
 			}
 			return withService(cmd, "delete", func(svc CacheAccessService) error {
 				typed := confirm
 				if asked {
-					fmt.Fprintf(cmd.ErrOrStderr(), "Type %s to delete the access and all its keys: ", name)
+					fmt.Fprintf(cmd.ErrOrStderr(), "Type %s to delete the access and its %s:* keys: ", name, name)
 					line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n') // EOF without input: empty, so canceled
 					typed = strings.TrimSpace(line)
 					if line == "" || !strings.HasSuffix(line, "\n") {
@@ -177,16 +181,20 @@ func printCacheList(cmd *cobra.Command, accesses []cacheaccess.Access) error {
 }
 
 // printCacheCredentials prints the lines to copy on standard output and the
-// reminders on the error output: REDIS_CA in self-signed mode (the service
-// gives the CA only then), then the warning of a
-// change that went through with a follow-up step failing. This is the only
+// reminders on the error output: REDIS_CA in self-signed mode, decided by
+// the mode and not by the CA (whose reading can fail: one more line then),
+// then the warning of a change that went through with a follow-up step
+// failing. This is the only
 // place a cache password comes out.
 func printCacheCredentials(cmd *cobra.Command, c cacheaccess.Credentials) {
 	fmt.Fprintf(cmd.OutOrStdout(), "REDIS_URL=%s\nREDIS_KEY_PREFIX=%s\n", c.URL, c.KeyPrefix)
 	errw := cmd.ErrOrStderr()
 	fmt.Fprintln(errw, cacheNotice)
-	if c.CA != "" {
+	if c.SelfSigned {
 		fmt.Fprintln(errw, cacheCANotice)
+		if c.CA == "" {
+			fmt.Fprintln(errw, cacheCAUnread)
+		}
 	}
 	if c.Warning != "" {
 		fmt.Fprintln(errw, "Warning: "+c.Warning)
@@ -218,6 +226,9 @@ func cacheError(err error, name string) error {
 		msg = fmt.Sprintf("No access named %s. See the accesses: sudo basalith cache list", name)
 	case errors.Is(err, cacheaccess.ErrTimeout):
 		msg = fmt.Sprintf("Valkey took too long to delete the keys of %s: the access is disabled; run sudo basalith cache delete %s again to finish.", name, name)
+	case errors.Is(err, cacheaccess.ErrLockMissing):
+		// Before ErrUnavailable, which it comes with: waiting will not help.
+		msg = "The cache lock file " + units.CacheLockPath + " is missing: run sudo basalith upgrade."
 	case errors.Is(err, cacheaccess.ErrUnavailable):
 		msg = "The cache did not answer, or another cache change is under way: try again in a few seconds. If it lasts, run sudo basalith doctor."
 	case errors.Is(err, cacheaccess.ErrReplied):

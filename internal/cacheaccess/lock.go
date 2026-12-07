@@ -77,7 +77,7 @@ func tryAcquire(path string) (func(), error) {
 func openLock(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: the cache lock file %s is missing: run sudo basalith upgrade", ErrUnavailable, path)
+		return nil, fmt.Errorf("%w: %w (%s): run sudo basalith upgrade", ErrUnavailable, ErrLockMissing, path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: open the cache lock file: %w", ErrUnavailable, err)
