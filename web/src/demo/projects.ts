@@ -2,12 +2,11 @@
 // project, its creation and deletion, its connection URLs and password, and
 // its connection pool (engine.Pool). Backups: backups.ts; accounts:
 // accounts.ts; Health: health.ts.
-import type { CacheConnection, PoolReport } from "../api-types";
-import type { LegacyConnection as Connection, LegacyCreatedProject as CreatedProject, LegacyProject as Project } from "./legacyCacheTypes";
+import type { Connection, CreatedProject, PoolReport, Project } from "../api-types";
 import { noise } from "./data/clock";
 import { decodeStrict } from "./decode";
 import { fail, noContent, ok, route, type DemoRequest, type DemoResponse } from "./router";
-import { SELF_SIGNED_PEM, budgetOf } from "./server";
+import { budgetOf } from "./server";
 import {
   MIGRATE_POOL_SIZE,
   MIGRATE_SUFFIX,
@@ -78,18 +77,6 @@ export function poolerURL(user: string, password: string, db: string): string {
   return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${SERVER.host}:${SERVER.poolerPort}/${db}?sslmode=${sslMode()}`;
 }
 
-// engine.BuildCacheCredentials: rediss://<name>:<password>@<host>:<cachePort>,
-// keys prefixed <name>:. REDIS_CA only on a self-signed server (IP mode).
-export function cacheConnection(project: string, password: string, shown: boolean): CacheConnection {
-  const c: CacheConnection = {
-    url: `rediss://${encodeURIComponent(project)}:${encodeURIComponent(password)}@${SERVER.host}:${SERVER.cachePort}`,
-    keyPrefix: `${project}:`,
-    passwordShown: shown,
-  };
-  if (state.domain.mode === "selfsigned") c.ca = SELF_SIGNED_PEM;
-  return c;
-}
-
 function credentials(project: string, password: string, shown: boolean): Connection {
   return {
     databaseUrl: poolerURL(project, password, project),
@@ -111,29 +98,22 @@ route("GET", "/api/v1/projects", () => {
 function newProject(name: string, now: number): DemoProject {
   return {
     name, createdAt: now, sizeBytes: EMPTY_DB_BYTES, growthPerDay: 0, measured: [], peakConnections: 0, tables: 0, share: 0,
-    health: { level: "ok", cause: "" }, accounts: [], relations: [], warnings: [], cache: false,
+    health: { level: "ok", cause: "" }, accounts: [], relations: [], warnings: [],
   };
 }
 
 route("POST", "/api/v1/projects", (req) => {
-  const d = decodeStrict(req.body, { name: "string", cache: "bool" });
+  const d = decodeStrict(req.body, { name: "string" });
   if (!d) return invalidRequest();
   const name = (d.name as string | undefined) ?? "";
   const bad = validateProjectName(name);
   if (bad) return fail(400, "invalid_name", bad);
-  const withCache = d.cache === true;
-  // engine.Create checks the cache name before anything else: basalith<x>
-  // is a valid database name, but Valkey keeps it (default is refused above).
-  const reserved = withCache ? validateCacheName(name) : "";
-  if (reserved) return fail(422, "cache_name_reserved", reserved);
   if (findProject(name)) return fail(409, "project_exists", msgProjectExists(name));
   const now = Date.now();
   const p = newProject(name, now);
-  p.cache = withCache;
   state.projects.push(p);
   emitProjectCreated(name);
   const connection = credentials(name, generatePassword(), true);
-  if (withCache) connection.cache = cacheConnection(name, generatePassword(), true);
   const body: CreatedProject = { project: projectBody(p, now), connection };
   return { status: 201, body };
 });
@@ -148,9 +128,7 @@ route("GET", "/api/v1/projects/{name}", (req) => {
 route("GET", "/api/v1/projects/{name}/connection", (req) => {
   const p = pathProject(req);
   if (isResponse(p)) return p;
-  const c = credentials(p.name, PASSWORD_PLACEHOLDER, false);
-  if (p.cache) c.cache = cacheConnection(p.name, PASSWORD_PLACEHOLDER, false);
-  return ok(c);
+  return ok(credentials(p.name, PASSWORD_PLACEHOLDER, false));
 });
 
 route("POST", "/api/v1/projects/{name}/reset-password", (req) => {
@@ -170,55 +148,6 @@ route("DELETE", "/api/v1/projects/{name}", (req) => {
   if (i < 0) return projectNotFound(name);
   state.projects.splice(i, 1);
   emitProjectDeleted(name);
-  return noContent();
-});
-
-// --- Cache of a database (internal/api/projects_cache.go) ----------------------
-
-// engine.ValidateCacheName: Valkey keeps "default" and the names starting with basalith.
-function validateCacheName(name: string): string {
-  return name === "default" || name.startsWith("basalith")
-    ? `${name} cannot have a cache: the name default and the names starting with basalith are reserved for Valkey.`
-    : "";
-}
-
-// {name} for the cache routes: valid, then found, then not reserved (422).
-function cacheProject(req: DemoRequest): DemoProject | DemoResponse {
-  const p = pathProject(req);
-  if (isResponse(p)) return p;
-  const reserved = validateCacheName(p.name);
-  return reserved ? fail(422, "cache_name_reserved", reserved) : p;
-}
-
-route("POST", "/api/v1/projects/{name}/cache", (req) => {
-  const p = cacheProject(req);
-  if (isResponse(p)) return p;
-  if (p.cache) return fail(409, "cache_exists", `Database ${p.name} already has a cache.`);
-  p.cache = true;
-  return ok(cacheConnection(p.name, generatePassword(), true));
-});
-
-route("POST", "/api/v1/projects/{name}/cache/reset-password", (req) => {
-  const p = cacheProject(req);
-  if (isResponse(p)) return p;
-  if (!p.cache) return fail(404, "cache_not_found", `Database ${p.name} has no cache.`);
-  return ok(cacheConnection(p.name, generatePassword(), true));
-});
-
-// Idempotent like engine.RemoveCache: a database without a cache answers 204.
-// As in the Go, the retyped name is checked before the database is looked up.
-route("DELETE", "/api/v1/projects/{name}/cache", (req) => {
-  const name = req.params.name;
-  const bad = validateProjectName(name);
-  if (bad) return fail(400, "invalid_name", bad);
-  const reserved = validateCacheName(name);
-  if (reserved) return fail(422, "cache_name_reserved", reserved);
-  const d = decodeStrict(req.body, { confirm: "string" });
-  if (!d) return invalidRequest();
-  if ((d.confirm ?? "") !== name) return fail(400, "confirm_mismatch", msgConfirmMismatch);
-  const p = findProject(name);
-  if (!p) return projectNotFound(name);
-  p.cache = false;
   return noContent();
 });
 

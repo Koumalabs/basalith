@@ -12,9 +12,9 @@ import type {
   DomainResult,
   PoolResult,
   PoolValues,
+  Project,
   StatusLevel,
 } from "../api-types";
-import type { LegacyProject as Project } from "./legacyCacheTypes";
 import { DAY, HOUR, MINUTE, daily, hex64, noise } from "./data/clock";
 import { queriesOf } from "./data/queries";
 
@@ -33,8 +33,8 @@ export const SERVER = {
   postgresPort: 5432,
   poolerPort: 6432,
   cachePort: 6380,
-  // Valkey maxmemory: 10 % of the RAM (4 GiB here).
-  cacheMaxBytes: 429_496_730,
+  // Valkey maxmemory (785 MiB here).
+  cacheMaxBytes: 823_132_160,
   consolePort: 7400,
   adminEmail: "admin@example.com",
   acmeEmail: "ops@example.com",
@@ -104,8 +104,6 @@ export type DemoProject = {
   relations: AccountTableRef[];
   // Paths by which an account has more than its rights (AccountWarnings).
   warnings: AccountWarning[];
-  // The database has a Valkey cache (a cache user on the shared server).
-  cache: boolean;
 };
 
 // pg_database_size of an empty PGlite database, and of each seed once
@@ -129,7 +127,6 @@ function seedProjects(): DemoProject[] {
       ],
       relations: tableRefs("customers", "order_items", "order_summaries", "orders", "products"),
       warnings: [],
-      cache: true,
     },
     {
       name: "blog", createdAt: loadedAt - 118 * DAY, sizeBytes: SEED_BYTES.blog, growthPerDay: growth(SEED_BYTES.blog, 118), measured: [],
@@ -137,7 +134,6 @@ function seedProjects(): DemoProject[] {
       health: { level: "ok", cause: "" },
       accounts: [],
       relations: tableRefs("authors", "comments", "posts"),
-      cache: false,
       // Someone ran GRANT SELECT ON posts TO PUBLIC by hand: the Accounts
       // page reports it and offers to restrict it.
       warnings: [
@@ -156,7 +152,6 @@ function seedProjects(): DemoProject[] {
       ],
       relations: tableRefs("events"),
       warnings: [],
-      cache: true,
     },
   ];
 }
@@ -298,6 +293,9 @@ export type AlertsJob = {
 type State = {
   projects: DemoProject[];
   modules: Record<ModuleName, boolean>;
+  // Accesses to the shared Valkey. Names, dates and clients only: the
+  // passwords are never kept, they are shown once in the answer.
+  cacheAccesses: DemoCacheAccess[];
   alerts: {
     channels: string[];
     last: AlertsOutcome | null;
@@ -318,11 +316,23 @@ type State = {
   };
 };
 
+export type DemoCacheAccess = { name: string; clients: number; createdAt: number };
+
+function seedCacheAccesses(): DemoCacheAccess[] {
+  return [
+    { name: "blog-production", clients: 1, createdAt: loadedAt - 9 * DAY },
+    { name: "shop-dev", clients: 0, createdAt: loadedAt - 5 * DAY },
+    { name: "shop-preview", clients: 1, createdAt: loadedAt - 5 * DAY + HOUR },
+    { name: "shop-production", clients: 2, createdAt: loadedAt - 5 * DAY + 2 * HOUR },
+  ];
+}
+
 const iso = (t: number) => new Date(t).toISOString();
 
 function seedState(): State {
   return {
     projects: seedProjects(),
+    cacheAccesses: seedCacheAccesses(),
     modules: { certificate: true, firewall: true, protection: true, backups: true, console: true, alerts: true, updates: true },
     alerts: {
       channels: ["discord"],
@@ -457,7 +467,6 @@ export function projectBody(p: DemoProject, now = Date.now()): Project {
     statusCause: level === "ok" ? "" : p.health.cause,
     // time.RFC3339, seconds only.
     lastBackupAt: last ? last.at : null,
-    cache: p.cache,
   };
 }
 

@@ -7,6 +7,7 @@ import { installFetch } from "./router";
 import { installDownloads } from "./download";
 import "./session";
 import "./projects";
+import "./cache";
 import "./accounts";
 import "./backups";
 import "./server";

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { PoolReport } from "../api-types";
-import type { LegacyConnection as Connection, LegacyCreatedProject as CreatedProject, LegacyProject as Project } from "./legacyCacheTypes";
+import type { Connection, CreatedProject, PoolReport, Project } from "../api-types";
 import { dispatch } from "./router";
 import "./projects";
 import { onProjectCreated, onProjectDeleted, resetState, state } from "./state";
@@ -115,62 +114,3 @@ test("GET pool: settings, budget and the accounts of the database", async () => 
   expect(body.postgres.max).toBe(120);
 });
 
-// --- Cache ---------------------------------------------------------------------
-
-const CACHE_URL = /^rediss:\/\/([a-z_0-9]+):([A-Za-z0-9]{32}|PASSWORD)@db\.example\.com:6380$/;
-
-test("cache: two seeded databases have one, the list says so", async () => {
-  const list = await call<{ projects: Project[] }>("GET", "/api/v1/projects");
-  expect(list.body.projects.map((p) => [p.name, p.cache])).toEqual([["analytics", true], ["blog", false], ["shop", true]]);
-  const c = await call<Connection>("GET", "/api/v1/projects/shop/connection");
-  expect(c.body.cache).toEqual({ url: "rediss://shop:PASSWORD@db.example.com:6380", keyPrefix: "shop:", passwordShown: false });
-  expect((await call<Connection>("GET", "/api/v1/projects/blog/connection")).body.cache).toBeUndefined();
-});
-
-test("POST projects with cache: the URL shows its password once", async () => {
-  const { status, body } = await call<CreatedProject>("POST", "/api/v1/projects", { name: "billing", cache: true });
-  expect(status).toBe(201);
-  expect(body.project.cache).toBe(true);
-  expect(body.connection.cache).toMatchObject({ keyPrefix: "billing:", passwordShown: true });
-  expect(body.connection.cache?.url).toMatch(CACHE_URL);
-  expect(body.connection.cache?.ca).toBeUndefined();
-  expect((await call<CreatedProject>("POST", "/api/v1/projects", { name: "plain" })).body.connection.cache).toBeUndefined();
-});
-
-test("cache in IP mode carries the served certificate", async () => {
-  state.domain.mode = "selfsigned";
-  const { body } = await call<CreatedProject>("POST", "/api/v1/projects", { name: "billing", cache: true });
-  expect(body.connection.cache?.ca).toContain("BEGIN CERTIFICATE");
-});
-
-test("cache routes: add, regenerate, remove", async () => {
-  expect((await call("POST", "/api/v1/projects/shop/cache")).body).toEqual(err("cache_exists", "Database shop already has a cache."));
-  const add = await call<{ url: string; keyPrefix: string; passwordShown: boolean }>("POST", "/api/v1/projects/blog/cache");
-  expect(add.status).toBe(200);
-  expect(add.body).toMatchObject({ keyPrefix: "blog:", passwordShown: true });
-  expect(add.body.url).toMatch(CACHE_URL);
-  const reset = await call<{ url: string }>("POST", "/api/v1/projects/blog/cache/reset-password");
-  expect(reset.status).toBe(200);
-  expect(reset.body.url).not.toBe(add.body.url);
-
-  expect((await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "nope" })).body).toEqual(err("confirm_mismatch", "The retyped name does not match: nothing was deleted."));
-  expect(await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "blog" })).toEqual({ status: 204, body: null });
-  expect((await call("POST", "/api/v1/projects/blog/cache/reset-password")).body).toEqual(err("cache_not_found", "Database blog has no cache."));
-  expect((await call("DELETE", "/api/v1/projects/blog/cache", { confirm: "blog" })).status).toBe(204);
-  expect((await call("DELETE", "/api/v1/projects/ghost/cache", { confirm: "nope" })).status).toBe(400);
-  expect((await call("DELETE", "/api/v1/projects/ghost/cache", { confirm: "ghost" })).status).toBe(404);
-  expect((await call<{ projects: Project[] }>("GET", "/api/v1/projects")).body.projects.find((p) => p.name === "blog")?.cache).toBe(false);
-  expect((await call("POST", "/api/v1/projects/ghost/cache")).status).toBe(404);
-});
-
-test("POST projects: reserved for the cache as in Go (default refused, basalith<x> with a cache 422)", async () => {
-  expect(await call("POST", "/api/v1/projects", { name: "default" })).toEqual({
-    status: 400, body: err("invalid_name", 'invalid project name: "default" is a reserved name'),
-  });
-  expect(await call("POST", "/api/v1/projects", { name: "basalithx", cache: true })).toEqual({
-    status: 422, body: err("cache_name_reserved", "basalithx cannot have a cache: the name default and the names starting with basalith are reserved for Valkey."),
-  });
-  expect(state.projects).toHaveLength(3);
-  // Without a cache, basalithx is a valid database name.
-  expect((await call("POST", "/api/v1/projects", { name: "basalithx" })).status).toBe(201);
-});

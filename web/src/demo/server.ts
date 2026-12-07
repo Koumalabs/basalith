@@ -62,18 +62,19 @@ function certificate() {
   return { mode: state.domain.mode, notAfter: iso(state.domain.certNotAfter) };
 }
 
-// The shared Valkey cache: plausible numbers that move a little by the
-// minute. Clients: a few per database that has a cache.
-function cacheOf(now: number): ServerCache {
+// The shared Valkey: plausible numbers that move a little by the minute
+// (read by GET /api/v1/server and GET /api/v1/cache). Clients: those of the
+// accesses.
+export function cacheNumbers(now: number) {
   const minute = Math.floor(now / MINUTE);
-  const users = state.projects.filter((p) => p.cache).length;
+  const clients = state.cacheAccesses.reduce((n, a) => n + a.clients, 0);
   const maxBytes = SERVER.cacheMaxBytes;
-  const usedBytes = users === 0 ? 1_048_576 : Math.round(maxBytes * (0.18 + 0.1 * noise("cache-used", minute)) * Math.min(1, users / 2));
-  return {
-    enabled: true, port: SERVER.cachePort, usedBytes, maxBytes,
-    evictedKeys: users === 0 ? 0 : Math.round(1200 + 40 * noise("cache-evicted", minute)),
-    clients: users === 0 ? 0 : users * 3 + Math.floor(noise("cache-clients", minute) * 4),
-  };
+  const usedBytes = clients === 0 ? 1_048_576 : Math.round(maxBytes * (0.165 + 0.02 * noise("cache-used", minute)));
+  return { usedBytes, maxBytes, evictedKeys: 0, clients };
+}
+
+function cacheOf(now: number): ServerCache {
+  return { enabled: true, port: SERVER.cachePort, ...cacheNumbers(now) };
 }
 
 export function serverInfo(now = Date.now()): ServerInfo {
