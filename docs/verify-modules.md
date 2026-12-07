@@ -723,8 +723,9 @@ and `ccd50e8`) are redone in point 1 above.
 
 ## Cache module: manual checklist (Valkey)
 
-**Not run yet.** This is the list to follow on a real Linux server (a disposable
-VM) before the cache ships. Write the date, the commit and the result of each
+**Partly run** on December 7, 2026 (results at the end of this section). This
+is the list to follow on a real Linux server (a disposable VM) before the cache
+ships. Write the date, the commit and the result of each
 line when you run it. Use the doc example names (`vps-prod.exemple.fr`,
 `203.0.113.0/24`) in anything you copy out of here. Never paste a cache
 password into this file.
@@ -840,3 +841,42 @@ database; item 21 now asks to keep writing.
     the cache off.
 26. `sudo basalith uninstall`: no `basalith-valkey` container, image, user, or
     `/etc/basalith/valkey` and `/var/lib/basalith/valkey-acl` left.
+
+### Run of December 7, 2026 (cache accesses, `64ca530`)
+
+Run on December 7, 2026 between 02:51 and 03:50 (Paris time), on `main` at
+`64ca530`.
+
+- **Server**: the owner's production server (not a disposable VM), Ubuntu
+  26.04.1 LTS x86_64, kernel 7.0.0-44, Docker 29.10.0, UFW 0.36.2, domain with a
+  public certificate (written `vps-prod.exemple.fr` here). Upgraded with
+  `sudo basalith upgrade --file` from `v0.1.0-29-gae60853` (the cache of each
+  database) to `v0.1.0-52-g64ca530`. That server had no cache user before the
+  upgrade, so the takeover of old users was not seen.
+- **Client**: `valkey-cli` 9.2.1 (the pinned image) on the server itself, through
+  the public name and port 6380 in TLS, with the system CA bundle. Port 6380 is
+  not open at the hosting provider yet: nothing was tried from outside.
+- **Secrets**: credentials written to `/tmp` files read by the client, never
+  displayed (passwords masked as `***`), deleted at the end.
+- **Cleanup**: every test access deleted (Valkey back to `basalith-admin` and
+  `default`, 0 keys), test files and backup folders of the test databases
+  removed; the owner's databases untouched.
+
+| # | Result |
+|---|---|
+| 1–5 | not rerun (module already on; run on December 6) |
+| 6 | OK: stdout `REDIS_URL=` and `REDIS_KEY_PREFIX=myapp:`, reminder on stderr, no `REDIS_CA` (domain); `MyApp`, `my:app`, `default`, `basalith-x`, 49 characters and `myapp` again refused with their messages. Three processes creating `race` at once: 1 success, 2 "already exists"; `par-a` and `par-b` at once: both succeed. Console side not tried (no session), the `basalith` user takes the lock (`flock -n`) |
+| 7–11 | OK: `PONG`; `SET`, `GET`, `INCR`, `EXPIRE` work; `NOPERM` on `SET other:a`, `KEYS`, `SCAN`, `FLUSHDB`, `FLUSHALL`, `INFO`, `DBSIZE`, `SELECT 1`, `PUBLISH`, `CLIENT TRACKING ON BCAST`; `EVAL` reading `other:a`: "ACL failure in script" |
+| 12–14 | not rerun (rule and watchdog unchanged; run on December 6) |
+| 15 | OK on the command line: a client blocked in `BLPOP` counts 1 in `cache list`; the console page not seen (to do by the owner) |
+| 16 | OK: `cache password myapp` cuts the connected client, the old password gets `WRONGPASS`, the new one `PONG`, `myapp:a` kept |
+| 17 | OK: `myapp` and `myapp-dev` get `NOPERM` on each other's keys; deleting `myapp-dev` cuts its client, refuses its login, erases `myapp-dev:a` (`EXISTS` 0), keeps `myapp:*`; creating and deleting a database leaves the Valkey users and keys as they were (restore not tried) |
+| 18 | OK: 2 million keys in `bulk`, Valkey paused 0.6 s after the delete started: "Valkey took too long to delete the keys of bulk…" after 13 s, 890,966 keys left, `deletion not finished`, login refused, `cache password` and `cache create bulk` refused; `cache delete` again: done in 0.6 s, 0 keys left. Uninterrupted delete of 2 million keys: 1.1 s, in one attempt |
+| 19 | OK: `handmade` (`~handmade:* ~other:* +@all`) listed `custom rules` without a date, `cache password` refused, delete removes the user and `handmade:k`, `other:k` kept |
+| 20 | OK: `cert renew --force` prints "PgBouncer and Valkey reloaded it."; port 6380 serves the new certificate (`notBefore` of the renewal) without a restart; `doctor` green |
+| 21 | OK: 1 KB values written for 40 minutes (4.7 million keys, 4.1 million evicted), memory at the 785 MB limit from about 02:58; the "cache-full" alert sent on Discord at 03:31 |
+| 22 | OK: 120 `AUTH` with a wrong password; "cache-auth" sent on Discord at 02:59, resolved at 03:15 |
+| 23 | OK: after `docker restart basalith-valkey` the accesses and their passwords work, `myapp:a` is gone |
+| 24 | OK for `install --without cache --yes`: refused with "Run the command again without --without cache (or with the cache box checked)…", `basalith.conf` unchanged (same checksum), container still running. Upgrade with the module hand-edited off not rerun |
+| 25–26 | not run: they remove the module or Basalith from a production server |
+
