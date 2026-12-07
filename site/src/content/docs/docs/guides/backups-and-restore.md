@@ -165,4 +165,5 @@ sudo basalith module enable backups
 ## How backups are watched
 
 - `sudo basalith doctor` reports a database with no backup, or whose last backup is too old, with the action to run `sudo basalith backup run`, then read `sudo journalctl -u basalith-backup -n 50`.
+- A database created since the last night is not reported: doctor shows `<name>: first backup tonight at 3:00` until its first backup. To back it up right away, run `sudo basalith backup run`.
 - With the `alerts` module, no successful backup for 36 hours sends an alert (see [Alerts](/docs/guides/alerts/)).

@@ -477,6 +477,61 @@ func MarkDeleted(dir, db string) error {
 	return root.WriteFile(db+"/"+DeletedMarker, nil, 0o600)
 }
 
+// CreatedMarker is the file MarkCreated leaves in the backups folder of a
+// project Basalith just created: its date tells doctor and the alerts that the
+// first backup is still to come (the next night), not missing.
+const CreatedMarker = ".created"
+
+// MarkCreated records that Basalith created the project db at now, creating
+// its backups folder if needed. Without a backups folder (module never
+// enabled), it does nothing. A symbolic link in place of the folder is refused.
+func MarkCreated(dir, db string, now time.Time) error {
+	if err := checkDB(db); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	d, err := openDBDir(root, dir, db, -1, -1)
+	if err != nil {
+		return err
+	}
+	_ = d.Close()
+	name := db + "/" + CreatedMarker
+	if err := root.WriteFile(name, nil, 0o600); err != nil {
+		return err
+	}
+	return root.Chtimes(name, now, now)
+}
+
+// CreatedAt returns the date MarkCreated recorded for db, if any.
+func CreatedAt(dir, db string) (time.Time, bool, error) {
+	if err := checkDB(db); err != nil {
+		return time.Time{}, false, err
+	}
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	defer root.Close()
+	st, err := root.Lstat(db + "/" + CreatedMarker)
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return st.ModTime(), true, nil
+}
+
 // Prune deletes, database by database, the backups strictly older than
 // retention, except the most recent of each database. The age comes from the
 // file name. Returns the deleted paths.
@@ -524,6 +579,10 @@ func Prune(dir string, retention time.Duration, now time.Time) ([]string, error)
 		}
 		if deleted && left == 0 {
 			// Remove refuses a folder that still holds other files.
+			if err := root.Remove(db + "/" + CreatedMarker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, &Failure{DB: db, Err: err})
+				continue
+			}
 			if err := root.Remove(db + "/" + DeletedMarker); err == nil {
 				if err := root.Remove(db); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					errs = append(errs, &Failure{DB: db, Err: err})

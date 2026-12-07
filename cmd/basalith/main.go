@@ -89,7 +89,7 @@ func openProjects(ctx context.Context) (cli.ProjectService, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return e, e.Close, nil
+	return markNewProjects{ProjectService: e, dir: cfg.BackupDir, warn: os.Stderr, now: time.Now}, e.Close, nil
 }
 
 // openAdmins opens the console store on demand, when an `admin` command runs.

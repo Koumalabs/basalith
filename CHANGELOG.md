@@ -42,6 +42,16 @@ and the project follows [semantic versioning](https://semver.org/).
   `sudo basalith module disable cache` (typed confirmation `remove cache`);
   `install` refuses it.
 
+### Fixed
+
+- A database created after the installation no longer shows as failing in
+  `sudo basalith doctor`, nor sends a backups alert, before its first nightly
+  backup: doctor says `<name>: first backup tonight at 3:00`. The console and
+  `sudo basalith project create` leave a `.created` marker in the database's
+  backups folder, removed by its first backup. A database created again under
+  the name of a deleted one is treated the same way: the old backups kept in
+  its folder no longer count as its own.
+
 ### Good to know
 
 - **Going back to v0.1.0 with the cache on** (`upgrade` to an older binary, or

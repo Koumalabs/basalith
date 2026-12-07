@@ -520,3 +520,59 @@ func TestPrune_DeletedProjects(t *testing.T) {
 		assert.Error(t, backup.MarkDeleted(dir, "../x"))
 	})
 }
+
+func TestMarkCreated(t *testing.T) {
+	t.Run("new folder: marker dated, readable, not a backup", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, backup.MarkCreated(dir, "fresh", t0))
+		at, ok, err := backup.CreatedAt(dir, "fresh")
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.True(t, at.Equal(t0), "got %s", at)
+		l, err := backup.List(dir, "fresh")
+		require.NoError(t, err)
+		assert.Empty(t, l)
+		st, err := os.Stat(filepath.Join(dir, "fresh"))
+		require.NoError(t, err)
+		assert.Equal(t, os.ModeSetgid|0o770, st.Mode()&(os.ModeSetgid|os.ModePerm))
+	})
+
+	t.Run("project created again: the marker moves to the new date", func(t *testing.T) {
+		dir := t.TempDir()
+		seed(t, dir, "again", t0.Add(-72*time.Hour))
+		require.NoError(t, backup.MarkCreated(dir, "again", t0.Add(-48*time.Hour)))
+		require.NoError(t, backup.MarkCreated(dir, "again", t0))
+		at, ok, err := backup.CreatedAt(dir, "again")
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.True(t, at.Equal(t0), "got %s", at)
+	})
+
+	t.Run("no backups folder (module off): nothing written, no error", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "none")
+		require.NoError(t, backup.MarkCreated(dir, "fresh", t0))
+		assert.NoDirExists(t, dir)
+		_, ok, err := backup.CreatedAt(dir, "fresh")
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("refusals: bad name, link in place of the folder", func(t *testing.T) {
+		dir := t.TempDir()
+		assert.Error(t, backup.MarkCreated(dir, "../x", t0))
+		target := t.TempDir()
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, "link")))
+		assert.Error(t, backup.MarkCreated(dir, "link", t0))
+		assert.NoFileExists(t, filepath.Join(target, backup.CreatedMarker))
+	})
+}
+
+func TestPrune_DeletedBeforeFirstBackup(t *testing.T) {
+	// Created then deleted before the first night: only the two markers.
+	dir := t.TempDir()
+	require.NoError(t, backup.MarkCreated(dir, "brief", t0.Add(-time.Hour)))
+	require.NoError(t, backup.MarkDeleted(dir, "brief"))
+	_, err := backup.Prune(dir, 14*24*time.Hour, t0)
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Join(dir, "brief"))
+}

@@ -1743,3 +1743,43 @@ func TestUnitState_UnknownActiveState(t *testing.T) {
 	assert.False(t, ok)
 	assert.Equal(t, "is unknown", detail)
 }
+
+func TestHealth_BackupNewProjectWaitsForTheNight(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.d.Databases = []string{"fresh"}
+	require.NoError(t, backup.MarkCreated(fx.backups, "fresh", time.Now().Add(-2*time.Hour)))
+	rs := Health(context.Background(), fx.d)
+	r := byID(t, rs, "backups")
+	assert.Equal(t, hostcheck.OK, r.Status)
+	assert.Equal(t, "fresh: first backup tonight at 3:00", r.Detail)
+	assert.False(t, Blocked(rs))
+
+	// Created again after a deletion: the old project's backups do not count.
+	fx.backup("fresh", time.Now().Add(-40*time.Hour))
+	r = byID(t, Health(context.Background(), fx.d), "backups")
+	assert.Equal(t, hostcheck.OK, r.Status)
+	assert.Equal(t, "fresh: first backup tonight at 3:00", r.Detail)
+
+	// Another database's failure still shows, with the new one named apart.
+	fx.d.Databases = []string{"fresh", "old"}
+	fx.backup("old", time.Now().Add(-30*time.Hour))
+	r = byID(t, Health(context.Background(), fx.d), "backups")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.Equal(t, []string{"old"}, r.Failures)
+	assert.Equal(t, "old: last backup 30 h ago; fresh: first backup tonight at 3:00", r.Detail)
+}
+
+func TestHealth_BackupNewProjectMissedItsNight(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.d.Databases = []string{"fresh"}
+	require.NoError(t, backup.MarkCreated(fx.backups, "fresh", time.Now().Add(-30*time.Hour)))
+	r := byID(t, Health(context.Background(), fx.d), "backups")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.Equal(t, "fresh: no backup", r.Detail)
+
+	// A first backup older than the alert threshold still fails, marker or not.
+	fx.backup("fresh", time.Now().Add(-29*time.Hour))
+	r = byID(t, Health(context.Background(), fx.d), "backups")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.Equal(t, "fresh: last backup 29 h ago", r.Detail)
+}

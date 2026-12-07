@@ -57,6 +57,8 @@ func (b backups) RemoveAll(db string) error { return backup.RemoveAll(b.dir, db)
 
 func (b backups) MarkDeleted(db string) error { return backup.MarkDeleted(b.dir, db) }
 
+func (b backups) MarkCreated(db string) error { return backup.MarkCreated(b.dir, db, time.Now()) }
+
 var _ api.BackupService = backups{}
 
 // Run opens the engine and the store, then serves the console until ctx is canceled.

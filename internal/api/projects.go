@@ -249,6 +249,13 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	// The project exists: the password is only shown here, so we never
 	// return an error from this point on.
+	if s.d.Backups != nil {
+		if err := s.d.Backups.MarkCreated(in.Name); err != nil {
+			// Only doctor's patience is lost: it reports the missing first
+			// backup before the night.
+			s.log.Warn("backups folder not marked as new", "project", in.Name, "err", redact(err.Error()))
+		}
+	}
 	p := projectBody{Name: in.Name, Status: "healthy"}
 	if list, err := s.listBodies(r.Context(), in.Name); err != nil {
 		s.log.Warn("created project details unavailable", append([]any{"project", in.Name, "step", "list_projects"}, sqlstate(err)...)...)

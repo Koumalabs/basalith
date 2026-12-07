@@ -50,6 +50,9 @@ type BackupService interface {
 	// List returns the backups of db, from the most recent to the oldest.
 	List(db string) ([]backup.Backup, error)
 	RemoveAll(db string) error
+	// MarkCreated: the project was just created; its first backup comes the
+	// next night (backup.MarkCreated).
+	MarkCreated(db string) error
 	// MarkDeleted: the project was deleted with its backups kept; the
 	// rotation clears them past retention (backup.MarkDeleted).
 	MarkDeleted(db string) error

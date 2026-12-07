@@ -531,16 +531,25 @@ func TestListProjects_StatusServiceError(t *testing.T) {
 }
 
 type fakeBackups struct {
-	mu        sync.Mutex
-	at        time.Time
-	has       bool
-	latestErr error
-	removeErr error
-	removed   []string
-	marked    []string
-	markErr   error
-	list      []backup.Backup
-	listErr   error
+	mu         sync.Mutex
+	at         time.Time
+	has        bool
+	latestErr  error
+	removeErr  error
+	removed    []string
+	marked     []string
+	markErr    error
+	list       []backup.Backup
+	listErr    error
+	created    []string
+	createdErr error
+}
+
+func (f *fakeBackups) MarkCreated(db string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = append(f.created, db)
+	return f.createdErr
 }
 
 func (f *fakeBackups) Latest(string) (time.Time, bool, error) { return f.at, f.has, f.latestErr }
@@ -749,4 +758,25 @@ func TestConnection_PoolMode(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), `"mode"`)
 	e.srv.d.PoolMode = nil
 	assert.Equal(t, "", read("GET", "/api/v1/projects/app/connection", ""))
+}
+
+func TestCreate_MarksTheBackupsFolder(t *testing.T) {
+	e := newPEnv(t)
+	b := &fakeBackups{}
+	e.srv.d.Backups = b
+	require.Equal(t, http.StatusCreated, e.call("POST", "/api/v1/projects", `{"name":"app"}`).Code)
+	assert.Equal(t, []string{"app"}, b.created, "the first backup is awaited, not missing")
+
+	// A marking failure keeps the creation a success: the password is shown.
+	b.createdErr = errors.New("read-only")
+	w := e.call("POST", "/api/v1/projects", `{"name":"app2"}`)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "databaseUrl")
+	assert.Contains(t, e.log.String(), "project=app2")
+
+	// Creation refused: nothing marked.
+	b.created = nil
+	e.p.create = func(string) (engine.Credentials, error) { return engine.Credentials{}, engine.ErrProjectExists }
+	e.call("POST", "/api/v1/projects", `{"name":"app"}`)
+	assert.Empty(t, b.created)
 }

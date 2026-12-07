@@ -233,3 +233,11 @@ func TestJob_BackupOfSameNameUnmarks(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(j.Dir, "a", backup.DeletedMarker), "project a exists again")
 	assert.NoFileExists(t, old, "past retention, behind a newer backup")
 }
+
+func TestJob_FirstBackupClearsCreatedMarker(t *testing.T) {
+	j, _ := newJob(t, systemtest.New(t).On(dumpPrefix+"a", system.Result{Stdout: []byte("PGDMP-a")}, nil))
+	require.NoError(t, backup.MarkCreated(j.Dir, "a", t0.Add(-time.Hour)))
+	rep := j.Run(context.Background(), []string{"a"}, t0)
+	require.NoError(t, rep.DumpErr)
+	assert.NoFileExists(t, filepath.Join(j.Dir, "a", backup.CreatedMarker), "the first backup is done")
+}

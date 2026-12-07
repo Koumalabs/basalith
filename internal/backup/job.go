@@ -134,14 +134,17 @@ func (j Job) Run(ctx context.Context, dbs []string, now time.Time) Report {
 	if r.DumpErr != nil && len(Failures(r.DumpErr)) == 0 {
 		j.logf("backups failed: %s", r.DumpErr)
 	}
-	// A project of the same name created again: its folder is live again.
+	// A project of the same name created again: its folder is live again. A
+	// new project has its first backup: its creation marker has done its job.
 	if len(r.Dumped) > 0 {
 		if root, err := os.OpenRoot(j.Dir); err != nil {
 			j.logf("deletion markers not checked: %s", err)
 		} else {
 			for _, b := range r.Dumped {
-				if err := root.Remove(b.DB + "/" + DeletedMarker); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					j.logf("marker of %s not removed: %s", b.DB, err)
+				for _, m := range []string{DeletedMarker, CreatedMarker} {
+					if err := root.Remove(b.DB + "/" + m); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						j.logf("marker of %s not removed: %s", b.DB, err)
+					}
 				}
 			}
 			root.Close()

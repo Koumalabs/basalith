@@ -1645,9 +1645,17 @@ func (d HealthDeps) checkBackups(set modules.Set, st stable, t Thresholds) []hos
 			details = append(details, detail)
 		}
 		b, found, err := backup.Latest(d.Config.BackupDir, db)
+		// A project created since its last night (MarkCreated): its first
+		// backup is still to come, and an older backup in its folder belongs
+		// to a deleted project of the same name. An unreadable marker counts
+		// as none: it never hides a failure.
+		created, isNew, _ := backup.CreatedAt(d.Config.BackupDir, db)
+		isNew = isNew && now.Sub(created) < t.BackupMaxAge && (!found || b.Time.Before(created))
 		switch {
 		case err != nil:
 			problem(db + ": cannot read (" + shortErr(err) + ")")
+		case isNew:
+			firsts = append(firsts, db+": first backup tonight at 3:00")
 		case !found && grace:
 			firsts = append(firsts, db+": first backup tonight at 3:00")
 		case !found:
