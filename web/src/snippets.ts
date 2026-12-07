@@ -83,16 +83,10 @@ export function ormGuide(orm: Orm): Guide {
   return GUIDES[orm];
 }
 
-// The cache in the .env: REDIS_URL only. REDIS_CA (IP mode) is a certificate
-// on several lines: dotenv and @next/env read a double-quoted multi-line
-// value in a local .env, but a paste into Vercel's .env import is not
-// verified, so the panel gives REDIS_CA on its own, with its own copy.
-export type CacheEnv = { url: string };
-
-export function envFile(databaseUrl: string, directUrl: string, cache?: CacheEnv): string {
-  let env = `DATABASE_URL="${databaseUrl}"\nDIRECT_URL="${directUrl}"`;
-  if (cache) env += `\nREDIS_URL="${cache.url}"`;
-  return env;
+// The .env of a database: its two Postgres URLs. A cache access has its own
+// page (Cache), with REDIS_URL and, in IP mode, REDIS_CA given on its own.
+export function envFile(databaseUrl: string, directUrl: string): string {
+  return `DATABASE_URL="${databaseUrl}"\nDIRECT_URL="${directUrl}"`;
 }
 
 // ioredis client of the cache, with the options measured against a real

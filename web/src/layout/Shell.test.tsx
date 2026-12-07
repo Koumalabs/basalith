@@ -6,14 +6,20 @@ import { SessionProvider } from "../session";
 import { strokeOffenders } from "../ui/guards";
 import Shell, { initials } from "./Shell";
 import { useServerInfoValue } from "./serverInfo";
+import { publishCacheCount } from "./cacheCount";
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
+// Answer of GET /api/v1/cache (the shell reads it once for the sidebar count).
+let cacheBody: object = {};
+
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  cacheBody = {};
+  publishCacheCount(null);
 });
 
 function Pg() {
@@ -48,6 +54,7 @@ function renderAt(path: string, server: object = {}, updates: object = {}, list:
       return list ? json({ projects: list }) : new Response("{}", { status: 500 });
     }
     if (u.endsWith("/connection")) return json(noPw);
+    if (u.endsWith("/api/v1/cache")) return json(cacheBody);
     return u.endsWith("/server") ? json(server) : json({});
   });
   vi.stubGlobal("fetch", f);
@@ -273,6 +280,28 @@ describe("Shell", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+  });
+
+  it("sidebar Cache: the number of accesses after one read by the shell, kept across pages", async () => {
+    cacheBody = { enabled: true, host: "h", port: 6380, tls: "domain", valkey: {}, accesses: [{ name: "a" }, { name: "b" }, { name: "c" }, { name: "d" }] };
+    const { fetch: f } = renderAt("/");
+    const nav = await screen.findByRole("navigation", { name: "Navigation" });
+    const link = await within(nav).findByRole("link", { name: "Cache (Valkey), 4 accesses" });
+    expect(link).toHaveAttribute("href", "/cache");
+    expect(link).toHaveTextContent(/^Cache4$/);
+    await userEvent.setup().click(within(nav).getByRole("link", { name: "Modules" }));
+    await screen.findByText("modules");
+    expect(within(nav).getByRole("link", { name: "Cache (Valkey), 4 accesses" })).toBeInTheDocument();
+    expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(1);
+  });
+
+  it("sidebar Cache: no number when the module is off", async () => {
+    cacheBody = { enabled: false };
+    const { fetch: f } = renderAt("/");
+    const nav = await screen.findByRole("navigation", { name: "Navigation" });
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u) === "/api/v1/cache")).toBe(true));
+    await act(async () => {});
+    expect(within(nav).getByRole("link", { name: "Cache" })).toHaveTextContent(/^Cache$/);
   });
 
   it("no more 'Server status' entry in the sidebar", async () => {

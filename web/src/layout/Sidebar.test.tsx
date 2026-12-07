@@ -8,6 +8,7 @@ import { strokeOffenders } from "../ui/guards";
 import Sidebar, { SIDEBAR_ACTIVE_CLASSES } from "./Sidebar";
 import { refreshBases, useBaseList } from "./baseList";
 import { publishAccountCount } from "./accountCount";
+import { publishCacheCount } from "./cacheCount";
 
 function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>;
@@ -55,6 +56,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
+  publishCacheCount(null);
 });
 
 function stubProjects(projects: { name: string; status: string; statusReason: string }[]) {
@@ -88,6 +90,7 @@ const inBase: [string, string | null][] = [
 
 // The Server group, outside a database: [label, address].
 const serverPages: [string, string][] = [
+  ["Cache", "/cache"],
   ["Server health", "/server"],
   ["Modules", "/server/modules"],
   ["Services", "/server/services"],
@@ -378,6 +381,22 @@ describe("Sidebar", () => {
     view.unmount();
     render(<MemoryRouter initialEntries={["/"]}><ConnectProvider><NewDatabaseProvider><Sidebar bases={[]} updates={0} /></NewDatabaseProvider></ConnectProvider></MemoryRouter>);
     expect(screen.getByRole("link", { name: "Updates" })).toHaveTextContent(/^Updates$/);
+  });
+
+  it("Cache: first server page, DatabaseZap icon, the number of accesses once published, none when unknown", async () => {
+    stubProjects([]);
+    renderAt("/");
+    const nav = screen.getByRole("navigation", { name: "Navigation" });
+    const link = within(nav).getByRole("link", { name: "Cache" });
+    expect(link).toHaveAttribute("title", "Cache (Valkey)");
+    expect(link.querySelector("svg")!.getAttribute("class")).toContain("lucide-database-zap");
+    act(() => publishCacheCount(4));
+    const counted = within(nav).getByRole("link", { name: "Cache (Valkey), 4 accesses" });
+    expect(within(counted).getByText("4")).toHaveClass("text-t3");
+    act(() => publishCacheCount(1));
+    expect(within(nav).getByRole("link", { name: "Cache (Valkey), 1 access" })).toBeInTheDocument();
+    act(() => publishCacheCount(null));
+    expect(within(nav).getByRole("link", { name: "Cache" })).toHaveTextContent(/^Cache$/);
   });
 
   it("outside a database: the database list, with their state, read only once", async () => {

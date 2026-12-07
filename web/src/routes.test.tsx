@@ -36,6 +36,7 @@ vi.mock("./pages/structure/TriggersPage", () => stub("Triggers"));
 vi.mock("./pages/structure/TypesPage", () => stub("Types"));
 vi.mock("./pages/structure/ExtensionsPage", () => stub("Extensions"));
 vi.mock("./pages/pool/PoolPage", () => stub("Pool"));
+vi.mock("./pages/cache/CachePage", () => stub("Cache"));
 
 import { AppRoutes } from "./routes";
 
@@ -52,6 +53,7 @@ const cases: [string, string][] = [
   ["/login", "Login {}"],
   ["/", "Projects {}"],
   ["/new-database", "NewDatabase {}"],
+  ["/cache", "Cache {}"],
   ["/server", "Status {}"],
   ["/server/modules", "Modules {}"],
   ["/server/services", "Services {}"],

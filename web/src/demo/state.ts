@@ -12,9 +12,9 @@ import type {
   DomainResult,
   PoolResult,
   PoolValues,
-  Project,
   StatusLevel,
 } from "../api-types";
+import type { LegacyProject as Project } from "./legacyCacheTypes";
 import { DAY, HOUR, MINUTE, daily, hex64, noise } from "./data/clock";
 import { queriesOf } from "./data/queries";
 

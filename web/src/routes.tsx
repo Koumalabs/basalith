@@ -26,6 +26,7 @@ import TriggersPage from "./pages/structure/TriggersPage";
 import TypesPage from "./pages/structure/TypesPage";
 import ExtensionsPage from "./pages/structure/ExtensionsPage";
 import PoolPage from "./pages/pool/PoolPage";
+import CachePage from "./pages/cache/CachePage";
 
 // CodeMirror is heavy: it loads only when /projects/:name/sql is opened.
 const SqlEditor = lazy(() => import("./pages/explorer/SqlEditor"));
@@ -46,6 +47,7 @@ export function AppRoutes() {
       <Route element={<Shell />}>
         <Route path="/" element={<Projects />} />
         <Route path="/new-database" element={<NewDatabaseRedirect />} />
+        <Route path="/cache" element={<CachePage />} />
         <Route path="/server" element={<Status />} />
         <Route path="/server/modules" element={<ModulesPage />} />
         <Route path="/server/services" element={<ServicesPage />} />

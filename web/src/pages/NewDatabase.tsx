@@ -2,19 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { api, ApiError } from "../api";
-import type { CacheConnection, Connection, CreatedProject, ServerInfo } from "../api-types";
-import { CacheSection, ConnVariables, DirectView, OrmGuideView, ServerCertificate } from "../connect/parts";
+import type { Connection, CreatedProject, ServerInfo } from "../api-types";
+import { ConnVariables, DirectView, OrmGuideView, ServerCertificate } from "../connect/parts";
 import { refreshBases } from "../layout/baseList";
 import type { Orm } from "../snippets";
-import { Button, Callout, Checkbox, ChoiceCard, Input, PageError, Sheet, Steps, buttonClass } from "../ui";
+import { Button, Callout, ChoiceCard, Input, PageError, Sheet, Steps, buttonClass } from "../ui";
 import { formatServerClock } from "../format";
-import CommandBlock from "./server/CommandBlock";
 
 export const NAME_RE = /^[a-z][a-z0-9_]{0,40}$/;
-
-// Names Valkey keeps for itself (engine.ValidateCacheName).
-const CACHE_RESERVED = /^(default$|basalith)/;
-const CACHE_ON_CMD = "sudo basalith module enable cache";
 
 // Last ORM choice, remembered for the next database: a convenience, not
 // data (storage missing or blocked: Prisma 7).
@@ -64,18 +59,8 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [shown, setShown] = useState(false);
   const [server, setServer] = useState<ServerInfo | null>(null);
-  const [serverFailed, setServerFailed] = useState(false);
-  const [cache, setCache] = useState(false);
-  // Created without its cache (warning): Retry adds it.
-  const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState("");
   const sending = useRef(false);
-  const retryingRef = useRef(false);
-  // Known once the server is read; off when it says null (or nothing: older server).
-  const cacheOn = server?.cache != null;
-  const cacheOff = server !== null && !cacheOn;
-  const cacheReserved = cache && CACHE_RESERVED.test(name);
-  const valid = NAME_RE.test(name) && !cacheReserved;
+  const valid = NAME_RE.test(name);
   const shownName = name || "name";
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -89,10 +74,7 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
     api
       .get<ServerInfo>("/api/v1/server", { signal: ctrl.signal })
       .then(setServer)
-      .catch((e) => {
-        // The "Backups" line is optional; the cache box says it could not tell.
-        if ((e as Error)?.name !== "AbortError") setServerFailed(true);
-      });
+      .catch(() => { /* the "Backups" line is optional */ });
     return () => ctrl.abort();
   }, []);
 
@@ -129,7 +111,7 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError("");
     try {
-      const res = await api.post<CreatedProject>("/api/v1/projects", cache ? { name, cache: true } : { name });
+      const res = await api.post<CreatedProject>("/api/v1/projects", { name });
       setConnection(res.connection);
       setStep(2);
       refreshBases();
@@ -138,23 +120,6 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
       sending.current = false;
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function retryCache() {
-    if (retryingRef.current) return;
-    retryingRef.current = true;
-    setRetrying(true);
-    setRetryError("");
-    try {
-      const c = await api.post<CacheConnection>(`/api/v1/projects/${encodeURIComponent(name)}/cache`);
-      setConnection((prev) => (prev ? { ...prev, cache: c, warning: undefined } : prev));
-      refreshBases();
-    } catch (err) {
-      setRetryError(err instanceof ApiError ? err.message : "Unexpected error.");
-    } finally {
-      retryingRef.current = false;
-      setRetrying(false);
     }
   }
 
@@ -245,30 +210,6 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
-          <div className="mt-[18px]">
-            <Checkbox
-              checked={cache && cacheOn}
-              disabled={!cacheOn}
-              onChange={(e) => setCache(e.target.checked)}
-              aria-describedby="db-cache-help"
-              label={<span className={cacheOn ? undefined : "text-t3"}>Add a Valkey cache</span>}
-            />
-            <p id="db-cache-help" className="mt-1 mb-0 pl-6 text-[12px] text-t3 [overflow-wrap:anywhere]">
-              {cacheOff
-                ? "The cache module is off. Turn it on on the server, then open this panel again:"
-                : serverFailed
-                  ? "Could not read the server, so the cache cannot be added here. You can add it later in the database Settings."
-                  : server === null
-                    ? "Checking the cache module…"
-                    : <>A user on the shared Valkey, with its own password. Its keys start with <code className="font-mono">{shownName}:</code></>}
-            </p>
-            {cacheOff && <div className="pl-6"><CommandBlock cmd={CACHE_ON_CMD} /></div>}
-            {cacheReserved && (
-              <p className="mt-1.5 mb-0 pl-6 text-[12px] text-err-text">
-                The name default and the names starting with basalith cannot have a cache.
-              </p>
-            )}
-          </div>
         </div>
       )}
 
@@ -305,19 +246,13 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
         <>
           <Callout tone="ok" role="status">
             <span className="text-t1">
-              {connection.cache ? "Database, role, migrations access and cache created." : "Database, role and migrations access created."}{" "}
+              Database, role and migrations access created.{" "}
               The password is shown only here: copy the <code className="font-mono">.env</code> now.
             </span>
           </Callout>
           {connection.warning && (
-            <Callout
-              tone="warn"
-              actions={cache && !connection.cache && (
-                <Button size="sm" disabled={retrying} onClick={() => void retryCache()}>{retrying ? "Retrying…" : "Retry"}</Button>
-              )}
-            >
+            <Callout tone="warn">
               <p className="m-0 text-t1 [overflow-wrap:anywhere]">{connection.warning}</p>
-              {retryError && <p className="mt-1 mb-0 text-err-text [overflow-wrap:anywhere]" role="alert">{retryError}</p>}
             </Callout>
           )}
           <ConnVariables connection={connection} shown={shown} onToggleShown={() => setShown((s) => !s)} certMode={certMode} tool={choice} />
@@ -327,9 +262,6 @@ export default function NewDatabase({ onClose }: { onClose: () => void }) {
               : <OrmGuideView orm={choice} connection={connection} shown={shown} certMode={certMode} />}
             <ServerCertificate certMode={certMode} fingerprint={server?.certificate?.fingerprint} />
           </div>
-          {connection.cache && (
-            <CacheSection cache={connection.cache} shown={shown} certMode={certMode} fingerprint={server?.certificate?.fingerprint} />
-          )}
           <p className="m-0 text-warn">
             Once you close this panel, the password is no longer shown. You can generate a new one in Settings.
           </p>

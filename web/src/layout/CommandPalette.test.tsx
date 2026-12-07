@@ -171,6 +171,7 @@ describe("CommandPalette: tables", () => {
 
   // Each server page, found by its name.
   it.each([
+    ["Cache (Valkey)", "/cache"],
     ["Server health", "/server"],
     ["Modules", "/server/modules"],
     ["Services", "/server/services"],
@@ -181,15 +182,15 @@ describe("CommandPalette: tables", () => {
     const user = await openPalette();
     await user.type(screen.getByRole("combobox"), name);
     expect(optionNames()).toEqual([name]);
-    await user.click(screen.getByRole("option", { name: new RegExp(`^${name}`) }));
+    await user.click(screen.getByRole("option", { name: new RegExp(`^${name.replace(/[()]/g, "\\$&")}`) }));
     expect(screen.getByTestId("where")).toHaveTextContent(new RegExp(`^${to}$`));
   });
 
-  it("'server' offers the seven server pages, in the sidebar order; no more 'Server status'", async () => {
+  it("'server' offers the eight server pages, in the sidebar order; no more 'Server status'", async () => {
     const user = await openPalette();
     expect(screen.queryByRole("option", { name: /Server status/ })).toBeNull();
     await user.type(screen.getByRole("combobox"), "server");
-    expect(optionNames()).toEqual(["Server health", "Modules", "Services", "Updates", "Alerts", "Server configuration", "Domain and certificate"]);
+    expect(optionNames()).toEqual(["Cache (Valkey)", "Server health", "Modules", "Services", "Updates", "Alerts", "Server configuration", "Domain and certificate"]);
   });
 
   // Old words: the name of the page ("Server status") and its Configuration tab.

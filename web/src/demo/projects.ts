@@ -2,7 +2,8 @@
 // project, its creation and deletion, its connection URLs and password, and
 // its connection pool (engine.Pool). Backups: backups.ts; accounts:
 // accounts.ts; Health: health.ts.
-import type { CacheConnection, Connection, CreatedProject, PoolReport, Project } from "../api-types";
+import type { CacheConnection, PoolReport } from "../api-types";
+import type { LegacyConnection as Connection, LegacyCreatedProject as CreatedProject, LegacyProject as Project } from "./legacyCacheTypes";
 import { noise } from "./data/clock";
 import { decodeStrict } from "./decode";
 import { fail, noContent, ok, route, type DemoRequest, type DemoResponse } from "./router";

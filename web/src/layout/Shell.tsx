@@ -17,6 +17,7 @@ import { useNotices } from "./useNotices";
 import { useBaseList } from "./baseList";
 import { ServerStatusProvider, useServerStatus } from "./serverStatus";
 import { ServerInfoContext } from "./serverInfo";
+import { readCacheCount } from "./cacheCount";
 
 // Initials of the session address: before the @, the first letter of
 // each piece (separated by . - _ +), two at most.
@@ -103,6 +104,16 @@ function useServerInfo(): ServerInfo | null {
   return info;
 }
 
+// Number of cache accesses for the sidebar: one read per session, then the
+// Cache page publishes it again after each of its reads. Never polled.
+function useCacheCountRead() {
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void readCacheCount(ctrl.signal);
+    return () => ctrl.abort();
+  }, []);
+}
+
 function ConnectButton() {
   const { openConnect } = useConnect();
   return (
@@ -170,6 +181,7 @@ function FrameBody() {
   // One read for the sidebar ("Databases" list) and the switcher (status dot).
   const { bases, failed } = useBaseList(name);
   const server = useServerInfo();
+  useCacheCountRead();
   const title = pageTitle(pathname, name);
   // The notices (updates, disabled backups): in the bell, and the due
   // security notice in one line under the header. No banner in the page anymore.

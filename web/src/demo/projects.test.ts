@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Connection, CreatedProject, PoolReport, Project } from "../api-types";
+import type { PoolReport } from "../api-types";
+import type { LegacyConnection as Connection, LegacyCreatedProject as CreatedProject, LegacyProject as Project } from "./legacyCacheTypes";
 import { dispatch } from "./router";
 import "./projects";
 import { onProjectCreated, onProjectDeleted, resetState, state } from "./state";

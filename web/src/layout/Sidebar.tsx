@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Archive, ArrowDownToLine, ArrowLeft, Bell, Boxes, Cable, Database, Globe, HeartPulse, House, LayoutGrid, ListOrdered, Network, PanelLeft, Plug, Plus, Puzzle, ServerCog, Settings, Shapes, SlidersHorizontal, SquareFunction, SquareTerminal, Table2, Users, Zap } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowLeft, Bell, Boxes, Cable, Database, DatabaseZap, Globe, HeartPulse, House, LayoutGrid, ListOrdered, Network, PanelLeft, Plug, Plus, Puzzle, ServerCog, Settings, Shapes, SlidersHorizontal, SquareFunction, SquareTerminal, Table2, Users, Zap } from "lucide-react";
 import { NavLink, useMatch } from "react-router";
 import { useConnect } from "../connect/ConnectContext";
 import { useNewDatabase } from "../pages/NewDatabaseContext";
@@ -8,6 +8,7 @@ import { causeWord } from "../pages/projects/rank";
 import { cn, Dot, Label } from "../ui";
 import { STATE, TONE, baseLabel, type BaseItem } from "./BaseSwitcher";
 import { useAccountCount } from "./accountCount";
+import { useCacheCount } from "./cacheCount";
 
 // `action`: the entry opens something instead of navigating (button, never
 // active); `to` stays its address for the page title and the palette.
@@ -73,6 +74,7 @@ export function baseGroups(name: string): Group[] {
 export const serverGroup: Group = {
   title: "Server",
   entries: [
+    { label: "Cache", hint: "Cache (Valkey)", to: "/cache", icon: DatabaseZap, end: true },
     { label: "Server health", to: "/server", icon: HeartPulse, end: true },
     { label: "Modules", to: "/server/modules", icon: Boxes, end: true },
     { label: "Services", to: "/server/services", icon: ServerCog, end: true },
@@ -144,9 +146,11 @@ export default function Sidebar({ bases, updates = 0 }: { bases: BaseItem[] | nu
   const entry = entryClass(collapsed);
   const current = name ? bases?.find((b) => b.name === name) : undefined;
   const accounts = useAccountCount(name);
+  const cacheCount = useCacheCount();
 
-  // Current badges: notices to act on, database state, number of accounts.
+  // Current badges: number of cache accesses, notices to act on, database state, number of accounts.
   const marks: Record<string, Mark> = {};
+  if (!name && cacheCount !== null) marks["Cache"] = { text: String(cacheCount), said: `${cacheCount} ${cacheCount === 1 ? "access" : "accesses"}`, className: "text-t3" };
   if (!name && updates > 0) marks["Updates"] = { text: String(updates), said: `${updates} to review`, className: "text-warn" };
   if (current && (current.status === "warning" || current.status === "alert")) {
     const word = causeWord(current.statusCause ?? "");

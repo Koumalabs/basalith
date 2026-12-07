@@ -27,7 +27,7 @@ const DONE_SHOWN_MS = 24 * 3600_000;
 const STEP_HEAD = "m-0 text-[14px] font-medium";
 // Valkey serves the new certificate right away: the REDIS_CA an application
 // kept no longer matches it, and its REDIS_URL names the IP address.
-const CACHE_NOTE = "Applications using a cache stop reaching it until you update them: copy the new REDIS_URL from Connect, and remove REDIS_CA.";
+const CACHE_NOTE = "Applications using a cache stop reaching it until you update them: copy the new REDIS_URL from the Cache page, and remove REDIS_CA.";
 
 const ISSUER: Record<CertMode, string> = {
   letsencrypt: "Let's Encrypt",

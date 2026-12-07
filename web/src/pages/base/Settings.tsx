@@ -7,7 +7,6 @@ import { useConnect } from "../../connect/ConnectContext";
 import { Button, Card, CardBody, DangerZone, Label, PageError } from "../../ui";
 import DeleteDialog from "../DeleteDialog";
 import { BasePage } from "./BasePage";
-import { CacheSettings } from "./CacheSettings";
 import { useBase } from "./useBase";
 
 // Regenerates the password after confirmation, then opens the Connect panel
@@ -101,7 +100,6 @@ function SettingsView({ name }: { name: string }) {
       {project && server && (
         <>
           <PasswordSection name={name} />
-          <CacheSettings name={name} project={project} moduleOn={server.cache != null} />
           <section className="mt-4">
             <DangerZone
               titleAs="h2"

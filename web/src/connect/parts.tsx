@@ -112,16 +112,14 @@ export function ConnVariables({ connection, shown, onToggleShown, certMode = "",
   const mask = masked(connection, shown);
   const databaseUrl = withClientParams(connection.databaseUrl, tool, "database", certMode);
   const directUrl = withClientParams(connection.directUrl, tool, "direct", certMode);
-  // With a cache, the .env carries REDIS_URL (and REDIS_CA) too: one paste.
-  const cache = connection.cache;
   return (
     <>
       <Variable name="DATABASE_URL" tag={`your app · ${connection.mode === "session" ? "session" : "transaction"} mode`} url={databaseUrl} mask={mask} />
       <Variable name="DIRECT_URL" tag="migrations · session mode" url={directUrl} mask={mask} />
       <div className="mt-1 flex flex-wrap gap-2">
         <CopyButton
-          text={envFile(databaseUrl, directUrl, cache && { url: cache.url })}
-          label={cache ? "Copy all in .env format" : "Copy both in .env format"}
+          text={envFile(databaseUrl, directUrl)}
+          label="Copy both in .env format"
           size="md"
         />
         {onToggleShown && connection.passwordShown && (
@@ -201,9 +199,9 @@ function CaVariable({ pem, fingerprint }: { pem: string; fingerprint?: string })
 const CACHE_FILES = ["lib/redis.ts", "lib/rate-limit.ts"] as const;
 
 // "Cache" section, under the Postgres URLs, when the database has one:
-// REDIS_URL, REDIS_CA on a self-signed server, the key prefix, the ioredis
-// client and the rate limiter. `note`: what to say when the URL holds
-// PASSWORD (the panel leads to the Settings).
+// Connection block of a cache access (Cache page): REDIS_URL, REDIS_CA on a
+// self-signed server, the key prefix, the ioredis client and the rate
+// limiter. `note`: what to say when the URL holds PASSWORD.
 export function CacheSection({ cache, shown, certMode = "", fingerprint, note }: {
   cache: CacheConnection;
   shown: boolean;

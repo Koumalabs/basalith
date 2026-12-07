@@ -249,7 +249,7 @@ describe("Domain page: server without a domain", () => {
   it("with the cache module: before and after the change, REDIS_URL and REDIS_CA must be updated", async () => {
     serverBody = { postgresVersion: "17.2", cache: { enabled: true, port: 6380, usedBytes: null, maxBytes: null, evictedKeys: null, clients: null } };
     await typed();
-    const CACHE = "Applications using a cache stop reaching it until you update them: copy the new REDIS_URL from Connect, and remove REDIS_CA.";
+    const CACHE = "Applications using a cache stop reaching it until you update them: copy the new REDIS_URL from the Cache page, and remove REDIS_CA.";
     expect(screen.getByText(CACHE)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Check DNS" }));
     await tick();

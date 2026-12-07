@@ -253,154 +253,20 @@ describe("Settings, design system", () => {
   });
 });
 
-describe("Settings, cache", () => {
-  const CACHE_PW = "Vk9cachePw31xQ";
-  const cacheConn = { url: `rediss://monapp:${CACHE_PW}@db.exemple.fr:6380`, keyPrefix: "monapp:", passwordShown: true };
-  const cacheOn = { ...server, cache: { enabled: true, port: 6380, usedBytes: 1, maxBytes: 2, evictedKeys: 0, clients: 1 } };
-  const noPwConn = {
-    databaseUrl: "postgresql://monapp:PASSWORD@h:6543/monapp?sslmode=require",
-    directUrl: "postgresql://monapp_migrate:PASSWORD@h:5432/monapp?sslmode=require",
-    passwordShown: false,
-  };
-
-  type Answer = (u: string, init?: RequestInit) => Response | undefined;
-  function serve(project: object, srv: object = cacheOn, answer: Answer = () => undefined) {
-    const f = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
+describe("Settings, no cache", () => {
+  // The cache lives on its own page (Cache): a database's Settings have no Cache block.
+  it("no Cache block, even with the cache module on", async () => {
+    const f = vi.fn<(url: string) => Promise<Response>>(async (url) => {
       const u = String(url);
-      const a = answer(u, init);
-      if (a) return a;
-      if (u.endsWith("/server")) return json(200, srv);
-      if (u.endsWith("/connection")) return json(200, noPwConn);
-      return json(200, { project: { ...proj, ...project } });
+      if (u.endsWith("/server")) return json(200, { ...server, cache: { enabled: true, port: 6380, usedBytes: 1, maxBytes: 2, evictedKeys: 0, clients: 1 } });
+      return json(200, { project: proj });
     });
     vi.stubGlobal("fetch", f);
-    return f;
-  }
-  const cacheCard = async () => (await screen.findByRole("heading", { name: "Cache" })).closest("section")!;
-
-  it("module off: the command, no action", async () => {
-    serve({ cache: false }, { ...server, cache: null });
     renderPage();
-    const card = await cacheCard();
-    expect(card.textContent).toContain("The cache module is off");
-    expect(within(card).getByText("sudo basalith module enable cache")).toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: /cache/i })).not.toBeInTheDocument();
-  });
-
-  it("Valkey did not answer: unknown, never \"no cache\", no action", async () => {
-    serve({ cache: false, cacheUnknown: true });
-    renderPage();
-    const card = await cacheCard();
-    expect(card.textContent).toContain("unknown");
-    expect(within(card).queryByRole("button", { name: "Add a cache" })).not.toBeInTheDocument();
-  });
-
-  it("add: one POST, the panel opens with the cache password, which stays out of the URL, router state and storage", async () => {
-    const f = serve({ cache: false }, cacheOn, (u, init) => (u.endsWith("/monapp/cache") && init?.method === "POST" ? json(200, cacheConn) : undefined));
-    const user = userEvent.setup();
-    renderPage();
-    const card = await cacheCard();
-    await user.click(within(card).getByRole("button", { name: "Add a cache" }));
-    const panel = await screen.findByRole("dialog", { name: "Connect monapp to your project" });
-    expect(await within(panel).findByText("The cache password is shown only once: copy REDIS_URL now.")).toBeInTheDocument();
-    const adds = f.mock.calls.filter((c) => String(c[0]).endsWith("/monapp/cache"));
-    expect(adds).toHaveLength(1);
-    expect(adds[0][1]?.method).toBe("POST");
-    expect(document.body.textContent).not.toContain(CACHE_PW);
-    await user.click(within(panel).getByRole("button", { name: "Show the password" }));
-    expect(panel.textContent).toContain(CACHE_PW);
-    expect(f.mock.calls.some((c) => String(c[0]).includes(CACHE_PW))).toBe(false);
-    expect(JSON.stringify(seen.state ?? null)).not.toContain(CACHE_PW);
-    for (const s of [localStorage, sessionStorage])
-      for (let i = 0; i < s.length; i++) expect(s.getItem(s.key(i)!)).not.toContain(CACHE_PW);
-    // The section says it has a cache, without waiting for the next read.
-    expect(within(card).getByRole("button", { name: "Regenerate cache password" })).toBeInTheDocument();
-  });
-
-  it("add refused (reserved name): the API message", async () => {
-    serve({ cache: false }, cacheOn, (u, init) => (u.endsWith("/cache") && init?.method === "POST"
-      ? json(422, { error: { code: "cache_name_reserved", message: "default cannot have a cache: the name default and the names starting with basalith are reserved for Valkey." } })
-      : undefined));
-    const user = userEvent.setup();
-    renderPage();
-    const card = await cacheCard();
-    await user.click(within(card).getByRole("button", { name: "Add a cache" }));
-    expect(await within(card).findByRole("alert")).toHaveTextContent("reserved for Valkey");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("regenerate the cache password: confirmation, one POST, the panel", async () => {
-    const f = serve({ cache: true }, cacheOn, (u) => (u.endsWith("/cache/reset-password") ? json(200, cacheConn) : undefined));
-    const user = userEvent.setup();
-    renderPage();
-    const card = await cacheCard();
-    await user.click(within(card).getByRole("button", { name: "Regenerate cache password" }));
-    const ask = within(card).getByRole("alertdialog");
-    expect(ask).toHaveTextContent("The cache connections open with the old password will be cut.");
-    expect(f.mock.calls.filter((c) => String(c[0]).endsWith("/cache/reset-password"))).toHaveLength(0);
-    await user.click(within(ask).getByRole("button", { name: "Regenerate" }));
-    expect(await screen.findByText("The cache password is shown only once: copy REDIS_URL now.")).toBeInTheDocument();
-    const calls = f.mock.calls.filter((c) => String(c[0]).endsWith("/cache/reset-password"));
-    expect(calls).toHaveLength(1);
-    expect(calls[0][1]?.method).toBe("POST");
-  });
-
-  it("regenerate the cache password: \"Regenerating…\" and disabled while the request runs", async () => {
-    let answer!: (r: Response) => void;
-    const base = serve({ cache: true });
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => (String(url).endsWith("/cache/reset-password")
-      ? new Promise<Response>((r) => { answer = r; })
-      : base(url, init))));
-    const user = userEvent.setup();
-    renderPage();
-    const card = await cacheCard();
-    await user.click(within(card).getByRole("button", { name: "Regenerate cache password" }));
-    await user.click(within(card).getByRole("button", { name: "Regenerate" }));
-    expect(within(card).getByRole("button", { name: "Regenerating…" })).toBeDisabled();
-    await act(async () => answer(json(200, cacheConn)));
-    expect(await screen.findByText("The cache password is shown only once: copy REDIS_URL now.")).toBeInTheDocument();
-  });
-
-  it("remove: needs the typed name, then DELETE with the confirmation", async () => {
-    const f = serve({ cache: true }, cacheOn, (u, init) => (u.endsWith("/monapp/cache") && init?.method === "DELETE" ? new Response(null, { status: 204 }) : undefined));
-    const user = userEvent.setup();
-    renderPage();
-    const card = await cacheCard();
-    await user.click(within(card).getByRole("button", { name: "Remove the cache" }));
-    const dialog = screen.getByRole("dialog", { name: "Remove the cache of monapp?" });
-    const confirm = within(dialog).getByRole("button", { name: "Remove the cache" });
-    expect(confirm).toBeDisabled();
-    await user.type(within(dialog).getByRole("textbox"), "monap");
-    expect(confirm).toBeDisabled();
-    await user.click(confirm);
-    expect(f.mock.calls.some(([, i]) => i?.method === "DELETE")).toBe(false);
-    await user.type(within(dialog).getByRole("textbox"), "p");
-    expect(confirm).toBeEnabled();
-    await user.click(confirm);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const dels = f.mock.calls.filter(([, i]) => i?.method === "DELETE");
-    expect(dels).toHaveLength(1);
-    expect(String(dels[0][0])).toBe("/api/v1/projects/monapp/cache");
-    expect(JSON.parse(String(dels[0][1]?.body))).toEqual({ confirm: "monapp" });
-    expect(within(card).getByRole("button", { name: "Add a cache" })).toHaveFocus();
-    expect(within(card).getByRole("status")).toHaveTextContent("Cache removed.");
-  });
-
-  it("arrival through #cache: focus is on the cache action", async () => {
-    serve({ cache: true });
-    renderPage("/projects/monapp/settings#cache");
-    const btn = await screen.findByRole("button", { name: "Regenerate cache password" });
-    await waitFor(() => expect(btn).toHaveFocus());
-    expect(btn.closest("section")).toHaveAttribute("id", "cache");
-  });
-
-  it("no styles.css class in the cache section and its dialog", async () => {
-    serve({ cache: true });
-    const user = userEvent.setup();
-    renderPage();
-    const card = await cacheCard();
-    expect(await legacyClasses(card)).toEqual([]);
-    await user.click(within(card).getByRole("button", { name: "Remove the cache" }));
-    expect(await legacyClasses(screen.getByRole("dialog"))).toEqual([]);
+    await screen.findByRole("heading", { name: "Password" });
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/server"))).toBe(true));
+    expect(screen.queryByRole("heading", { name: "Cache" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /cache/i })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Valkey/);
   });
 });

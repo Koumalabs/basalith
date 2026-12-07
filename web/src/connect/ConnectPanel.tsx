@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Braces, Database, Ellipsis, Layers, Triangle, Waypoints } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, ApiError } from "../api";
-import type { CacheConnection, CertMode, Connection, ServerInfo } from "../api-types";
+import type { CertMode, Connection, ServerInfo } from "../api-types";
 import NoDomainNotice from "../layout/NoDomainNotice";
 import { VERCEL_REGIONS } from "../regions";
 import type { Orm } from "../snippets";
 import { Button, Callout, Label, PageError, Radio, Sheet, buttonClass, cn } from "../ui";
-import { arrowNav, CacheSection, ConnVariables, DirectView, NOTE, OrmGuideView, ServerCertificate, TransactionLimits } from "./parts";
+import { arrowNav, ConnVariables, DirectView, NOTE, OrmGuideView, ServerCertificate, TransactionLimits } from "./parts";
 import { connParams } from "./url";
 
 type View = "vars" | "orm" | "direct";
@@ -72,33 +72,27 @@ function ChoiceRows<T extends string>({ id, label, name, options, value, onChang
   );
 }
 
-export type SettingsSection = "password" | "cache";
-
 // "Regenerate it in Settings": a button when the panel knows how to lead there.
-function SettingsLink({ onSettings, section = "password" }: { onSettings?: (section: SettingsSection) => void; section?: SettingsSection }) {
+function SettingsLink({ onSettings }: { onSettings?: () => void }) {
   if (!onSettings) return <b>Regenerate it in Settings</b>;
   return (
-    <button type="button" className={buttonClass({ variant: "link", className: "font-medium text-t1" })} onClick={() => onSettings(section)}>
+    <button type="button" className={buttonClass({ variant: "link", className: "font-medium text-t1" })} onClick={onSettings}>
       Regenerate it in Settings
     </button>
   );
 }
 
-export default function ConnectPanel({ name, connection, cache = null, onClose, onSettings }: {
+export default function ConnectPanel({ name, connection, onClose, onSettings }: {
   name: string;
   connection: Connection | null;
-  // Cache connection received on its add or regeneration (password in
-  // clear, shown once): it replaces the one read with the Postgres URLs.
-  cache?: CacheConnection | null;
   onClose: () => void;
-  // Closes the panel and leads to a section of the Settings ("Password" or "Cache").
-  onSettings?: (section: SettingsSection) => void;
+  // Closes the panel and leads to the "Password" section of the Settings.
+  onSettings?: () => void;
 }) {
   const uid = useId();
   // Panel content: the Sheet holds the panel, found from here.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [read, setConn] = useState<Connection | null>(connection);
-  const conn = read && cache ? { ...read, cache } : read;
+  const [conn, setConn] = useState<Connection | null>(connection);
   const [loadError, setLoadError] = useState("");
   const [region, setRegion] = useState("");
   const [certMode, setCertMode] = useState<CertMode>("");
@@ -142,12 +136,8 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
     return () => ctl.abort();
   }, [name, given]);
 
-  // The Postgres password, the cache password, or neither, is on screen.
-  // A given cache counts even when the URLs could not be read: its password
-  // already changed on the server and is only here.
-  const pgPw = conn?.passwordShown === true;
-  const cachePw = (cache ?? conn?.cache)?.passwordShown === true;
-  const withPw = pgPw || cachePw;
+  // The password is on screen (received on creation or regeneration).
+  const withPw = conn?.passwordShown === true;
 
   // Control that asked for the close: it takes the focus back if cancelled.
   const closerRef = useRef<Element | null>(null);
@@ -203,33 +193,6 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
 
   const title = `Connect ${name} to your project`;
 
-  // A cache just added or regenerated: its section comes into view once the
-  // URLs are read (the panel keeps the focus).
-  const cacheRef = useRef<HTMLDivElement>(null);
-  const toCache = cache !== null && read !== null;
-  useEffect(() => {
-    if (toCache) cacheRef.current?.scrollIntoView?.({ block: "start" });
-  }, [toCache]);
-
-  const shownCache = cache ?? conn?.cache ?? null;
-
-  function cacheBlock(c: CacheConnection) {
-    return (
-      <div ref={cacheRef}>
-        <CacheSection
-          cache={c}
-          shown={shown}
-          certMode={certMode}
-          fingerprint={fingerprint}
-          note={<>
-            <span className="u-pw">PASSWORD</span>: the cache password you received when the cache was added.
-            Lost it? <SettingsLink onSettings={onSettings} section="cache" />.
-          </>}
-        />
-      </div>
-    );
-  }
-
   function body() {
     if (!conn) {
       return loadError
@@ -275,7 +238,7 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
               )}
               {/* The show/hide button is in the panel banner. */}
               <ConnVariables connection={conn} shown={shown} certMode={certMode} tool={tool} />
-              {!pgPw && (
+              {!withPw && (
                 <p className={NOTE}>
                   <span className="u-pw">PASSWORD</span>: replace it with the password you received on creation.
                   Lost it? <SettingsLink onSettings={onSettings} />.
@@ -334,7 +297,6 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
       <div ref={bodyRef} className="contents">
         <p className="m-0 text-t2">Choose how your app connects.</p>
         {conn?.warning && <p className="m-0 rounded-md bg-warn-soft px-3 py-2.5 text-warn">{conn.warning}</p>}
-        {cache?.warning && <p className="m-0 rounded-md bg-warn-soft px-3 py-2.5 text-warn">{cache.warning}</p>}
         <NoDomainNotice certMode={certMode} />
         {withPw && (
           <Callout
@@ -346,14 +308,10 @@ export default function ConnectPanel({ name, connection, cache = null, onClose, 
               </Button>
             )}
           >
-            {pgPw ? "The password is shown only once: copy both variables now." : "The cache password is shown only once: copy REDIS_URL now."}
+            The password is shown only once: copy both variables now.
           </Callout>
         )}
         {body()}
-        {/* Out of body(): a cache received on its add or regeneration shows
-            without waiting for the Postgres URLs, even if their read fails,
-            and stays the same element once they arrive. */}
-        {shownCache && cacheBlock(shownCache)}
       </div>
     </Sheet>
   );

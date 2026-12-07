@@ -74,23 +74,7 @@ describe("withClientParams", () => {
 });
 
 describe("cache", () => {
-  const url = "rediss://myapp:pw@vps-prod.exemple.fr:6380";
-  const ca = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
 
-  it("envFile with a cache adds REDIS_URL, quoted like the others", () => {
-    const env = envFile("a", "b", { url });
-    expect(env).toBe(`DATABASE_URL="a"\nDIRECT_URL="b"\nREDIS_URL="${url}"`);
-    expect(env).toContain('REDIS_URL="rediss://');
-    expect(env).not.toContain("REDIS_CA");
-  });
-  // REDIS_CA (several lines) is given on its own: a paste of it in Vercel's
-  // .env import is not verified.
-  it("envFile with a self-signed cache: REDIS_URL only, never REDIS_CA nor rejectUnauthorized", () => {
-    const env = envFile("a", "b", { url, ca } as { url: string });
-    expect(env).toBe(`DATABASE_URL="a"\nDIRECT_URL="b"\nREDIS_URL="${url}"`);
-    expect(env).not.toContain("REDIS_CA");
-    expect(env).not.toContain("rejectUnauthorized");
-  });
   it("cacheSnippet: the ioredis options measured in Task 3", () => {
     const code = cacheSnippet("myapp:", "letsencrypt");
     expect(code).toContain('import Redis from "ioredis"');

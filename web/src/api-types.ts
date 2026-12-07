@@ -11,10 +11,6 @@ export type Project = {
   // Code of the cause of the state (slow, locks, connections, errors, server, backup); empty if healthy.
   statusCause: string;
   lastBackupAt: string | null;
-  // The database has a Valkey cache (false with the cache module off).
-  // cacheUnknown: Valkey did not answer, `cache` then says nothing.
-  cache?: boolean;
-  cacheUnknown?: boolean;
 };
 
 // The shared Valkey cache in GET /api/v1/server (cache module). The numbers
@@ -68,20 +64,63 @@ export type Connection = {
   // Pool mode behind DATABASE_URL; absent: unknown (shown as transaction,
   // the default of Basalith).
   mode?: "transaction" | "session";
-  // The cache of the database, absent without one.
-  cache?: CacheConnection;
 };
 
-// REDIS_URL of a database, the prefix its keys must start with, and on a
-// self-signed server (IP mode) the served certificate for REDIS_CA. The
-// password is in the URL only right after an add or a regeneration
-// (passwordShown); otherwise the URL holds PASSWORD.
+// What the connection block of a cache access shows (CacheSection): its
+// REDIS_URL, the prefix its keys must start with, and on a self-signed
+// server (IP mode) the served certificate for REDIS_CA. The password is in
+// the URL only right after a creation or a new password (passwordShown);
+// otherwise the URL holds PASSWORD.
 export type CacheConnection = {
   url: string;
   keyPrefix: string;
   passwordShown: boolean;
   ca?: string;
-  // The cache works with this URL, but a step after the change failed.
+};
+
+// GET /api/v1/cache: the Cache page. Module off: { enabled: false } only.
+// The Valkey numbers come from the latest stored reading: null without a
+// recent one (startedAt is never collected, always null for now).
+export type CacheAccess = {
+  name: string;
+  clients: number;
+  createdAt: string | null;
+  // "deleting": a deletion stopped half-way (Delete again finishes it);
+  // "custom": rules set by hand in Valkey, Basalith only deletes it.
+  state: "ok" | "deleting" | "custom";
+};
+
+export type CacheValkey = {
+  usedBytes: number | null;
+  maxBytes: number | null;
+  evictedKeys: number | null;
+  clients: number | null;
+  authFailures10m: number | null;
+  startedAt: string | null;
+};
+
+export type CacheView =
+  | { enabled: false }
+  | {
+      enabled: true;
+      host: string;
+      port: number;
+      tls: "domain" | "selfsigned";
+      // The served certificate, in self-signed mode only.
+      ca?: string;
+      valkey: CacheValkey;
+      accesses: CacheAccess[];
+      // The list could not be read (accesses is then empty).
+      accessesError?: string;
+    };
+
+// Answer of a creation or a new password: the password is inside `url`,
+// shown once. `warning`: the access works, but a step after it failed.
+export type CacheCredentials = {
+  name: string;
+  url: string;
+  keyPrefix: string;
+  ca?: string;
   warning?: string;
 };
 
