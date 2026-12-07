@@ -28,7 +28,7 @@ test("GET cache: host, port, tls, Valkey numbers and the seeded accesses", async
   expect(body.valkey.usedBytes!).toBeLessThan(body.valkey.maxBytes!);
   expect(body.valkey.evictedKeys).toBe(0);
   expect(body.valkey.authFailures10m).toBe(0);
-  expect(Date.parse(body.valkey.startedAt!)).toBeLessThan(Date.now());
+  expect(body.valkey.startedAt).toBeNull();
   expect(body.accesses.map((a) => [a.name, a.clients, a.state])).toEqual([
     ["blog-production", 1, "ok"], ["shop-dev", 0, "ok"], ["shop-preview", 1, "ok"], ["shop-production", 2, "ok"],
   ]);

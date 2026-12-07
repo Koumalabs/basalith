@@ -6,8 +6,7 @@ import { decodeStrict } from "./decode";
 import { fail, noContent, ok, route, type DemoResponse } from "./router";
 import { generatePassword, invalidRequest } from "./projects";
 import { SELF_SIGNED_PEM, cacheNumbers } from "./server";
-import { DAY } from "./data/clock";
-import { SERVER, loadedAt, state } from "./state";
+import { SERVER, state } from "./state";
 
 const NAME_RE = /^[a-z][a-z0-9_-]{0,47}$/;
 
@@ -41,7 +40,7 @@ route("GET", "/api/v1/cache", () => {
     ...(state.domain.mode === "selfsigned" ? { ca: SELF_SIGNED_PEM } : {}),
     valkey: {
       usedBytes: n.usedBytes, maxBytes: n.maxBytes, evictedKeys: n.evictedKeys, clients: n.clients,
-      authFailures10m: 0, startedAt: new Date(loadedAt - 3 * DAY).toISOString(),
+      authFailures10m: 0, startedAt: null,
     },
     accesses: state.cacheAccesses.map((a) => ({ name: a.name, clients: a.clients, createdAt: new Date(a.createdAt).toISOString(), state: "ok" as const })),
   };
