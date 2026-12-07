@@ -297,7 +297,7 @@ func TestOffCacheCheck_FromFlag(t *testing.T) {
 	var se *StepError
 	require.ErrorAs(t, err, &se)
 	assert.Equal(t, MsgCacheOffRefused, se.Cause)
-	assert.Equal(t, "Run the command again without --without cache. To remove the cache, run sudo basalith module disable cache, which asks for confirmation.", se.Fix)
+	assert.Equal(t, "Run the command again without --without cache (or with the cache box checked). To remove the cache, run sudo basalith module disable cache, which asks for confirmation.", se.Fix)
 
 	vals := fx.conf()
 	vals[modules.Cache.Key()] = "off"

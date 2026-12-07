@@ -355,15 +355,20 @@ Action: Check the disk space (df -h /etc), then run sudo basalith module disable
 
 ```text
 Message: The cache module would go from on to off: install does not remove Valkey and its users, which would stay reachable.
+Action: Run the command again without --without cache (or with the cache box checked). To remove the cache, run sudo basalith module disable cache, which asks for confirmation.
+```
+
+When `basalith.conf` was edited by hand (the module set to `off`, or the line removed), the action is instead:
+
+```text
 Action: Put BASALITH_MODULE_CACHE="on" back in /etc/basalith/basalith.conf (or check the cache box again), then run sudo basalith module disable cache, which asks for confirmation and removes Valkey and its users. To keep the cache, just run sudo basalith install again with the module on.
-Action: Run the command again without --without cache. To remove the cache, run sudo basalith module disable cache, which asks for confirmation.
 ```
 
 **Why.** `sudo basalith install` (with `--without cache`, the box unchecked in the interface, or `BASALITH_MODULE_CACHE` removed by hand) or `sudo basalith upgrade` would turn the `cache` module off. Without the module, install does not touch Valkey: it would keep running, with every cache user still valid. Removing them is confirmed only by `module disable cache`. Nothing was changed. After `sudo basalith upgrade`, the action names `sudo basalith upgrade` instead.
 
-The second action appears when `basalith.conf` still has the module on: only `--without cache` (or the unchecked box) turns it off, so there is nothing to put back.
+The first action appears when `basalith.conf` still has the module on: only `--without cache` or the unchecked box turns it off, so there is nothing to put back. The second appears when the file itself turns it off.
 
-**What to do.** Put the module back on (or drop `--without cache`), then disable it with `sudo basalith module disable cache`.
+**What to do.** Run the command again without `--without cache` (or with the box checked), or put the module back on in `basalith.conf` if you edited it. To remove the cache, run `sudo basalith module disable cache`.
 
 #### No alert channel is configured (module)
 

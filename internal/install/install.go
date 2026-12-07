@@ -1230,7 +1230,7 @@ func (r *run) offCacheCheck(st State) error {
 
 // cacheOffFromFlagFix: the cache module is off only because of the
 // choices, basalith.conf still has it on.
-const cacheOffFromFlagFix = "Run the command again without --without cache. To remove the cache, run sudo basalith module disable cache, which asks for confirmation."
+const cacheOffFromFlagFix = "Run the command again without --without cache (or with the cache box checked). To remove the cache, run sudo basalith module disable cache, which asks for confirmation."
 
 // MsgCacheOffRefused: install or upgrade would turn the cache module off.
 const MsgCacheOffRefused = "The cache module would go from on to off: install does not remove Valkey and its users, which would stay reachable."

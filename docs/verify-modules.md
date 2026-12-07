@@ -800,6 +800,11 @@ password into this file.
 
 25. `sudo basalith module disable cache`: asks for `remove cache`; the container,
     the cache users, the port rule and the limit rule are gone; the databases
-    and their data are untouched; the apps' `REDIS_URL` fails.
+    and their data are untouched; the apps' `REDIS_URL` fails;
+    `/etc/basalith/valkey`, the socket `/run/basalith/valkey/valkey.sock` and
+    `BASALITH_VALKEY_ADMIN_PASSWORD` in `basalith.conf` are gone.
+    `BASALITH_VALKEY_ADMIN_PASSWORD` reappears in `basalith.conf` after a later
+    install or upgrade: by design, `loadConf` generates it (a new value) even with
+    the cache off.
 26. `sudo basalith uninstall`: no `basalith-valkey` container, image, user, or
     `/etc/basalith/valkey` and `/var/lib/basalith/valkey-acl` left.
