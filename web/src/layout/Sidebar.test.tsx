@@ -8,7 +8,7 @@ import { strokeOffenders } from "../ui/guards";
 import Sidebar, { SIDEBAR_ACTIVE_CLASSES } from "./Sidebar";
 import { refreshBases, useBaseList } from "./baseList";
 import { publishAccountCount } from "./accountCount";
-import { publishCacheCount } from "./cacheCount";
+import { publishCacheCount, resetCacheCount } from "./cacheCount";
 
 function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>;
@@ -56,7 +56,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
-  publishCacheCount(null);
+  resetCacheCount();
 });
 
 function stubProjects(projects: { name: string; status: string; statusReason: string }[]) {

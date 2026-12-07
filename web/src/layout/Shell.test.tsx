@@ -6,7 +6,7 @@ import { SessionProvider } from "../session";
 import { strokeOffenders } from "../ui/guards";
 import Shell, { initials } from "./Shell";
 import { useServerInfoValue } from "./serverInfo";
-import { publishCacheCount } from "./cacheCount";
+import { publishCacheCount, resetCacheCount } from "./cacheCount";
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   cacheBody = {};
-  publishCacheCount(null);
+  resetCacheCount();
 });
 
 function Pg() {
@@ -302,6 +302,36 @@ describe("Shell", () => {
     await screen.findByText("cache page");
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
     expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(0);
+  });
+
+  it("opened on /cache, left before the page read anything: the shell reads the count once, the badge appears", async () => {
+    cacheBody = { enabled: true, accesses: [{ name: "a" }, { name: "b" }] };
+    const { fetch: f } = renderAt("/cache");
+    await screen.findByText("cache page");
+    // The page (a stub here) published nothing: on leaving /cache, one read.
+    expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(0);
+    const nav = await screen.findByRole("navigation", { name: "Navigation" });
+    await userEvent.setup().click(within(nav).getByRole("link", { name: "Modules" }));
+    await screen.findByText("modules");
+    expect(await within(nav).findByRole("link", { name: "Cache (Valkey), 2 accesses" })).toBeInTheDocument();
+    await userEvent.setup().click(within(nav).getByRole("link", { name: /^Cache/ }));
+    await screen.findByText("cache page");
+    await userEvent.setup().click(within(nav).getByRole("link", { name: "Server health" }));
+    await screen.findByText("server");
+    expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(1);
+  });
+
+  it("opened on /cache, the page published: no read by the shell on leaving", async () => {
+    cacheBody = { enabled: true, accesses: [] };
+    const { fetch: f } = renderAt("/cache");
+    await screen.findByText("cache page");
+    act(() => publishCacheCount(3));
+    const nav = await screen.findByRole("navigation", { name: "Navigation" });
+    await userEvent.setup().click(within(nav).getByRole("link", { name: "Modules" }));
+    await screen.findByText("modules");
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(0);
+    expect(within(nav).getByRole("link", { name: "Cache (Valkey), 3 accesses" })).toBeInTheDocument();
   });
 
   it("sidebar Cache: no number when the module is off", async () => {

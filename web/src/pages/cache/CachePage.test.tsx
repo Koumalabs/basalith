@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
 import CachePage from "./CachePage";
-import { publishCacheCount, useCacheCount } from "../../layout/cacheCount";
+import { resetCacheCount, useCacheCount } from "../../layout/cacheCount";
 import { strokeOffenders } from "../../ui/guards";
 
 const MB = 1024 * 1024;
@@ -79,7 +79,7 @@ const sheet = () => screen.queryByRole("dialog");
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  publishCacheCount(null);
+  resetCacheCount();
 });
 afterEach(() => {
   vi.unstubAllGlobals();

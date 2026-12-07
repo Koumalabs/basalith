@@ -34,6 +34,18 @@ export async function readCacheCount(signal?: AbortSignal): Promise<void> {
   if (version === seen) publishCacheCount(n);
 }
 
+// Something was published (by the page or a read) since the session started.
+export function cacheCountPublished(): boolean {
+  return version > 0;
+}
+
+// Tests only: back to the start of a session.
+export function resetCacheCount() {
+  version = 0;
+  count = null;
+  for (const l of listeners) l();
+}
+
 function subscribe(l: () => void) {
   listeners.add(l);
   return () => listeners.delete(l);

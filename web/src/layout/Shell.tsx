@@ -17,7 +17,7 @@ import { useNotices } from "./useNotices";
 import { useBaseList } from "./baseList";
 import { ServerStatusProvider, useServerStatus } from "./serverStatus";
 import { ServerInfoContext } from "./serverInfo";
-import { readCacheCount } from "./cacheCount";
+import { cacheCountPublished, readCacheCount } from "./cacheCount";
 
 // Initials of the session address: before the @, the first letter of
 // each piece (separated by . - _ +), two at most.
@@ -106,15 +106,17 @@ function useServerInfo(): ServerInfo | null {
 
 // Number of cache accesses for the sidebar: one read per session, then the
 // Cache page publishes it again after each of its reads. Never polled.
-// Opened on the Cache page: the page's own read gives it, the shell reads nothing.
+// On the Cache page, the page's own read gives it: the shell waits, and reads
+// once on leaving only if nothing was published (page read aborted early).
+// Not aborted: the result goes to the shared count, harmless after an unmount,
+// and StrictMode's second run of the effect then reads nothing more.
 function useCacheCountRead(pathname: string) {
-  const first = useRef(pathname);
+  const done = useRef(false);
   useEffect(() => {
-    if (first.current === "/cache") return;
-    const ctrl = new AbortController();
-    void readCacheCount(ctrl.signal);
-    return () => ctrl.abort();
-  }, []);
+    if (done.current || pathname === "/cache") return;
+    done.current = true;
+    if (!cacheCountPublished()) void readCacheCount();
+  }, [pathname]);
 }
 
 function ConnectButton() {

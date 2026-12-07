@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { publishCacheCount, readCacheCount, useCacheCount } from "./cacheCount";
+import { publishCacheCount, readCacheCount, resetCacheCount, useCacheCount } from "./cacheCount";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  publishCacheCount(null);
+  resetCacheCount();
 });
 
 describe("cacheCount", () => {
