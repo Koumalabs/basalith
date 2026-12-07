@@ -7,3 +7,6 @@ build/
 dist/
 /basalith
 site/public/demo/
+
+# macOS
+.DS_Store

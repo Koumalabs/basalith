@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-06-cache-acces-design.md` (French, binding). It builds on `docs/superpowers/specs/2026-12-06-cache-valkey-design.md` (container, TLS, ACL rule, firewall, watchdog, alerts: unchanged).
 
-**Mockup (visual reference and starting code of the page):** `/Users/tharsan/Workspace/basalith/.worktrees/cache-proto/web/src/pages/cache/CachePage.tsx` (throwaway worktree, never committed; local state only).
+**Mockup (visual reference and starting code of the page):** `.worktrees/cache-proto/web/src/pages/cache/CachePage.tsx` (throwaway worktree, never committed; local state only).
 
 ## Global Constraints
 
