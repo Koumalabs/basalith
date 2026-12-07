@@ -67,6 +67,7 @@ function renderAt(path: string, server: object = {}, updates: object = {}, list:
             <Route path="/projects/:name/tables" element={<><p>liste</p><Where /></>} />
             <Route path="/projects/:name/tables/:schema/:table" element={<p>table</p>} />
             <Route path="/server" element={<p>server</p>} />
+            <Route path="/cache" element={<p>cache page</p>} />
             <Route path="/server/configuration" element={<p>configuration</p>} />
             <Route path="/server/modules" element={<p>modules</p>} />
             <Route path="/server/updates" element={<p>updates</p>} />
@@ -293,6 +294,14 @@ describe("Shell", () => {
     await screen.findByText("modules");
     expect(within(nav).getByRole("link", { name: "Cache (Valkey), 4 accesses" })).toBeInTheDocument();
     expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(1);
+  });
+
+  it("opened on /cache: the shell does not read the cache, the page does", async () => {
+    cacheBody = { enabled: true, accesses: [] };
+    const { fetch: f } = renderAt("/cache");
+    await screen.findByText("cache page");
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(f.mock.calls.filter(([u]) => String(u) === "/api/v1/cache")).toHaveLength(0);
   });
 
   it("sidebar Cache: no number when the module is off", async () => {

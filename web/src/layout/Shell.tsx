@@ -106,8 +106,11 @@ function useServerInfo(): ServerInfo | null {
 
 // Number of cache accesses for the sidebar: one read per session, then the
 // Cache page publishes it again after each of its reads. Never polled.
-function useCacheCountRead() {
+// Opened on the Cache page: the page's own read gives it, the shell reads nothing.
+function useCacheCountRead(pathname: string) {
+  const first = useRef(pathname);
   useEffect(() => {
+    if (first.current === "/cache") return;
     const ctrl = new AbortController();
     void readCacheCount(ctrl.signal);
     return () => ctrl.abort();
@@ -181,7 +184,7 @@ function FrameBody() {
   // One read for the sidebar ("Databases" list) and the switcher (status dot).
   const { bases, failed } = useBaseList(name);
   const server = useServerInfo();
-  useCacheCountRead();
+  useCacheCountRead(pathname);
   const title = pageTitle(pathname, name);
   // The notices (updates, disabled backups): in the bell, and the due
   // security notice in one line under the header. No banner in the page anymore.

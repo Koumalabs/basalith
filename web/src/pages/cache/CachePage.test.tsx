@@ -443,3 +443,80 @@ describe("Cache page, connect, new password, delete", () => {
     expect(String(writes(f)[0][0])).toBe("/api/v1/cache/accesses/Hand%20Made");
   });
 });
+
+describe("Cache page, count and focus", () => {
+  it("a failed re-read keeps the number already published", async () => {
+    let fail = false;
+    const f = serve(() => (fail ? err(503, "cache_unavailable", "The cache did not answer.") : json(200, view())), (u, init) => (u.endsWith("/password") && init?.method === "POST"
+      ? json(200, { name: "shop-dev", url: `rediss://shop-dev:${PW}@db.example.com:6380`, keyPrefix: "shop-dev:" })
+      : undefined));
+    const user = userEvent.setup();
+    renderPage();
+    await table();
+    expect(screen.getByTestId("count")).toHaveTextContent("4");
+    await user.click(within(await menuOf(user, "shop-dev")).getByRole("menuitem", { name: "New password" }));
+    await user.click(screen.getByRole("button", { name: "Make a new password" }));
+    await screen.findByRole("dialog", { name: "New password for shop-dev" });
+    fail = true;
+    await user.click(screen.getByRole("button", { name: "I've copied it" }));
+    expect(await screen.findByText(/Reading not refreshed: The cache did not answer/)).toBeInTheDocument();
+    expect(reads(f)).toBe(2);
+    expect(screen.getByTestId("count")).toHaveTextContent("4");
+  });
+
+  it("focus: back on New access after the credentials of a creation", async () => {
+    serve(undefined, (u, init) => (u === "/api/v1/cache/accesses" && init?.method === "POST"
+      ? json(201, { name: "billing", url: `rediss://billing:${PW}@db.example.com:6380`, keyPrefix: "billing:" })
+      : undefined));
+    const user = userEvent.setup();
+    renderPage();
+    await table();
+    await user.click(screen.getByRole("button", { name: "New access" }));
+    await user.type(screen.getByLabelText("Name"), "billing");
+    await user.click(screen.getByRole("button", { name: "Create access" }));
+    await user.click(await screen.findByRole("button", { name: "I've copied it" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "New access" })).toHaveFocus());
+  });
+
+  it("focus: back on the row's menu button after a new password", async () => {
+    serve(undefined, (u, init) => (u.endsWith("/password") && init?.method === "POST"
+      ? json(200, { name: "shop-dev", url: `rediss://shop-dev:${PW}@db.example.com:6380`, keyPrefix: "shop-dev:" })
+      : undefined));
+    const user = userEvent.setup();
+    renderPage();
+    await table();
+    await user.click(within(await menuOf(user, "shop-dev")).getByRole("menuitem", { name: "New password" }));
+    await user.click(screen.getByRole("button", { name: "Make a new password" }));
+    await user.click(await screen.findByRole("button", { name: "I've copied it" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Actions for shop-dev" })).toHaveFocus());
+  });
+
+  it("focus: on New access once the deleted row is gone", async () => {
+    let list = ACCESSES;
+    serve(() => json(200, view({ accesses: list })), (_u, init) => {
+      if (init?.method !== "DELETE") return undefined;
+      list = ACCESSES.filter((a) => a.name !== "shop-dev");
+      return new Response(null, { status: 204 });
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await table();
+    await user.click(within(await menuOf(user, "shop-dev")).getByRole("menuitem", { name: "Delete" }));
+    const d = screen.getByRole("dialog", { name: "Delete the access shop-dev?" });
+    await user.type(within(d).getByRole("textbox"), "shop-dev");
+    await user.click(within(d).getByRole("button", { name: "Delete access" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Actions for shop-dev" })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("button", { name: "New access" })).toHaveFocus());
+  });
+
+  it("Make a new one: a visible hover", async () => {
+    serve();
+    const user = userEvent.setup();
+    renderPage();
+    await table();
+    await user.click(within(row("shop-dev")).getByRole("button", { name: "Connect" }));
+    const link = screen.getByRole("button", { name: "Make a new one" });
+    expect(link.className).toMatch(/(^|\s)text-t2(\s|$)/);
+    expect(link.className).toMatch(/hover:text-t1/);
+  });
+});

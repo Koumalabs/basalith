@@ -182,8 +182,7 @@ function CaVariable({ pem, fingerprint }: { pem: string; fingerprint?: string })
         </pre>
       </div>
       <p className={NOTE}>
-        <b>Add REDIS_CA on its own in Vercel</b>: copy the value into the value field, which takes several lines. It
-        is not in the .env copy.
+        <b>Add REDIS_CA on its own in Vercel</b>: copy the value into the value field, which takes several lines.
       </p>
       <p className={cn(NOTE, "mb-3")}>
         {fingerprint
@@ -198,7 +197,6 @@ function CaVariable({ pem, fingerprint }: { pem: string; fingerprint?: string })
 
 const CACHE_FILES = ["lib/redis.ts", "lib/rate-limit.ts"] as const;
 
-// "Cache" section, under the Postgres URLs, when the database has one:
 // Connection block of a cache access (Cache page): REDIS_URL, REDIS_CA on a
 // self-signed server, the key prefix, the ioredis client and the rate
 // limiter. `note`: what to say when the URL holds PASSWORD.

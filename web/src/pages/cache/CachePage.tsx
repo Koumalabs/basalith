@@ -206,7 +206,7 @@ function ConnectSheet({ view, access, fingerprint, onNewPassword, onClose }: {
       title={<>Connect <span className="font-mono">{access}</span></>}
       footer={
         <span className="mr-auto text-[13px] text-t2">
-          Lost the password? <button type="button" className="cursor-pointer rounded-xs border-0 bg-transparent p-0 text-t1 underline underline-offset-2 hover:text-t1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" onClick={onNewPassword}>Make a new one</button>: apps using the old one are cut.
+          Lost the password? <button type="button" className="cursor-pointer rounded-xs border-0 bg-transparent p-0 text-t2 underline decoration-line-3 underline-offset-2 hover:text-t1 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" onClick={onNewPassword}>Make a new one</button>: apps using the old one are cut.
         </span>
       }
     >
@@ -387,6 +387,17 @@ export default function CachePage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [secret, setSecret] = useState<{ cred: CacheCredentials; renewed: boolean } | null>(null);
   const ctrl = useRef<AbortController | null>(null);
+  // A view is on screen: a failed re-read then keeps the sidebar number.
+  const hasView = useRef(false);
+  // After a creation's credentials or a delete, the focus goes to New access
+  // (the deleted row and its menu button are gone).
+  const newRef = useRef<HTMLButtonElement>(null);
+  const focusNew = useRef(false);
+  useEffect(() => {
+    if (!focusNew.current || secret || deleting) return;
+    focusNew.current = false;
+    newRef.current?.focus();
+  }, [secret, deleting]);
 
   const load = useCallback(() => {
     ctrl.current?.abort();
@@ -395,6 +406,7 @@ export default function CachePage() {
     api
       .get<CacheView>("/api/v1/cache", { signal: c.signal })
       .then((v) => {
+        hasView.current = true;
         setView(v);
         setLoadError("");
         publishCacheCount(countOf(v));
@@ -402,7 +414,7 @@ export default function CachePage() {
       .catch((e) => {
         if (c.signal.aborted) return;
         setLoadError(errorText(e));
-        publishCacheCount(null);
+        if (!hasView.current) publishCacheCount(null);
       });
   }, []);
 
@@ -426,7 +438,7 @@ export default function CachePage() {
         </p>
       </div>
       {on && (
-        <Button variant="primary" onClick={() => setCreating(true)}>
+        <Button ref={newRef} variant="primary" onClick={() => setCreating(true)}>
           <Plus size={16} aria-hidden="true" />
           New access
         </Button>
@@ -460,6 +472,8 @@ export default function CachePage() {
   }
 
   const closeSecret = () => {
+    // After a new password, the Sheet gives the focus back to the row's menu button.
+    if (!secret?.renewed) focusNew.current = true;
     setSecret(null);
     load();
   };
@@ -554,7 +568,10 @@ export default function CachePage() {
           name={deleting}
           onClose={() => setDeleting(null)}
           onDone={(deleted) => {
-            if (deleted) setDeleting(null);
+            if (deleted) {
+              setDeleting(null);
+              focusNew.current = true;
+            }
             load();
           }}
         />
