@@ -60,13 +60,13 @@ func cacheProblems(ctx context.Context, d DetectDeps, now time.Time) []Problem {
 		case store.CacheScriptKilled:
 			out = append(out, Problem{
 				Key: "cache-script-killed:" + at.Format(time.RFC3339), Title: "Cache", Event: true,
-				Detail: "a Lua script ran for more than 1 second and blocked the cache of every database; Basalith stopped it (SCRIPT KILL) at " + at.Format("15:04") + " UTC",
+				Detail: "a Lua script ran for more than 1 second and blocked the cache for every access; Basalith stopped it (SCRIPT KILL) at " + at.Format("15:04") + " UTC",
 				Fix:    cacheScriptFix,
 			})
 		case store.CacheRestarted:
 			out = append(out, Problem{
 				Key: "cache-restarted:" + at.Format(time.RFC3339), Title: "Cache", Event: true,
-				Detail: "a Lua script that had already written blocked the cache of every database; Basalith restarted Valkey at " + at.Format("15:04") + " UTC and the cache is empty since",
+				Detail: "a Lua script that had already written blocked the cache for every access; Basalith restarted Valkey at " + at.Format("15:04") + " UTC and the cache is empty since",
 				Fix:    cacheScriptFix,
 			})
 		}

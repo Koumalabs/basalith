@@ -785,8 +785,8 @@ With the `cache` module and the `alerts` module on, four alerts watch the cache.
 |---|---|---|
 | Cache | `N failed logins on the cache in 10 minutes (more than 100): someone is trying passwords, or an app uses an old one` | Compare the `REDIS_URL` of your apps with the accesses of the **Cache** page: a new password stops the old one at once. If no app of yours is failing, close the cache port at your hosting provider to the addresses that do not need it. The passwords are 32 random characters: guessing one is hopeless. |
 | Cache | `more than 95% of the cache memory used for 30 minutes, and keys keep being evicted` | Rate limiting is only best effort while the cache is full. Raise `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again; or shorten the lifetime of the keys of the app that fills it. |
-| Cache | `a Lua script ran for more than 1 second and blocked the cache of every database; Basalith stopped it (SCRIPT KILL) at HH:MM UTC` | Find the app whose Lua script (`EVAL`) loops and fix it. Nothing was lost. Basalith stops such a script within about 2 seconds after its first second. |
-| Cache | `a Lua script that had already written blocked the cache of every database; Basalith restarted Valkey at HH:MM UTC and the cache is empty since` | Same fix. A script that already wrote cannot be stopped, so Basalith restarts Valkey (`SHUTDOWN NOSAVE`); Docker starts it again and the cache is empty. |
+| Cache | `a Lua script ran for more than 1 second and blocked the cache for every access; Basalith stopped it (SCRIPT KILL) at HH:MM UTC` | Find the app whose Lua script (`EVAL`) loops and fix it. Nothing was lost. Basalith stops such a script within about 2 seconds after its first second. |
+| Cache | `a Lua script that had already written blocked the cache for every access; Basalith restarted Valkey at HH:MM UTC and the cache is empty since` | Same fix. A script that already wrote cannot be stopped, so Basalith restarts Valkey (`SHUTDOWN NOSAVE`); Docker starts it again and the cache is empty. |
 
 A stopped or restarting `basalith-valkey` container raises the usual "service" alert.
 
