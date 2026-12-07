@@ -282,3 +282,27 @@ func TestStepCache_RAMUnreadable(t *testing.T) {
 	assert.Contains(t, se.Fix, LogPath)
 	assert.Empty(t, calls.ensure)
 }
+
+// Off only because of --without cache (basalith.conf still says on): the
+// refusal says to drop the option, not to put back a line never removed.
+// Edited by hand, it keeps saying to put the line back.
+func TestOffCacheCheck_FromFlag(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedWithCache()
+	require.Equal(t, "on", fx.conf()[modules.Cache.Key()])
+
+	in := fx.inputs()
+	in.Without = []modules.Name{modules.Cache}
+	_, err := fx.inst.Run(context.Background(), in)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, MsgCacheOffRefused, se.Cause)
+	assert.Equal(t, "Run the command again without --without cache. To remove the cache, run sudo basalith module disable cache, which asks for confirmation.", se.Fix)
+
+	vals := fx.conf()
+	vals[modules.Cache.Key()] = "off"
+	fx.writeConf(vals)
+	_, err = fx.inst.Run(context.Background(), fx.inputs())
+	require.ErrorAs(t, err, &se)
+	assert.True(t, strings.HasPrefix(se.Fix, "Put "+modules.Cache.Key()+"=\"on\" back in "), se.Fix)
+}

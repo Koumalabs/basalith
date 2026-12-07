@@ -1042,3 +1042,28 @@ func TestApplyModule_CacheConsoleOffRestartsCollectorOnly(t *testing.T) {
 	assert.Zero(t, countPrefix(cmds, "systemctl restart basalith-console.service"))
 	assert.Equal(t, 1, countPrefix(cmds, "systemctl restart basalith-collector.service"))
 }
+
+// Disabling the cache leaves nothing of Valkey: its configuration, its
+// socket and its admin password go with the container and its users.
+func TestRemoveCache_CleansLeftovers(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedWithCache()
+	require.NoError(t, fx.inst.Files.MkdirAll(cachesetup.ConfDir, 0o755, "", ""))
+	require.NoError(t, fx.inst.Files.Write(cachesetup.ConfPath, []byte("port 6380\n"), 0o644, "", ""))
+	require.NoError(t, fx.inst.Files.MkdirAll(cachesetup.SocketDir, 0o750, "", ""))
+	require.NoError(t, fx.inst.Files.Write(cachesetup.Socket, nil, 0o600, "", ""))
+	require.NotEmpty(t, fx.conf()[keyValkeyPw])
+
+	p, err := fx.inst.PlanModule(context.Background(), modules.Cache, false, ModuleOptions{})
+	require.NoError(t, err)
+	p.Confirmation = CacheRemovePhrase
+	_, err = fx.inst.ApplyModule(context.Background(), p)
+	require.NoError(t, err)
+
+	for _, path := range []string{cachesetup.ConfPath, cachesetup.ConfDir, cachesetup.Socket, cachesetup.ACLDir} {
+		_, err := os.Lstat(filepath.Join(fx.root, path))
+		assert.ErrorIs(t, err, fs.ErrNotExist, path)
+	}
+	_, ok := fx.conf()[keyValkeyPw]
+	assert.False(t, ok, "the admin password of a removed Valkey is not kept")
+}

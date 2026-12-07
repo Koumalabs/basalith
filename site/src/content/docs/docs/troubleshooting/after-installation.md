@@ -339,9 +339,15 @@ Message: The Valkey container could not be removed: … The cache module stays e
 Action: Check Docker (sudo systemctl status docker), then run sudo basalith module disable cache again.
 Message: Valkey is removed, but its users could not be deleted (/var/lib/basalith/valkey-acl): … The cache module stays enabled.
 Action: Check the disk and the permissions of /var/lib/basalith/valkey-acl, then run sudo basalith module disable cache again.
+Message: Valkey is removed, but its configuration could not be deleted (/etc/basalith/valkey): … The cache module stays enabled.
+Action: Check the disk and the permissions of /etc/basalith/valkey, then run sudo basalith module disable cache again.
+Message: Valkey is removed, but its socket could not be deleted (/run/basalith/valkey/valkey.sock): … The cache module stays enabled.
+Action: Check the permissions of /run/basalith/valkey, then run sudo basalith module disable cache again.
+Message: Valkey is removed, but its admin password could not be deleted from /etc/basalith/basalith.conf: … The cache module stays enabled.
+Action: Check the disk space (df -h /etc), then run sudo basalith module disable cache again.
 ```
 
-**Why.** You ran `module disable cache`. Docker refused to remove the container, or the folder of the cache users could not be deleted. The module is put back on, so nothing is left half done.
+**Why.** You ran `module disable cache`. Docker refused to remove the container, or what Valkey leaves behind (its users, its configuration, its socket, its admin password in `basalith.conf`) could not be deleted. The module is put back on, so nothing is left half done.
 
 **What to do.** Fix the cause the action names, then run `sudo basalith module disable cache` again: it removes what is left.
 
@@ -350,11 +356,14 @@ Action: Check the disk and the permissions of /var/lib/basalith/valkey-acl, then
 ```text
 Message: The cache module would go from on to off: install does not remove Valkey and its users, which would stay reachable.
 Action: Put BASALITH_MODULE_CACHE="on" back in /etc/basalith/basalith.conf (or check the cache box again), then run sudo basalith module disable cache, which asks for confirmation and removes Valkey and its users. To keep the cache, just run sudo basalith install again with the module on.
+Action: Run the command again without --without cache. To remove the cache, run sudo basalith module disable cache, which asks for confirmation.
 ```
 
 **Why.** `sudo basalith install` (with `--without cache`, the box unchecked in the interface, or `BASALITH_MODULE_CACHE` removed by hand) or `sudo basalith upgrade` would turn the `cache` module off. Without the module, install does not touch Valkey: it would keep running, with every cache user still valid. Removing them is confirmed only by `module disable cache`. Nothing was changed. After `sudo basalith upgrade`, the action names `sudo basalith upgrade` instead.
 
-**What to do.** Put the module back on, then disable it with `sudo basalith module disable cache`.
+The second action appears when `basalith.conf` still has the module on: only `--without cache` (or the unchecked box) turns it off, so there is nothing to put back.
+
+**What to do.** Put the module back on (or drop `--without cache`), then disable it with `sudo basalith module disable cache`.
 
 #### No alert channel is configured (module)
 

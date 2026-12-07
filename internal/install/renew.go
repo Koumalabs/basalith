@@ -44,6 +44,9 @@ type RenewResult struct {
 	// Reloaded: without a renewal, PgBouncer (and Valkey) reloaded a
 	// certificate renewed earlier whose reload had failed (SourceACMEPending).
 	Reloaded bool
+	// Valkey: Valkey reloaded the certificate too (cache module on, Valkey
+	// running).
+	Valkey   bool
 	NotAfter time.Time // end of validity of the certificate now in place
 	// SelfSigned: the certificate is the one Basalith made for the IP
 	// address; there is nothing to renew.
@@ -92,10 +95,11 @@ func RenewCert(ctx context.Context, d RenewDeps, force bool) (RenewResult, error
 			}
 		}
 		if src == SourceSelfSignedPending {
-			if err := reloadRenewed(ctx, d, reload, secrets, SourceSelfSigned); err != nil {
+			valkey, err := reloadRenewed(ctx, d, reload, secrets, SourceSelfSigned)
+			if err != nil {
 				return RenewResult{}, err
 			}
-			res.Reloaded = true
+			res.Reloaded, res.Valkey = true, valkey
 		}
 		return res, nil
 	}
@@ -120,10 +124,11 @@ func RenewCert(ctx context.Context, d RenewDeps, force bool) (RenewResult, error
 			return RenewResult{NotAfter: notAfter}, nil
 		}
 		// Renewed earlier, but not yet served: only the RELOAD is redone.
-		if err := reloadRenewed(ctx, d, reload, secrets, SourceACME); err != nil {
+		valkey, err := reloadRenewed(ctx, d, reload, secrets, SourceACME)
+		if err != nil {
 			return RenewResult{}, err
 		}
-		return RenewResult{Reloaded: true, NotAfter: notAfter}, nil
+		return RenewResult{Reloaded: true, Valkey: valkey, NotAfter: notAfter}, nil
 	}
 
 	// The domain and the account email come from basalith.conf, the source of truth.
@@ -148,10 +153,11 @@ func RenewCert(ctx context.Context, d RenewDeps, force bool) (RenewResult, error
 	if err := writeSource(d.Files, SourceACMEPending); err != nil {
 		return RenewResult{}, markError()
 	}
-	if err := reloadRenewed(ctx, d, reload, secrets, SourceACME); err != nil {
+	valkey, err := reloadRenewed(ctx, d, reload, secrets, SourceACME)
+	if err != nil {
 		return RenewResult{}, err
 	}
-	return RenewResult{Renewed: true, NotAfter: newAfter}, nil
+	return RenewResult{Renewed: true, Valkey: valkey, NotAfter: newAfter}, nil
 }
 
 func markError() *StepError {
@@ -169,30 +175,31 @@ const ReloadRenewedFix = "Run sudo basalith cert renew: it redoes the reload wit
 // reloadRenewed makes PgBouncer, then Valkey (cache module, if it runs),
 // reload the installed certificate, then writes done; if one fails, the
 // marker stays pending (SourceACMEPending, SourceSelfSignedPending) and the
-// next run redoes both.
-func reloadRenewed(ctx context.Context, d RenewDeps, reload func(context.Context, string) error, secrets []string, done string) error {
+// next run redoes both. valkey: Valkey reloaded too.
+func reloadRenewed(ctx context.Context, d RenewDeps, reload func(context.Context, string) error, secrets []string, done string) (valkey bool, err error) {
 	if err := reload(ctx, d.adminDSN(ctx)); err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
-		return &StepError{
+		return false, &StepError{
 			Cause: system.Redact("The certificate is renewed, but PgBouncer did not reload it: "+shortErr(err)+".", secrets),
 			Fix:   ReloadRenewedFix,
 		}
 	}
-	if err := d.reloadCache(ctx); err != nil {
+	valkey, err = d.reloadCache(ctx)
+	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
-		return &StepError{
+		return false, &StepError{
 			Cause: system.Redact("The certificate is renewed, but "+MsgCacheNotReloaded+": "+shortErr(err)+".", secrets),
 			Fix:   ReloadRenewedFix,
 		}
 	}
 	if err := writeSource(d.Files, done); err != nil {
-		return markError()
+		return false, markError()
 	}
-	return nil
+	return valkey, nil
 }
 
 // secrets are the passwords masked in the errors.
@@ -203,20 +210,24 @@ func (d RenewDeps) secrets() []string {
 
 // reloadCache makes Valkey read the served certificate again, if the cache
 // module is on and Valkey runs; stopped, it reads the files when it starts.
-// Without the module, nothing is asked of Docker.
-func (d RenewDeps) reloadCache(ctx context.Context) error {
+// Without the module, nothing is asked of Docker. reloaded: Valkey reloaded
+// it.
+func (d RenewDeps) reloadCache(ctx context.Context) (reloaded bool, err error) {
 	if !d.Config.Modules.On(modules.Cache) {
-		return nil
+		return false, nil
 	}
 	running, err := containerRunning(ctx, d.runner(), cachesetup.Container)
 	if err != nil || !running {
-		return err
+		return false, err
 	}
 	reload := d.ReloadCache
 	if reload == nil {
 		reload = cachesetup.Reload
 	}
-	return reload(ctx, d.Config.ValkeySocket, d.Config.ValkeyAdminPassword, cachesetup.CertFile, cachesetup.KeyFile)
+	if err := reload(ctx, d.Config.ValkeySocket, d.Config.ValkeyAdminPassword, cachesetup.CertFile, cachesetup.KeyFile); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (d RenewDeps) runner() system.Runner {

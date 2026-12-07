@@ -101,7 +101,9 @@ func copyProvided(f system.Files, info certfile.Info) (bool, error) {
 // ReloadResult says what ReloadCert did.
 type ReloadResult struct {
 	// Changed: the copy was replaced, and PgBouncer reloaded.
-	Changed  bool
+	Changed bool
+	// Valkey: Valkey reloaded it too (cache module on, Valkey running).
+	Valkey   bool
 	NotAfter time.Time // end of validity of the provided certificate
 }
 
@@ -164,7 +166,8 @@ func ReloadCert(ctx context.Context, d RenewDeps) (ReloadResult, error) {
 	}
 	// The marker stays SourcePending until Valkey reloaded too: the next
 	// cert reload redoes both.
-	if err := d.reloadCache(ctx); err != nil {
+	valkey, err := d.reloadCache(ctx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return ReloadResult{}, ctx.Err()
 		}
@@ -177,7 +180,7 @@ func ReloadCert(ctx context.Context, d RenewDeps) (ReloadResult, error) {
 		return ReloadResult{}, &StepError{Cause: system.Redact("PgBouncer reloaded the provided certificate, but "+CertSourcePath+" could not be written: "+shortErr(err)+".", secrets),
 			Fix: "Check the disk space (df -h /etc), then run sudo basalith cert reload again."}
 	}
-	return ReloadResult{Changed: true, NotAfter: info.NotAfter}, nil
+	return ReloadResult{Changed: true, Valkey: valkey, NotAfter: info.NotAfter}, nil
 }
 
 // copyFailure is the cause of a failed copy of the provided certificate, with

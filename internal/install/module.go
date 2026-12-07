@@ -494,7 +494,9 @@ const cacheStep = 9
 const cacheProgram = "valkey-server"
 
 // removeCache deletes the Valkey container, then its ACL folder: the cache
-// users go with it, and with them the cache settings of the databases.
+// users go with it, and with them the cache settings of the databases. Then
+// what is left of Valkey: valkey.conf, the socket and the admin password of
+// basalith.conf.
 func (r *run) removeCache() error {
 	if err := r.h.removeCache(r.ctx, r.i.Runner); err != nil {
 		if r.ctx.Err() != nil {
@@ -506,6 +508,25 @@ func (r *run) removeCache() error {
 	if err := r.i.Files.RemoveAll(cachesetup.ACLDir); err != nil {
 		return &StepError{Cause: "Valkey is removed, but its users could not be deleted (" + cachesetup.ACLDir + "): " + shortErr(err) + ".",
 			Fix: "Check the disk and the permissions of " + cachesetup.ACLDir + ", then run sudo basalith module disable cache again."}
+	}
+	// What is left of Valkey: its configuration (nothing else lives in
+	// ConfDir), its socket (the folder is the tmpfiles rule's) and its admin
+	// password, which a later enable generates again.
+	again := ", then run sudo basalith module disable cache again."
+	if err := r.i.Files.RemoveAll(cachesetup.ConfDir); err != nil {
+		return &StepError{Cause: "Valkey is removed, but its configuration could not be deleted (" + cachesetup.ConfDir + "): " + shortErr(err) + ".",
+			Fix: "Check the disk and the permissions of " + cachesetup.ConfDir + again}
+	}
+	if err := r.i.Files.Remove(cachesetup.Socket); err != nil {
+		return &StepError{Cause: "Valkey is removed, but its socket could not be deleted (" + cachesetup.Socket + "): " + shortErr(err) + ".",
+			Fix: "Check the permissions of " + cachesetup.SocketDir + again}
+	}
+	if _, ok := r.conf[keyValkeyPw]; ok {
+		delete(r.conf, keyValkeyPw)
+		if err := r.writeConf(); err != nil {
+			return &StepError{Cause: system.Redact("Valkey is removed, but its admin password could not be deleted from "+config.DefaultFile+": "+shortErr(err)+".", r.redact),
+				Fix: "Check the disk space (df -h /etc)" + again}
+		}
 	}
 	line := "Cache: Valkey removed, its users deleted"
 	r.i.logf("   %s", line)

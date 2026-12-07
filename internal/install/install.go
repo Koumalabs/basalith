@@ -1199,9 +1199,10 @@ func (r *run) offFirewallCheck(st State) error {
 }
 
 // offCacheCheck refuses that install or upgrade turn the cache module from
-// on to off (BASALITH_MODULE_CACHE edited by hand, box unchecked): step 9
-// does not touch Valkey without the module, so it would keep running with
-// every cache user valid, and nobody would have confirmed their deletion.
+// on to off (BASALITH_MODULE_CACHE edited by hand, --without cache, box
+// unchecked): step 9 does not touch Valkey without the module, so it would
+// keep running with every cache user valid, and nobody would have confirmed
+// their deletion.
 // "On": step 9 is done and the ACL file of Valkey exists (it holds the
 // users; "module disable cache" removes it). Read only, before any write.
 // ApplyModule does the change itself, confirmed.
@@ -1212,6 +1213,11 @@ func (r *run) offCacheCheck(st State) error {
 	if !aclExists(r.i.Files) {
 		return nil
 	}
+	// basalith.conf still says on: only the choices (--without cache)
+	// turn it off, and there is no line to put back.
+	if r.conf[modules.Cache.Key()] == "on" {
+		return &StepError{Cause: MsgCacheOffRefused, Fix: cacheOffFromFlagFix}
+	}
 	again := "sudo basalith install"
 	if r.reconcile {
 		again = "sudo basalith upgrade"
@@ -1221,6 +1227,10 @@ func (r *run) offCacheCheck(st State) error {
 		Fix:   "Put " + modules.Cache.Key() + "=\"on\" back in " + config.DefaultFile + " (or check the cache box again), then run sudo basalith module disable cache, which asks for confirmation and removes Valkey and its users. To keep the cache, just run " + again + " again with the module on.",
 	}
 }
+
+// cacheOffFromFlagFix: the cache module is off only because of the
+// choices, basalith.conf still has it on.
+const cacheOffFromFlagFix = "Run the command again without --without cache. To remove the cache, run sudo basalith module disable cache, which asks for confirmation."
 
 // MsgCacheOffRefused: install or upgrade would turn the cache module off.
 const MsgCacheOffRefused = "The cache module would go from on to off: install does not remove Valkey and its users, which would stay reachable."

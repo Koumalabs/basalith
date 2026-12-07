@@ -517,3 +517,21 @@ func TestPoolCheck_OnlyDoctor(t *testing.T) {
 		assert.Equal(t, want, f.pool, sub)
 	}
 }
+
+// With the cache module on, Valkey reloads the certificate too: both say so.
+func TestCertRenew_SaysValkey(t *testing.T) {
+	until := time.Date(2027, 3, 12, 0, 0, 0, 0, time.UTC)
+	r := runCert(t, &fakeCert{res: install.RenewResult{Renewed: true, Valkey: true, NotAfter: until}}, true)
+	assert.Equal(t, 0, r.code, r.err)
+	assert.Equal(t, "✓ Certificate renewed, valid until Mar 12, 2027.\n✓ PgBouncer and Valkey reloaded it.\n", r.out)
+	r = runCert(t, &fakeCert{res: install.RenewResult{Renewed: true, NotAfter: until}}, true)
+	assert.Equal(t, "✓ Certificate renewed, valid until Mar 12, 2027.\n✓ PgBouncer reloaded it.\n", r.out)
+	r = runCert(t, &fakeCert{res: install.RenewResult{Reloaded: true, Valkey: true, NotAfter: until}}, true)
+	assert.Equal(t, "✓ PgBouncer and Valkey reloaded the certificate that was already renewed, valid until Mar 12, 2027.\n", r.out)
+
+	r = runCertReload(t, &fakeCert{reload: install.ReloadResult{Changed: true, Valkey: true, NotAfter: until}}, true)
+	assert.Equal(t, 0, r.code, r.err)
+	assert.Equal(t, "✓ Provided certificate copied, valid until Mar 12, 2027.\n✓ PgBouncer and Valkey reloaded it.\n", r.out)
+	r = runCertReload(t, &fakeCert{reload: install.ReloadResult{Changed: true, NotAfter: until}}, true)
+	assert.Equal(t, "✓ Provided certificate copied, valid until Mar 12, 2027.\n✓ PgBouncer reloaded it.\n", r.out)
+}

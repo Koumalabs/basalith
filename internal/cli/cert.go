@@ -77,14 +77,14 @@ func newCertCommand(deps Deps) *cobra.Command {
 				return nil
 			}
 			if res.Reloaded {
-				fmt.Fprintf(out, "✓ PgBouncer reloaded the certificate that was already renewed, valid until %s.\n", install.FormatDate(res.NotAfter))
+				fmt.Fprintf(out, "✓ %s reloaded the certificate that was already renewed, valid until %s.\n", reloadedBy(res.Valkey), install.FormatDate(res.NotAfter))
 				return nil
 			}
 			if !res.Renewed {
 				fmt.Fprintf(out, "Certificate valid until %s: nothing to do.\n", install.FormatDate(res.NotAfter))
 				return nil
 			}
-			fmt.Fprintf(out, "✓ Certificate renewed, valid until %s.\n✓ PgBouncer reloaded it.\n", install.FormatDate(res.NotAfter))
+			fmt.Fprintf(out, "✓ Certificate renewed, valid until %s.\n✓ %s reloaded it.\n", install.FormatDate(res.NotAfter), reloadedBy(res.Valkey))
 			return nil
 		},
 	}
@@ -139,10 +139,19 @@ func newCertReloadCommand(deps Deps) *cobra.Command {
 				fmt.Fprintf(out, "Provided certificate unchanged, valid until %s: nothing to do.\n", install.FormatDate(res.NotAfter))
 				return nil
 			}
-			fmt.Fprintf(out, "✓ Provided certificate copied, valid until %s.\n✓ PgBouncer reloaded it.\n", install.FormatDate(res.NotAfter))
+			fmt.Fprintf(out, "✓ Provided certificate copied, valid until %s.\n✓ %s reloaded it.\n", install.FormatDate(res.NotAfter), reloadedBy(res.Valkey))
 			return nil
 		},
 	}
+}
+
+// reloadedBy names what reloaded the certificate: PgBouncer, and Valkey
+// when the cache module is on and Valkey runs.
+func reloadedBy(valkey bool) string {
+	if valkey {
+		return "PgBouncer and Valkey"
+	}
+	return "PgBouncer"
 }
 
 // reloadInterrupted: "cert reload" stopped (signal), while waiting for the

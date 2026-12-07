@@ -329,3 +329,33 @@ func TestRenewCert_SelfSignedPendingReloadsValkey(t *testing.T) {
 	assert.Len(t, *calls, 1)
 	assert.Equal(t, SourceSelfSigned, servedSource(fx.files))
 }
+
+// The result says whether Valkey reloaded the certificate too: cert renew
+// and cert reload say so.
+func TestRenewCert_ResultSaysValkey(t *testing.T) {
+	fx := newRenewFix(t, 5)
+	fx.withCache()
+	res, err := RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.True(t, res.Valkey)
+
+	fx = newRenewFix(t, 5)
+	res, err = RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.False(t, res.Valkey, "module off")
+
+	fx = newRenewFix(t, 5)
+	fx.withCache()
+	fx.fake.On("docker inspect -f {{.State.Status}} basalith-valkey", system.Result{}, exitErr(1, "Error: No such object: basalith-valkey"))
+	res, err = RenewCert(context.Background(), fx.d, false)
+	require.NoError(t, err)
+	assert.False(t, res.Valkey, "Valkey stopped: nothing reloaded")
+
+	fx = newRenewFix(t, 60)
+	fx.provided(85)
+	fx.withCache()
+	fx.d.Config.Modules[modules.Certificate] = false
+	rr, err := ReloadCert(context.Background(), fx.d)
+	require.NoError(t, err)
+	assert.True(t, rr.Valkey)
+}
