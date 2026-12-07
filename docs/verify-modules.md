@@ -729,6 +729,10 @@ line when you run it. Use the doc example names (`vps-prod.exemple.fr`,
 `203.0.113.0/24`) in anything you copy out of here. Never paste a cache
 password into this file.
 
+Items 6 and 15 to 19 were rewritten for the cache accesses (one per app
+environment, independent of the databases), which replaced the cache of each
+database; item 21 now asks to keep writing.
+
 ### Enable
 
 1. On a server where the module is off (a fresh install, then an `upgrade`
@@ -745,8 +749,15 @@ password into this file.
 
 ### Connect from a laptop
 
-6. Create a cache: **New database**, tick **Add a Valkey cache** (or
-   `sudo basalith project cache add myapp`). The password is shown once.
+6. Create an access: **Cache**, **New access**, name `myapp` (or
+   `sudo basalith cache create myapp`). The credentials are shown once
+   (`REDIS_URL`, the prefix `myapp:`, and `REDIS_CA` without a domain); the
+   command line prints `REDIS_URL=` and `REDIS_KEY_PREFIX=` on the standard
+   output and the reminders on the error output. Refused: `MyApp`, `my:app`,
+   `default`, `basalith-x`, a 49-character name, and `myapp` again. Two creates
+   of the same new name at once (console and command line): one succeeds, the
+   other says the access already exists; two different names at once both
+   succeed.
 7. `redis-cli --tls -u "rediss://myapp:<password>@<address>:6380" PING` answers
    `PONG` (add `--cacert <file>` with the certificate from the Connect panel
    when the server has no domain).
@@ -758,7 +769,7 @@ password into this file.
 11. `EVAL "return redis.call('get','other:a')" 0` is refused (`NOPERM`).
 12. A Lua `while true do end` through `EVAL` is killed within about 2 seconds
     after the 1-second threshold, even with Postgres stopped
-    (`EVAL "while true do end" 0` returns an error, other databases keep
+    (`EVAL "while true do end" 0` returns an error, other accesses keep
     answering), and the `Cache` alert "a Lua script ran for more than 1
     second…" arrives within a few minutes.
 13. With an ioredis app (`keyPrefix`, `enableReadyCheck: false`) and
@@ -770,36 +781,53 @@ password into this file.
 ### Console
 
 15. The unix socket `/run/basalith/valkey/valkey.sock` is reachable by the
-    console on a real Linux host: the Server page shows the `Cache (Valkey)`
-    service, the memory used out of the limit, the clients and the evicted keys;
-    the database list shows the cache icon.
-16. With the module off, the creation page and the settings explain the
-    command to run (`sudo basalith module enable cache`) and do not offer the
-    cache.
-17. Regenerate the cache password: the old one stops working at once (clients
-    cut), the new one works. The Postgres password is unchanged.
-18. Remove the cache of a database: its keys are gone, a second database's
-    keys are untouched, the database stays.
-19. Delete a database that has a cache: its cache is removed too.
+    console on a real Linux host: the **Cache** page shows the Valkey card
+    (memory used out of the limit, connected clients, evicted keys, failed
+    logins of the last 10 minutes) and the accesses with their connected
+    clients (an app connected on `myapp` counts there) and their creation
+    date; the sidebar entry shows the number of accesses.
+    `sudo basalith cache list` shows the same names and clients. With the
+    module off, the page explains the command to run
+    (`sudo basalith module enable cache`) and `cache create` refuses with it.
+16. **New password** on `myapp` (or `sudo basalith cache password myapp`): the
+    old password stops working at once (clients cut), the new one works, the
+    keys stay. No Postgres password changes.
+17. Create `myapp-dev` too: `myapp` cannot read `myapp-dev:a` and the reverse.
+    Delete `myapp-dev` (typed name, or `sudo basalith cache delete myapp-dev
+    --confirm myapp-dev`): its clients are cut, its keys are gone, its login
+    is refused, the keys of `myapp` are untouched. Creating, deleting and
+    restoring a database do not change the accesses or their keys.
+18. Interrupted delete: fill an access with many keys, start its delete and
+    pause Valkey during the erase (`sudo docker pause basalith-valkey`, then
+    `unpause` once the delete has failed). The access stays listed with
+    **Deletion not finished** (`deletion not finished` in `cache list`), its
+    login is refused, **New password** and creating the same name are refused;
+    **Delete** again finishes it.
+19. A user made by hand through the admin socket with other rules (for example
+    `ACL SETUSER handmade on >… ~handmade:* ~other:* +@all`) shows with
+    **Custom rules** (`custom rules` in `cache list`), with only **Delete**;
+    `cache password handmade` is refused; delete removes it.
 
 ### Operations
 
 20. `sudo basalith cert renew --force` (or a domain change): Valkey serves the
     new certificate without restart, `doctor` stays green.
-21. Fill the memory (`SET` large values in a loop): keys are evicted, the Server
-    page shows the evictions; after 30 minutes full, the `Cache` alert "more
-    than 95% of the cache memory used…".
+21. Fill the memory **and keep writing** (`SET` large values in a loop) for 30
+    minutes: keys are evicted, the **Cache** page shows the evictions; after 30
+    minutes full with evictions going on, the `Cache` alert "more than 95% of
+    the cache memory used…" (it needs evictions all along: a cache that fills
+    once and stops being written does not raise it).
 22. Failed logins above 100 in 10 minutes: the `Cache` alert "N failed logins
     on the cache…".
-23. `sudo docker restart basalith-valkey`: users and passwords survive, the
-    cache is empty, apps reconnect.
+23. `sudo docker restart basalith-valkey`: the accesses and their passwords
+    survive, the cache is empty, apps reconnect.
 24. `sudo basalith install --without cache` and `sudo basalith upgrade` with the
     module hand-edited off: both refuse, nothing changes.
 
 ### Disable
 
 25. `sudo basalith module disable cache`: asks for `remove cache`; the container,
-    the cache users, the port rule and the limit rule are gone; the databases
+    the accesses, the port rule and the limit rule are gone; the databases
     and their data are untouched; the apps' `REDIS_URL` fails;
     `/etc/basalith/valkey`, the socket `/run/basalith/valkey/valkey.sock` and
     `BASALITH_VALKEY_ADMIN_PASSWORD` in `basalith.conf` are gone.

@@ -47,6 +47,7 @@ The **Server** group has one page per topic:
 
 | Page | What it is for |
 |---|---|
+| **Cache** (`/cache`) | the Valkey cache and its accesses; with the `cache` module off, the command that turns it on ([Add a Valkey cache](/docs/guides/valkey-cache/)) |
 | **Server health** (`/server`) | the state of the server |
 | **Modules** | which modules are on or off ([Alongside other services](/docs/guides/alongside-other-services/)) |
 | **Services** | the services Basalith runs |

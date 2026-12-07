@@ -11,26 +11,36 @@ and the project follows [semantic versioning](https://semver.org/).
   upgrade: an update never opens a public port you did not ask for). Turn it on
   with `sudo basalith module enable cache` (or `install --with cache`), and
   open port 6380 at your hosting provider. One `basalith-valkey` container
-  (official image pinned by digest, TLS only, no plain port) serves every
-  database; a database that asks for a cache gets a Valkey user that sees only
-  the keys starting with `<name>:`, with a random 32-character password shown
-  once. `REDIS_URL` is `rediss://<name>:<password>@<host>:6380`. Add, remove or
-  reset a cache at creation, in the database settings, or with
-  `basalith project create --cache` and `basalith project cache
-  add|remove|reset-password`. The Connect panel gives `ioredis` and
-  `rate-limiter-flexible` code; without a domain it gives `REDIS_CA` (never
+  (official image pinned by digest, TLS only, no plain port) serves every app.
+  Apps connect with **accesses**, created for themselves on the new **Cache**
+  page of the console (first in the Server group) or with
+  `sudo basalith cache list|create|password|delete`: one access per app
+  environment, each a Valkey user that sees only the keys starting with
+  `<name>:`, with a random 32-character password shown once. Accesses have no
+  link with the Postgres databases: creating, deleting or restoring a database
+  never touches the cache. `REDIS_URL` is
+  `rediss://<name>:<password>@<host>:6380`, with `REDIS_KEY_PREFIX` beside it.
+  The Cache page shows the memory, the connected clients, the evicted keys and
+  the failed logins of the last 10 minutes, and the clients of each access. A
+  delete turns the access off and cuts its clients, erases its keys, then
+  removes its user; if it stops on the way, the access stays listed as
+  "Deletion not finished" and Delete resumes it. Valkey users made by hand show
+  as "Custom rules" and can only be deleted. API: `GET /api/v1/cache`,
+  `POST /api/v1/cache/accesses`, `POST /api/v1/cache/accesses/{name}/password`,
+  `DELETE /api/v1/cache/accesses/{name}`. The credentials give `ioredis` and
+  `rate-limiter-flexible` code; without a domain they give `REDIS_CA` (never
   `rejectUnauthorized: false`). Memory is shared (`allkeys-lru`, 10% of the RAM
   by default, `BASALITH_CACHE_MAXMEMORY`); nothing is written to disk, so the
   cache is emptied when Valkey restarts or is updated. No Edge runtime, no
-  client-side caching, no `INFO`, `KEYS`, `SCAN` or pub/sub for database users.
+  client-side caching, no `INFO`, `KEYS`, `SCAN` or pub/sub for accesses.
   A Lua script that blocks for more than 1 second is stopped, and Valkey
   restarts empty if the script had already written. No IP banning for the
   cache; the nftables firewall limits new connections per IP address (30 per
   second, burst of 60), and alerts cover failed logins, a full cache, a stopped
-  script and a restart. `doctor`, `status`, the Server page, the demo and the
-  uninstall cover it. Guide: "Add a Valkey cache". Turning the cache off is
-  only done with `sudo basalith module disable cache` (typed confirmation
-  `remove cache`); `install` refuses it.
+  script and a restart. `doctor`, `status`, the demo and the uninstall cover
+  it. Guide: "Add a Valkey cache". Turning the cache off is only done with
+  `sudo basalith module disable cache` (typed confirmation `remove cache`);
+  `install` refuses it.
 
 ### Good to know
 

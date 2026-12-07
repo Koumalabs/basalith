@@ -182,7 +182,7 @@ Action: Put BASALITH_VALKEY_ADMIN_PASSWORD back in /etc/basalith/basalith.conf f
 
 **Why.** The cache users file of Valkey (`/var/lib/basalith/valkey-acl/users.acl`) holds the admin password that Basalith generated. Basalith cannot guess it, and Valkey would refuse a new one. Nothing was changed.
 
-**What to do.** Put the line back from a backup. Without a backup, delete the users file as the action says: the installation writes a new one and restarts Valkey on it, and the applications then need new cache users.
+**What to do.** Put the line back from a backup. Without a backup, delete the users file as the action says: the installation writes a new one and restarts Valkey on it, and each cache access must then be created again, with new passwords.
 
 ### The kept configuration is not trustworthy
 
@@ -829,7 +829,7 @@ Action: Look at what put it there (ls -l /var/lib/basalith/valkey-acl/users.acl)
 
 **Why.** The file that holds the cache users (password hashes only) was replaced by a link or a special file. Basalith never follows it.
 
-**What to do.** Follow the action. Removing the file loses the cache users: the console can create them again, with new passwords.
+**What to do.** Follow the action. Removing the file loses the cache accesses: the **Cache** page can create them again, with new passwords.
 
 ### Valkey does not start
 
@@ -861,7 +861,7 @@ Action: Put back the old BASALITH_VALKEY_ADMIN_PASSWORD in /etc/basalith/basalit
 
 **Why.** `basalith.conf` and the ACL file no longer match (one of them was restored from an older copy, or edited).
 
-**What to do.** Restore the matching password. If you can lose the cache users, delete the ACL file: the installation recreates it with the password in `basalith.conf` and restarts Valkey on it, and each database's cache must be added again.
+**What to do.** Restore the matching password. If you can lose the cache users, delete the ACL file: the installation recreates it with the password in `basalith.conf` and restarts Valkey on it, and each cache access must be created again (new passwords to copy into your apps).
 
 ### Valkey is not safe to share
 

@@ -1,13 +1,13 @@
 ---
 title: Add a Valkey cache
-description: Give a database a Valkey cache for caching and rate limiting, and connect a Vercel app to it with ioredis.
+description: Create cache accesses for caching and rate limiting, one per app environment, and connect a Vercel app to them with ioredis.
 sidebar:
   order: 9.5
 ---
 
-A database can have a cache next to it: a Valkey server (the open source fork of Redis) that your app reaches over TLS, from Vercel for example. It is meant for **caching and rate limiting**, nothing else: no job queues, no durable sessions, no pub/sub. You need an installed server (see the [Quickstart](/docs/getting-started/quickstart/)) and access to [the console](/docs/guides/console/).
+Basalith can run a cache next to your databases: a Valkey server (the open source fork of Redis) that your apps reach over TLS, from Vercel for example. It is meant for **caching and rate limiting**, nothing else: no job queues, no durable sessions, no pub/sub. You need an installed server (see the [Quickstart](/docs/getting-started/quickstart/)) and access to [the console](/docs/guides/console/).
 
-One Valkey container serves every database on the server. Each database that asks for a cache gets a Valkey user named after it, which can only see the keys that start with `<name>:`.
+One Valkey container serves every app on the server. An app connects with an **access**: a Valkey user with its own password, which can only see the keys that start with `<name>:`. Create one access per app environment (`shop-production`, `shop-preview`…), so that a preview never reads or erases the keys of production. Accesses have no link with the Postgres databases: creating, deleting or restoring a database never touches the cache.
 
 ## Turn the cache on
 
@@ -27,24 +27,50 @@ nc -vz <address> 6380
 
 The installer shows this command and waits for the connection. The console cannot turn the module on (it needs root and the port at your provider): while the module is off, it shows the command to run.
 
-## Add a cache to a database
+## Create an access
 
-- **At creation**: on the **Name** step of **New database**, tick **Add a Valkey cache**. If the database is created but the cache fails, the page says so and offers **Retry**.
-- **On an existing database**: open the database's **Settings**, and click **Add a cache**. The same card has **Remove the cache** and **Regenerate cache password**.
+In the console, open **Cache**, just below **Home** in the sidebar, and click **New access**. Give it a name: 1 to 48 characters, lowercase letters, digits, `-` and `_`, starting with a letter. `default` and the names that start with `basalith` are reserved. The panel shows the key prefix the name gives (`shop-production:`).
 
-The password is shown once, like the Postgres one. A cache password is separate from the Postgres password: regenerating one does not change the other. Regenerating cuts the connections at once; an app that kept the old password fails until you update it.
-
-The **Connect** panel then has a **Cache** section with `REDIS_URL`:
+The next screen shows the credentials **once**: `REDIS_URL`, the key prefix and, without a domain, `REDIS_CA`. Copy them into Vercel (**Settings → Environment Variables**), for the environment of this access only, then click **I've copied it**. Basalith keeps only a hash of the password: it cannot show it again.
 
 ```text
-REDIS_URL="rediss://myapp:<password>@vps-prod.exemple.fr:6380"
+REDIS_URL="rediss://shop-production:<password>@vps-prod.exemple.fr:6380"
 ```
 
 The scheme is `rediss://`, with two `s`: TLS is always on, there is no plain port.
 
-## Keys must start with the database name
+On the server, the command line does the same:
 
-The Valkey user of `myapp` can only touch keys that start with `myapp:`. A write to any other key is refused (`NOPERM`). With ioredis, the `keyPrefix` option adds the prefix for you.
+```sh
+sudo basalith cache create shop-production
+```
+
+It prints `REDIS_URL=` and `REDIS_KEY_PREFIX=` on the standard output, and the reminders on the error output. See [`basalith cache`](/docs/reference/cli/#basalith-cache).
+
+## The Cache page
+
+- The **Valkey** card shows the memory used out of the limit, the connected clients, the keys evicted since Valkey last started, and the failed logins of the last 10 minutes.
+- The **Accesses** table lists each access with `keys <name>:*`, its connected clients and its creation date. **Connect** shows the connection block again, with `PASSWORD` in place of the password. The **⋯** menu has **Connect**, **New password** and **Delete**.
+
+The page is read when you open it and after each action, never in a loop. With the module off, it gives the command that turns it on. `sudo basalith cache list` shows the same table on the server.
+
+### New password
+
+**New password** (or `sudo basalith cache password shop-production`) makes a new password and shows the credentials once. The old password stops working at once and the apps using it are disconnected; the keys stay. Update `REDIS_URL` in Vercel.
+
+### Delete an access
+
+**Delete** asks you to type the name of the access, like `sudo basalith cache delete shop-production` (add `--confirm shop-production` in a script). It runs in three steps: the access is turned off and its connections cut, all its keys are erased, then its login is removed. The other accesses are not touched.
+
+If a step stops on the way (Valkey did not answer, or erasing the keys took too long), the access stays in the list, turned off, with **Deletion not finished**. Its only action is **Delete**, which picks up where it stopped. Until then, creating an access with this name is refused.
+
+### Users made by hand
+
+A Valkey user created by hand, with other rules than the ones Basalith gives, shows with **Custom rules**. Basalith does not change it: its only action is **Delete**. A user that already existed with the standard rules shows as a normal access, without a creation date.
+
+## Keys must start with the access name
+
+The access `shop-production` can only touch keys that start with `shop-production:`. A write to any other key is refused (`NOPERM`). With ioredis, the `keyPrefix` option adds the prefix for you. Two accesses never see each other's keys, even when one name starts with the other: `shop` cannot read `shop-production:a`.
 
 ## Connect with ioredis
 
@@ -53,12 +79,12 @@ import Redis from "ioredis"
 
 // The cache refuses INFO: enableReadyCheck: false skips the check that reads it.
 export const redis = new Redis(process.env.REDIS_URL!, {
-  keyPrefix: "myapp:",
+  keyPrefix: "shop-production:",
   enableReadyCheck: false,
 })
 ```
 
-`enableReadyCheck: false` is needed: ioredis would otherwise read `INFO`, which the cache refuses to database users, and log a warning at each connection. The **Connect** panel shows this code with your database name.
+`enableReadyCheck: false` is needed: ioredis would otherwise read `INFO`, which the cache refuses to accesses, and log a warning at each connection. The **Connect** panel of the access shows this code with its prefix.
 
 ## Rate limiting with rate-limiter-flexible
 
@@ -66,13 +92,13 @@ export const redis = new Redis(process.env.REDIS_URL!, {
 import { RateLimiterRedis } from "rate-limiter-flexible"
 import { redis } from "./redis"
 
-// 5 requests per 10 seconds per key, stored under myapp:rl: (ioredis adds myapp:).
+// 5 requests per 10 seconds per key, stored under shop-production:rl: (ioredis adds shop-production:).
 export const limiter = new RateLimiterRedis({ storeClient: redis, keyPrefix: "rl", points: 5, duration: 10 })
 
 // In a route: await limiter.consume(ip) rejects once the limit is reached.
 ```
 
-The limiter's own `keyPrefix` stays short, because ioredis already adds `myapp:` to every key.
+The limiter's own `keyPrefix` stays short, because ioredis already adds `shop-production:` to every key.
 
 ### With node-redis
 
@@ -85,10 +111,10 @@ import { RateLimiterRedis } from "rate-limiter-flexible"
 const client = createClient({ url: process.env.REDIS_URL, socket: { tls: true } })
 await client.connect()
 
-await client.set("myapp:greeting", "hello", { EX: 60 })
+await client.set("shop-production:greeting", "hello", { EX: 60 })
 
 const limiter = new RateLimiterRedis({
-  storeClient: client, useRedisPackage: true, keyPrefix: "myapp:rl", points: 5, duration: 10,
+  storeClient: client, useRedisPackage: true, keyPrefix: "shop-production:rl", points: 5, duration: 10,
 })
 ```
 
@@ -96,7 +122,7 @@ const limiter = new RateLimiterRedis({
 
 On a server without a domain, the certificate is self-signed. Never turn certificate verification off: give the client the server's certificate instead, so that it still checks it talks to your server.
 
-1. In the **Connect** panel, copy the **REDIS_CA** value (the server certificate, which is public). The command line does not print it: take it from the console.
+1. In the credentials, or the **Connect** panel of the access, copy the **REDIS_CA** value (the server certificate, which is public). The command line tells you where to read it on the server (`sudo cat` of the certificate file).
 2. In Vercel, add `REDIS_CA` as its own variable, by itself, and not inside a pasted `.env`: the certificate has several lines.
 3. Add `tls: { ca: process.env.REDIS_CA }` to the client:
 
@@ -105,7 +131,7 @@ import Redis from "ioredis"
 
 // The cache refuses INFO: enableReadyCheck: false skips the check that reads it.
 export const redis = new Redis(process.env.REDIS_URL!, {
-  keyPrefix: "myapp:",
+  keyPrefix: "shop-production:",
   tls: { ca: process.env.REDIS_CA },
   enableReadyCheck: false,
 })
@@ -118,12 +144,12 @@ If the self-signed certificate changes, update `REDIS_CA`. When you [add a domai
 ## Limits
 
 - **No Edge runtime.** The Edge runtime cannot open a TCP connection. Node.js functions and Next.js `proxy.ts` (which runs on Node.js) are fine.
-- **Memory is shared** between all the databases. Valkey keeps at most 10% of the server's RAM (64 MiB at least) and, when it is full, evicts the keys used least recently (`allkeys-lru`). Change the limit with `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again. A database can push another one's keys out of the cache, but cannot read them.
-- **Rate limiting is best effort when the cache is full.** A counter that was evicted starts again from zero, so a few extra requests can pass. Active counters are the last to go. The **Server** page shows the evicted keys, and an alert tells you when the memory stays full.
+- **Memory is shared** between all the accesses. Valkey keeps at most 10% of the server's RAM (64 MiB at least) and, when it is full, evicts the keys used least recently (`allkeys-lru`). Change the limit with `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again. An access can push another one's keys out of the cache, but cannot read them.
+- **Rate limiting is best effort when the cache is full.** A counter that was evicted starts again from zero, so a few extra requests can pass. Active counters are the last to go. The **Cache** page shows the evicted keys, and an alert tells you when the memory stays full.
 - **The cache is emptied** when Valkey restarts, and when Basalith updates the Valkey image: nothing is written to disk. Only the users and their passwords survive. It is not backed up.
-- **No client-side caching**: `CLIENT TRACKING` is refused, because it would leak the names of other databases' keys. Leave the option off (it is off by default in ioredis and node-redis).
+- **No client-side caching**: `CLIENT TRACKING` is refused, because it would leak the names of other accesses' keys. Leave the option off (it is off by default in ioredis and node-redis).
 - **Refused commands**: `INFO`, `KEYS`, `SCAN`, `FLUSHDB`, `FLUSHALL`, `SELECT`, `DBSIZE`, pub/sub, and the other commands that list or touch the whole keyspace. There is one logical database only.
-- **A Lua script that runs for more than 1 second** blocks every database, because Valkey runs one command at a time. Basalith stops it within about 2 seconds after that first second. If it had already written, it cannot be stopped without a restart: Valkey restarts, the cache starts empty, and an alert is sent.
+- **A Lua script that runs for more than 1 second** blocks every access, because Valkey runs one command at a time. Basalith stops it within about 2 seconds after that first second. If it had already written, it cannot be stopped without a restart: Valkey restarts, the cache starts empty, and an alert is sent.
 
 ## What protects the cache
 
@@ -140,4 +166,4 @@ Only on the server:
 sudo basalith module disable cache
 ```
 
-It asks you to type `remove cache`, because it deletes the cache user of every database and the apps lose their cache. `sudo basalith install --without cache` refuses to turn it off.
+It asks you to type `remove cache`, because it deletes every access and the apps lose their cache. `sudo basalith install --without cache` refuses to turn it off.
