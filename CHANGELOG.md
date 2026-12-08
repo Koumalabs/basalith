@@ -5,6 +5,8 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - **Valkey cache** (opt-in `cache` module, **off by default**, also on
