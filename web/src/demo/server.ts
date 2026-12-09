@@ -515,6 +515,7 @@ export function updates(now = Date.now()): UpdatesResponse {
     attemptsUnreadable: false,
     auto: state.modules.updates,
     network: true,
+    autoReboot: false,
     hour: SERVER.updatesHour,
     settingsUnreadable: false,
   };

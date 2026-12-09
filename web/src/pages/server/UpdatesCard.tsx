@@ -96,7 +96,19 @@ function ubuntuRow(s: UpdatesState, now: Date): Line {
   return { label: "Ubuntu fixes", tone: "mute", status: "unknown state" };
 }
 
-function Row({ l, checkedAt, now }: { l: Line; checkedAt: string; now: Date }) {
+// Automatic restart: shown, never changed from here (the owner runs the command).
+function restartRow(r: UpdatesResponse): Line {
+  if (r.settingsUnreadable) return { label: "Automatic restart", tone: "mute", status: "unknown (settings unreadable)" };
+  const on = r.autoReboot === true;
+  return {
+    label: "Automatic restart",
+    tone: on ? "info" : "mute",
+    status: on ? "On" : "Off",
+    detail: on ? "Basalith restarts the server by itself when an update needs it." : "Basalith never restarts the server by itself: you restart it.",
+  };
+}
+
+function Row({ l, checkedAt, now }: { l: Line; checkedAt?: string; now: Date }) {
   const Icon = ICONS[l.tone];
   return (
     <li data-upd-row="" className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-3 px-4 py-2.5 max-[720px]:grid-cols-[16px_minmax(0,1fr)]">
@@ -128,6 +140,10 @@ function Body({ r }: { r: UpdatesResponse }) {
         <p className={EMPTY}>Not checked yet: the first check follows the install or update, then one a day.</p>
       )}
 
+      <ul data-upd-rows="" className="m-0 list-none px-0 py-1">
+        <Row l={restartRow(r)} checkedAt={s?.checkedAt} now={now} />
+      </ul>
+
       {/* Summary and actions: 10 px between them. */}
       <div data-upd-sect="" className={cn(SECT, "flex flex-col gap-2.5")}>
         {b?.latest && b.summary && (
@@ -149,6 +165,12 @@ function Body({ r }: { r: UpdatesResponse }) {
 
       <div data-upd-sect="" className={SECT}>
         <Label as="h3" className="mt-0 mb-1.5">Schedule</Label>
+        {!r.settingsUnreadable && (
+          <div className="mb-2.5">
+            <p className="text-t2">{r.autoReboot ? "Automatic restart is on. To turn it off:" : "Automatic restart is off. To allow it:"}</p>
+            <CommandBlock cmd={`sudo basalith updates auto-reboot ${r.autoReboot ? "off" : "on"}`} />
+          </div>
+        )}
         {r.settingsUnreadable ? (
           <p className="text-t2">Settings unreadable (/etc/basalith/basalith.conf): the console cannot tell whether security updates install on their own. Look at sudo basalith doctor.</p>
         ) : r.auto ? (

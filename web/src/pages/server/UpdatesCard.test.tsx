@@ -30,8 +30,8 @@ function mockFetch() {
   vi.stubGlobal("fetch", f);
   return f;
 }
-const respond = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true, network = true) => {
-  body = { state: s, attempts, auto, network, hour: "04:00" };
+const respond = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true, network = true, autoReboot = false) => {
+  body = { state: s, attempts, auto, network, autoReboot, hour: "04:00" };
   mockFetch();
 };
 const renderCard = () => render(<MemoryRouter><UpdatesCard /></MemoryRouter>);
@@ -193,6 +193,36 @@ describe("UpdatesCard", () => {
     expect(within(c).getByText("sudo basalith upgrade", { selector: "code" })).toBeInTheDocument();
   });
 
+  it.each<[boolean, string, string]>([
+    [false, "Off", "sudo basalith updates auto-reboot on"],
+    [true, "On", "sudo basalith updates auto-reboot off"],
+  ])("automatic restart %s: shows %s and the command to copy, no control", async (on, status, cmd) => {
+    respond(state(), [], true, true, on);
+    renderCard();
+    const c = await card();
+    const r = row(c, "Automatic restart");
+    expect(r).toHaveTextContent(status);
+    expect(within(c).getByText(cmd, { selector: "code" })).toBeInTheDocument();
+    expect(within(c).queryByRole("switch")).toBeNull();
+    expect(within(c).queryByRole("checkbox")).toBeNull();
+    expect(c.querySelectorAll("input, select")).toHaveLength(0);
+  });
+
+  it("automatic restart shown even before the first check", async () => {
+    respond(null);
+    renderCard();
+    expect(row(await card(), "Automatic restart")).toHaveTextContent("Off");
+  });
+
+  it("settings unreadable: no claim about the automatic restart", async () => {
+    body = { state: state(), attempts: [], auto: false, network: false, autoReboot: false, hour: "", settingsUnreadable: true };
+    mockFetch();
+    renderCard();
+    const r = row(await card(), "Automatic restart");
+    expect(r).toHaveTextContent("unknown");
+    expect(within(await card()).queryByText(/auto-reboot/, { selector: "code" })).toBeNull();
+  });
+
   it("normal version: the command to install it", async () => {
     respond(state(basalith({ latest: "v1.5.0" })));
     renderCard();
@@ -258,7 +288,7 @@ describe("UpdatesCard", () => {
     // to copy keeps the CodeBlock frame).
     const rows = [...c.querySelectorAll("[data-upd-row]")];
     const sects = [...c.querySelectorAll("[data-upd-sect]")];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     expect(sects).toHaveLength(3);
     for (const el of rows) expect(traits(el, true), el.textContent ?? "").toEqual([]);
     for (const el of [c.querySelector("[data-upd-body]")!, c.querySelector("[data-upd-rows]")!, ...sects]) expect(traits(el), el.textContent ?? "").toEqual([]);

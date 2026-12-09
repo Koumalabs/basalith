@@ -83,7 +83,7 @@ func TestGetUpdates_NoFile(t *testing.T) {
 	w := e.call("GET", updatesRoute, "")
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
-	assert.JSONEq(t, `{"state":null,"attempts":[],"attemptsUnreadable":false,"auto":true,"network":true,"hour":"04:00","settingsUnreadable":false}`, w.Body.String())
+	assert.JSONEq(t, `{"state":null,"attempts":[],"attemptsUnreadable":false,"auto":true,"network":true,"autoReboot":false,"hour":"04:00","settingsUnreadable":false}`, w.Body.String())
 }
 
 func TestGetUpdates_Content(t *testing.T) {
@@ -247,6 +247,7 @@ func TestGetUpdates_SettingsReadEachRequest(t *testing.T) {
 		Auto    bool   `json:"auto"`
 		Network bool   `json:"network"`
 		Hour    string `json:"hour"`
+		Reboot  bool   `json:"autoReboot"`
 	}
 	get := func() flags {
 		w := e.call("GET", updatesRoute, "")
@@ -255,11 +256,13 @@ func TestGetUpdates_SettingsReadEachRequest(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &f))
 		return f
 	}
-	assert.Equal(t, flags{true, true, "04:00"}, get())
+	assert.Equal(t, flags{true, true, "04:00", false}, get())
 	cur = UpdatesSettings{ModuleOn: false, Network: true, Hour: "05:30"}
-	assert.Equal(t, flags{false, true, "05:30"}, get())
+	assert.Equal(t, flags{false, true, "05:30", false}, get())
 	cur = UpdatesSettings{ModuleOn: true, Network: false, Hour: "05:30"}
-	assert.Equal(t, flags{false, false, "05:30"}, get())
+	assert.Equal(t, flags{false, false, "05:30", false}, get())
+	cur = UpdatesSettings{ModuleOn: true, Network: true, Hour: "04:00", AutoReboot: true}
+	assert.Equal(t, flags{true, true, "04:00", true}, get())
 }
 
 // Unreadable settings: auto false, said by settingsUnreadable; cause in the

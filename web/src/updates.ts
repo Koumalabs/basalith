@@ -69,7 +69,7 @@ export function parseUpdates(x: unknown): UpdatesResponse | null {
   }
   return {
     state, attempts, attemptsUnreadable: x.attemptsUnreadable === true,
-    auto: x.auto, network: x.network === true, hour: x.hour, settingsUnreadable: x.settingsUnreadable === true,
+    auto: x.auto, network: x.network === true, autoReboot: x.autoReboot === true, hour: x.hour, settingsUnreadable: x.settingsUnreadable === true,
     ...(typeof x.build === "string" && DEV_BUILD.test(x.build) ? { build: x.build } : {}),
   };
 }

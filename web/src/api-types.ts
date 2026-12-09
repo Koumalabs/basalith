@@ -501,7 +501,9 @@ export type UpdateAttempt = {
 // the state is still read.
 export type UpdatesResponse = {
   state: UpdatesState | null; attempts: UpdateAttempt[]; attemptsUnreadable?: boolean;
-  auto: boolean; network: boolean; hour: string; settingsUnreadable?: boolean;
+  auto: boolean; network: boolean;
+  // autoReboot: BASALITH_UPDATES_REBOOT, shown only (changed with sudo basalith updates auto-reboot on|off).
+  autoReboot?: boolean; hour: string; settingsUnreadable?: boolean;
   // build: commit of a binary that is not a published version, shown instead of "unknown".
   build?: string;
 };
