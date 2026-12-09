@@ -176,7 +176,8 @@ describe("Shell", () => {
     await screen.findByText("sql");
     expect(screen.getByRole("main")).not.toHaveClass("px-10");
     expect(screen.getByText("sql").parentElement).toHaveClass("min-h-0", "flex-1");
-    expect(await screen.findByTestId("pg")).toHaveTextContent("18.1");
+    // The element exists before the server record arrives: wait for the text, not the element.
+    await waitFor(() => expect(screen.getByTestId("pg")).toHaveTextContent("18.1"));
     expect(fetch.mock.calls.filter(([u]) => String(u).endsWith("/api/v1/server"))).toHaveLength(1);
   });
 
