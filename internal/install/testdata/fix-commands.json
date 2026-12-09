@@ -354,7 +354,7 @@
   "commands": []
  },
  {
-  "fix": "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider.",
+  "fix": "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, a shorter backup retention (BASALITH_BACKUP_RETENTION_DAYS), or enlarge the disk at your hosting provider.",
   "commands": [
    "sudo journalctl --vacuum-size=200M",
    "sudo docker image prune"

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -132,8 +133,9 @@ type Dumper struct {
 	// Owner and Group own folders and dumps (empty: unchanged).
 	Owner, Group string
 
-	// Space reports the free and total bytes of the filesystem holding path.
-	// Nil: gopsutil disk.Usage.
+	// Space reports the free bytes of the filesystem holding path and its
+	// size as df shows it (used + available, without the blocks reserved
+	// for root), like doctor. Nil: gopsutil disk.Usage.
 	Space func(path string) (free, total uint64, err error)
 
 	wrap func(io.Writer) io.Writer // tests: full disk
@@ -147,23 +149,24 @@ type NoSpaceError struct {
 }
 
 func (e *NoSpaceError) Error() string {
-	return fmt.Sprintf("not enough disk space: this backup needs about %s, %s free on %s, and 10%% of the disk must stay free. Free up space or grow the disk, then run sudo basalith backup run.",
+	return fmt.Sprintf("not enough disk space: this backup needs about %s, %s free on %s, and 10%% of the disk must stay free. Free up space or grow the disk, then try again.",
 		humanBytes(e.Need), humanBytes(e.Free), e.Dir)
 }
 
-// humanBytes writes a size in base 1000 units, one decimal below 10.
+// humanBytes writes a size in base 1024 units, one decimal below 10, like
+// the sizes the CLI shows elsewhere.
 func humanBytes(b uint64) string {
 	units := []string{"B", "KB", "MB", "GB", "TB"}
 	v, k := float64(b), 0
-	for k < len(units)-1 && v >= 999.95 {
-		v /= 1000
+	for k < len(units)-1 && v >= 1023.5 {
+		v /= 1024
 		k++
 	}
 	if k == 0 {
 		return fmt.Sprintf("%d B", b)
 	}
-	if v < 9.95 {
-		return fmt.Sprintf("%.1f %s", v, units[k])
+	if r := math.Round(v*10) / 10; r < 10 {
+		return fmt.Sprintf("%.1f %s", r, units[k])
 	}
 	return fmt.Sprintf("%.0f %s", v, units[k])
 }
@@ -178,7 +181,7 @@ func (d Dumper) checkSpace(dir, db string) error {
 			if err != nil {
 				return 0, 0, err
 			}
-			return u.Free, u.Total, nil
+			return u.Free, u.Used + u.Free, nil
 		}
 	}
 	free, total, err := space(dir)

@@ -1721,7 +1721,7 @@ func (d HealthDeps) checkDisk(t Thresholds) hostcheck.Result {
 	if err != nil {
 		return named(bad(id, title, "disk space unreadable: "+shortErr(err), "Run df -h /var/lib to see it."))
 	}
-	const fix = "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider."
+	const fix = "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, a shorter backup retention (BASALITH_BACKUP_RETENTION_DAYS), or enlarge the disk at your hosting provider."
 	switch {
 	case free < t.DiskMinFreePercent:
 		return named(bad(id, title, fmt.Sprintf("%.0f%% free on /var/lib (more than %.0f%% needed)", free, t.DiskMinFreePercent), fix))

@@ -692,5 +692,10 @@ func TestRunOpen_SpaceMeasuresBackupDir(t *testing.T) {
 
 func TestNoSpaceError_Message(t *testing.T) {
 	e := &backup.NoSpaceError{Dir: "/var/lib/basalith/backups", Need: 6_000_000_000, Free: 12_000_000_000, Total: 100_000_000_000}
-	assert.Equal(t, "not enough disk space: this backup needs about 6.0 GB, 12 GB free on /var/lib/basalith/backups, and 10% of the disk must stay free. Free up space or grow the disk, then run sudo basalith backup run.", e.Error())
+	assert.Equal(t, "not enough disk space: this backup needs about 5.6 GB, 11 GB free on /var/lib/basalith/backups, and 10% of the disk must stay free. Free up space or grow the disk, then try again.", e.Error())
+}
+
+func TestNoSpaceError_SizesAreBase1024(t *testing.T) {
+	e := &backup.NoSpaceError{Dir: "/d", Need: 1_048_576, Free: 943_718_400, Total: 1 << 40}
+	assert.Contains(t, e.Error(), "needs about 1.0 MB, 900 MB free on /d")
 }
