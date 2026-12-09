@@ -29,7 +29,7 @@ func TestDefaults_UpdatesOn(t *testing.T) {
 func TestDescribeAt_Updates(t *testing.T) {
 	i := modules.DescribeAt(modules.Updates, "05:30")
 	assert.Equal(t, "Automatic security updates", i.Title)
-	assert.Equal(t, "installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at 05:30", i.WhenOn)
+	assert.Equal(t, "installs Basalith security updates by itself every night at 05:30; never restarts the server unless you allow it", i.WhenOn)
 	assert.Equal(t, "only notifies you", i.WhenOff)
 	assert.Equal(t, modules.Describe(modules.Updates), modules.DescribeAt(modules.Updates, ""), "without a time: the default one")
 	assert.Equal(t, modules.Describe(modules.Console), modules.DescribeAt(modules.Console, "05:30"))
@@ -55,7 +55,7 @@ func TestDescribe_Texts(t *testing.T) {
 		modules.Cache:       "a shared Valkey cache, one user per database, over TLS",
 		modules.Console:     "web interface, locally or over Tailscale",
 		modules.Alerts:      "Telegram or Discord",
-		modules.Updates:     "installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at 04:00",
+		modules.Updates:     "installs Basalith security updates by itself every night at 04:00; never restarts the server unless you allow it",
 	}
 	must := map[modules.Name]string{
 		modules.Certificate: "get and renew the domain's certificate yourself (for example with certbot), and add basalith cert reload to its renewal",

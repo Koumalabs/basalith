@@ -154,7 +154,7 @@ const MODULE_TEXT: Record<ModuleName, { title: string; whenOn: string; whenOff: 
   },
   updates: {
     title: "Automatic security updates",
-    whenOn: `installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at ${SERVER.updatesHour}`,
+    whenOn: `installs Basalith security updates by itself every night at ${SERVER.updatesHour}; never restarts the server unless you allow it`,
     whenOff: "only notifies you", userMustDo: "run sudo basalith upgrade when Basalith reports it",
     units: ["basalith-updates-auto.service", "basalith-updates-auto.timer"],
   },

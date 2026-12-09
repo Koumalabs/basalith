@@ -109,7 +109,7 @@ func TestModuleList_NoRoot(t *testing.T) {
 		"cache        disabled    to do: nothing\n"+
 		"console      enabled     web interface, locally or over Tailscale\n"+
 		"alerts       disabled    Telegram: configured · Discord: not configured\n"+
-		"updates      enabled     installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at 04:00\n", r.out)
+		"updates      enabled     installs Basalith security updates by itself every night at 04:00; never restarts the server unless you allow it\n", r.out)
 }
 
 func TestModuleList_StaleView(t *testing.T) {
