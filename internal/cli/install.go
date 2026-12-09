@@ -500,9 +500,9 @@ func checkSymbol(s hostcheck.Status) string {
 
 func printCheck(w io.Writer, r hostcheck.Result) {
 	sym := checkSymbol(r.Status)
-	// No domain (IP mode) is a reminder, never a failure. Only this note:
-	// the other non-blocking ones keep their symbol.
-	if r.ID == "domain" && r.Status == hostcheck.Failed && !r.Blocking {
+	// No domain (IP mode) and a disk filling up are reminders, never
+	// failures. Only these notes: the other non-blocking ones keep their symbol.
+	if (r.ID == "domain" || r.ID == "disk") && r.Status == hostcheck.Failed && !r.Blocking {
 		sym = "⚠"
 	}
 	fmt.Fprintf(w, "  %s %-17s %s\n", sym, r.Title, r.Detail)

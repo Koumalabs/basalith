@@ -98,7 +98,12 @@ func Detect(ctx context.Context, d DetectDeps) []Problem {
 		out = append(out, Problem{Key: "backups", Title: r.Title, Detail: r.Detail, Fix: r.Fix, Repeat: RemindEvery})
 	}
 	if r, ok := failed("disk"); ok {
-		out = append(out, Problem{Key: "disk", Title: r.Title, Detail: r.Detail, Fix: r.Fix, Repeat: RemindEvery})
+		// 90 % used (blocking): reminded every day; 80 % (a note): said once.
+		p := Problem{Key: "disk", Title: r.Title, Detail: r.Detail, Fix: r.Fix, Stage: StageDiskFilling}
+		if r.Blocking {
+			p.Stage, p.Repeat = StageDiskFull, RemindEvery
+		}
+		out = append(out, p)
 	}
 	ids := []string{"containers"}
 	if d.Modules.On(modules.Console) {

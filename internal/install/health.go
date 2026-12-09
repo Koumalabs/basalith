@@ -41,17 +41,22 @@ type Thresholds struct {
 	// renewal starts at 30 days, so it has two weeks of margin).
 	// BackupMaxAge: maximum age of the last backup of a database.
 	CertMinRemaining, BackupMaxAge time.Duration
-	// DiskMinFreePercent: minimum free space of /var/lib.
-	DiskMinFreePercent float64
+	// DiskMinFreePercent: minimum free space of /var/lib (below: a
+	// blocking failure). DiskWarnFreePercent: below it, a non-blocking
+	// note (the disk is filling up). Same levels as the console (80 and
+	// 90 % used).
+	DiskMinFreePercent, DiskWarnFreePercent float64
 }
 
 var (
 	// DoctorThresholds: those of doctor and status (one backup per night,
 	// plus the timer margin).
-	DoctorThresholds = Thresholds{14 * 24 * time.Hour, 26 * time.Hour, 10}
+	DoctorThresholds = Thresholds{CertMinRemaining: 14 * 24 * time.Hour, BackupMaxAge: 26 * time.Hour,
+		DiskMinFreePercent: 10, DiskWarnFreePercent: 20}
 	// AlertThresholds: those of the alerts, which let one missed
 	// night pass before warning.
-	AlertThresholds = Thresholds{14 * 24 * time.Hour, 36 * time.Hour, 10}
+	AlertThresholds = Thresholds{CertMinRemaining: 14 * 24 * time.Hour, BackupMaxAge: 36 * time.Hour,
+		DiskMinFreePercent: 10, DiskWarnFreePercent: 20}
 )
 
 const (
@@ -1716,9 +1721,16 @@ func (d HealthDeps) checkDisk(t Thresholds) hostcheck.Result {
 	if err != nil {
 		return named(bad(id, title, "disk space unreadable: "+shortErr(err), "Run df -h /var/lib to see it."))
 	}
-	if free < t.DiskMinFreePercent {
-		return named(bad(id, title, fmt.Sprintf("%.0f%% free on /var/lib (more than %.0f%% needed)", free, t.DiskMinFreePercent),
-			"Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider."))
+	const fix = "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider."
+	switch {
+	case free < t.DiskMinFreePercent:
+		return named(bad(id, title, fmt.Sprintf("%.0f%% free on /var/lib (more than %.0f%% needed)", free, t.DiskMinFreePercent), fix))
+	case free < t.DiskWarnFreePercent:
+		// Filling up: a note, which neither blocks an install or an
+		// update nor makes doctor fail.
+		r := named(bad(id, title, fmt.Sprintf("%.0f%% free on /var/lib: the disk is filling up", free), fix))
+		r.Blocking = false
+		return r
 	}
 	return good(id, title, fmt.Sprintf("%.0f%% free on /var/lib", free))
 }

@@ -156,7 +156,7 @@ func TestDetect_BackupsSkippedWhenDisabled(t *testing.T) {
 
 func TestDetect_Disk90(t *testing.T) {
 	d := baseDeps(t0)
-	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 11)
+	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 21)
 	assert.NotContains(t, keys(Detect(context.Background(), d)), "disk")
 
 	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 9)
@@ -165,6 +165,18 @@ func TestDetect_Disk90(t *testing.T) {
 	assert.Equal(t, "9% free on /var/lib (more than 10% needed)", p.Detail)
 	assert.Contains(t, p.Fix, "sudo journalctl --vacuum-size=200M")
 	assert.Equal(t, RemindEvery, p.Repeat)
+	assert.Equal(t, StageDiskFull, p.Stage)
+}
+
+// 80 % used: one alert, never reminded.
+func TestDetect_Disk80(t *testing.T) {
+	d := baseDeps(t0)
+	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 15)
+	p := find(t, Detect(context.Background(), d), "disk")
+	assert.Equal(t, Problem{Key: "disk", Title: "Disk", Detail: "15% free on /var/lib: the disk is filling up",
+		Fix: p.Fix, Stage: StageDiskFilling}, p)
+	assert.Contains(t, p.Fix, "sudo journalctl --vacuum-size=200M")
+	assert.Zero(t, p.Repeat)
 }
 
 func memPoints(now time.Time, vals ...float64) []store.MemPoint {
