@@ -549,6 +549,23 @@ func TestDetect_Updates(t *testing.T) {
 	}
 }
 
+// Automatic restart off: the detail says why the server waits; the
+// title and the fix do not change.
+func TestDetect_UpdatesRebootDetail(t *testing.T) {
+	now := t0
+	s := updatesState(now, func(s *updates.State) {
+		s.Reboot = updates.RebootCheck{Required: true, Since: now.Add(-30 * time.Hour), Packages: []string{"libc6"}}
+	})
+	off := find(t, updatesDetect(t, now, s, nil, func(d *DetectDeps) { d.Modules[modules.Updates] = true }), "updates:reboot")
+	assert.Equal(t, "Restart pending", off.Title)
+	assert.Equal(t, "restart pending since "+install.FormatDate(s.Reboot.Since)+", requested by libc6; automatic restart is off", off.Detail)
+	assert.Equal(t, "Restart the server when you can (sudo reboot).", off.Fix)
+
+	refused := []updates.Attempt{{At: now.Add(-20 * time.Hour), Result: updates.ResultBlocked, Packages: []string{"libc6"}, Reason: "the restart did not help: libc6"}}
+	on := find(t, updatesDetect(t, now, s, refused, func(d *DetectDeps) { d.Modules[modules.Updates] = true; d.AutoReboot = true }), "updates:reboot")
+	assert.NotContains(t, on.Detail, "automatic restart is off")
+}
+
 func TestDetect_UpdatesTexts(t *testing.T) {
 	now := t0
 	d := func(h int) time.Time { return now.Add(-time.Duration(h) * time.Hour) }

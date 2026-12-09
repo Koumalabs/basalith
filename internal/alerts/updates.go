@@ -158,6 +158,9 @@ func updatesProblems(d DetectDeps, now time.Time) []Problem {
 			if len(rb.Packages) > 0 {
 				detail += ", requested by " + Clip(strings.Join(rb.Packages[:min(len(rb.Packages), 5)], ", "))
 			}
+			if !d.AutoReboot {
+				detail += "; automatic restart is off"
+			}
 			out = append(out, Problem{Key: "updates:reboot", Title: "Restart pending", Detail: detail,
 				Fix: "Restart the server when you can (sudo reboot).", Repeat: RemindEvery})
 		}
