@@ -434,7 +434,8 @@ func TestDetect_Updates(t *testing.T) {
 	now := t0
 	ago := func(h int) time.Time { return now.Add(-time.Duration(h) * time.Hour) }
 	moduleOff := func(d *DetectDeps) { d.Modules[modules.Updates] = false }
-	moduleOn := func(d *DetectDeps) { d.Modules[modules.Updates] = true }
+	moduleOn := func(d *DetectDeps) { d.Modules[modules.Updates] = true; d.AutoReboot = true }
+	moduleOnRebootOff := func(d *DetectDeps) { d.Modules[modules.Updates] = true }
 
 	cases := []struct {
 		name  string
@@ -478,6 +479,12 @@ func TestDetect_Updates(t *testing.T) {
 		{"restart for 30 h, module on, nothing refused", updatesState(now, func(s *updates.State) {
 			s.Reboot = updates.RebootCheck{Required: true, Since: ago(30), Packages: []string{"libc6"}}
 		}), nil, moduleOn, nil},
+		{"restart for 30 h, automatic restart off", updatesState(now, func(s *updates.State) {
+			s.Reboot = updates.RebootCheck{Required: true, Since: ago(30), Packages: []string{"libc6"}}
+		}), nil, moduleOnRebootOff, []string{"updates:reboot"}},
+		{"restart for 10 h, automatic restart off", updatesState(now, func(s *updates.State) {
+			s.Reboot = updates.RebootCheck{Required: true, Since: ago(10), Packages: []string{"libc6"}}
+		}), nil, moduleOnRebootOff, nil},
 		{"restart for 30 h, module off", updatesState(now, func(s *updates.State) {
 			s.Reboot = updates.RebootCheck{Required: true, Since: ago(30), Packages: []string{"libc6"}}
 		}), nil, moduleOff, []string{"updates:reboot"}},

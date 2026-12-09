@@ -48,7 +48,11 @@ type DetectDeps struct {
 	// with the cache module on.
 	Cache   func(ctx context.Context, since time.Time) ([]store.CacheSample, error)
 	Modules modules.Set
-	Now     func() time.Time
+	// AutoReboot: BASALITH_UPDATES_REBOOT is on. Off (or unreadable, the
+	// zero value): a pending restart alerts after 24 h, nothing else will
+	// restart the server.
+	AutoReboot bool
+	Now        func() time.Time
 }
 
 // Detect returns the problems that deserve an alert, with doctor's texts:

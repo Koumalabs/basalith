@@ -551,7 +551,8 @@ func (a *applier) reboot(ctx context.Context, fromState RebootCheck) error {
 
 // autoRebootOn reads BASALITH_UPDATES_REBOOT (ApplyDeps.AutoReboot); false
 // (off, not wired or unreadable): the server is not restarted, nothing is
-// recorded, the updates:reboot alert tells the user after 24 h.
+// recorded. The updates:reboot alert (internal/alerts) tells the user after
+// 24 h, because it also fires when the automatic restart is off.
 func (a *applier) autoRebootOn(pkgs []string) bool {
 	var on bool
 	var err error
