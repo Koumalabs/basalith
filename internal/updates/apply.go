@@ -129,6 +129,9 @@ type ApplyDeps struct {
 	// unreadable) in the meantime, Apply stops without doing or consuming anything.
 	// nil: never re-read.
 	Settings func() (moduleOn, network bool, err error)
+	// AutoReboot reads BASALITH_UPDATES_REBOOT, just before the restart.
+	// nil, false or an error: the server is never restarted.
+	AutoReboot func() (bool, error)
 }
 
 // InSlot says whether now (in its time zone) is within [hour, hour + SlotLength[,
@@ -486,6 +489,9 @@ func (a *applier) reboot(ctx context.Context, fromState RebootCheck) error {
 		a.say("Restart requested at the check, but not anymore: nothing to do.")
 		return nil
 	}
+	if !a.autoRebootOn(rb.Packages) {
+		return nil
+	}
 	up, err := a.d.Uptime()
 	if err != nil {
 		a.say("Uptime unreadable (%s): no restart.", err)
@@ -523,7 +529,7 @@ func (a *applier) reboot(ctx context.Context, fromState RebootCheck) error {
 			return nil
 		}
 	}
-	if !a.stillOn("the restart") {
+	if !a.stillOn("the restart") || !a.autoRebootOn(rb.Packages) {
 		return nil
 	}
 	a.record(Attempt{Result: ResultRebooted, Packages: rb.Packages, Versions: versions})
@@ -541,6 +547,30 @@ func (a *applier) reboot(ctx context.Context, fromState RebootCheck) error {
 		return a.write()
 	}
 	return nil
+}
+
+// autoRebootOn reads BASALITH_UPDATES_REBOOT (ApplyDeps.AutoReboot); false
+// (off, not wired or unreadable): the server is not restarted, nothing is
+// recorded, the updates:reboot alert tells the user after 24 h.
+func (a *applier) autoRebootOn(pkgs []string) bool {
+	var on bool
+	var err error
+	if a.d.AutoReboot != nil {
+		on, err = a.d.AutoReboot()
+	}
+	if on && err == nil {
+		return true
+	}
+	what := "Restart requested by Ubuntu"
+	if len(pkgs) > 0 {
+		what += " (" + strings.Join(pkgs, ", ") + ")"
+	}
+	if err != nil {
+		a.say("%s: settings unreadable (%s), so no automatic restart. Restart when you can: sudo reboot.", what, err)
+	} else {
+		a.say("%s: automatic restart is off. Restart when you can: sudo reboot.", what)
+	}
+	return false
 }
 
 // noteRebootDowntime records the downtime of the last automatic restart:

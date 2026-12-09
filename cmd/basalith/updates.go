@@ -109,5 +109,12 @@ func updatesApplyDeps(files system.Files, r system.Runner) (updates.ApplyDeps, e
 			}
 			return s.Modules.On(modules.Updates), s.UpdatesNetwork && updatesNetwork(files), nil
 		},
+		AutoReboot: func() (bool, error) {
+			s, err := readSettings(files)
+			if err != nil {
+				return false, err
+			}
+			return s.UpdatesReboot, nil
+		},
 	}, nil
 }
