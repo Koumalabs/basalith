@@ -120,21 +120,22 @@ func UpdatesResult(s updates.State, auto UpdatesAuto, now time.Time) hostcheck.R
 	}
 
 	if rb := s.Reboot; rb.Required {
-		d := "reboot pending"
+		d := "restart pending"
 		if !rb.Since.IsZero() {
 			d += " since " + updatesDate(rb.Since, now)
 		}
-		fix := "Reboot the server when you can (sudo reboot)."
+		// sudo reboot comes first: the console copies the commands in order.
+		fix := "Restart the server when you can: sudo reboot."
 		if len(rb.Packages) > 0 {
 			pk := rb.Packages
 			more := ""
 			if len(pk) > updatesRebootPackages {
 				pk, more = pk[:updatesRebootPackages], "…"
 			}
-			fix = "Reboot the server when you can (sudo reboot): requested by " + strings.Join(pk, ", ") + more + "."
+			fix = "Restart the server when you can (requested by " + strings.Join(pk, ", ") + more + "): sudo reboot."
 		}
 		if !auto.Reboot {
-			fix += " (automatic restart is off: sudo basalith updates auto-reboot on to allow it)"
+			fix += " Automatic restart is off; to allow it: sudo basalith updates auto-reboot on."
 		}
 		warn(d, fix)
 	}

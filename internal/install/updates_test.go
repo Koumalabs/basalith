@@ -82,7 +82,7 @@ func TestHealth_UpdatesNeverBlocking(t *testing.T) {
 		}, detail: "Postgres: cannot read the Postgres versions on postgresql.org", fix: "run sudo basalith updates check again", contains: true},
 		"reboot": {edit: func(s *updates.State) {
 			s.Reboot = updates.RebootCheck{Required: true, Since: time.Date(2026, 11, 14, 6, 30, 0, 0, time.UTC), Packages: []string{"linux-image-6.8.0-50-generic", "libc6"}}
-		}, detail: "reboot pending since Nov 14", fix: "Reboot the server when you can (sudo reboot): requested by linux-image-6.8.0-50-generic, libc6. (automatic restart is off: sudo basalith updates auto-reboot on to allow it)"},
+		}, detail: "restart pending since Nov 14", fix: "Restart the server when you can (requested by linux-image-6.8.0-50-generic, libc6): sudo reboot. Automatic restart is off; to allow it: sudo basalith updates auto-reboot on."},
 		"unattended-upgrades off": {edit: func(s *updates.State) { s.Ubuntu = updates.UbuntuCheck{Status: updates.StatusAttention} },
 			detail: "Ubuntu automatic updates disabled", fix: "sudo systemctl enable --now unattended-upgrades apt-daily-upgrade.timer", contains: true},
 		"Ubuntu fixes blocked": {edit: func(s *updates.State) {
@@ -133,8 +133,8 @@ func TestUpdatesResult_Several(t *testing.T) {
 	s.Reboot = updates.RebootCheck{Required: true, Since: time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)}
 	r := UpdatesResult(s, UpdatesAuto{}, updatesNow)
 	assert.Equal(t, hostcheck.Failed, r.Status)
-	assert.Equal(t, "security: v1.4.2 available; reboot pending since Dec 1, 2025", r.Detail)
-	assert.Equal(t, "Run sudo basalith upgrade. Reboot the server when you can (sudo reboot). (automatic restart is off: sudo basalith updates auto-reboot on to allow it)", r.Fix)
+	assert.Equal(t, "security: v1.4.2 available; restart pending since Dec 1, 2025", r.Detail)
+	assert.Equal(t, "Run sudo basalith upgrade. Restart the server when you can: sudo reboot. Automatic restart is off; to allow it: sudo basalith updates auto-reboot on.", r.Fix)
 }
 
 // Automatic restart on: the reboot line keeps its plain text.
@@ -142,7 +142,7 @@ func TestUpdatesResult_RebootAutoOn(t *testing.T) {
 	s := updatesOK()
 	s.Reboot = updates.RebootCheck{Required: true, Since: time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)}
 	r := UpdatesResult(s, UpdatesAuto{Reboot: true}, updatesNow)
-	assert.Equal(t, "Reboot the server when you can (sudo reboot).", r.Fix)
+	assert.Equal(t, "Restart the server when you can: sudo reboot.", r.Fix)
 }
 
 // Updates module active and network open: the security release
@@ -218,7 +218,7 @@ func TestHealth_UpdatesResult(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "updates")
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.False(t, r.Blocking)
-	assert.Equal(t, "reboot pending since Nov 14", r.Detail)
+	assert.Equal(t, "restart pending since Nov 14", r.Detail)
 
 	require.NoError(t, os.WriteFile(filepath.Join(fx.root, updates.StatePath), []byte("{not json"), 0o640))
 	r = byID(t, Health(context.Background(), fx.d), "updates")

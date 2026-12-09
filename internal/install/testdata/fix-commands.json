@@ -550,18 +550,22 @@
   ]
  },
  {
-  "fix": "Reboot the server when you can (sudo reboot).",
-  "commands": []
+  "fix": "Restart the server when you can: sudo reboot.",
+  "commands": [
+   "sudo reboot"
+  ]
  },
  {
-  "fix": "Reboot the server when you can (sudo reboot). (automatic restart is off: sudo basalith updates auto-reboot on to allow it)",
+  "fix": "Restart the server when you can: sudo reboot. Automatic restart is off; to allow it: sudo basalith updates auto-reboot on.",
   "commands": [
+   "sudo reboot",
    "sudo basalith updates auto-reboot on"
   ]
  },
  {
-  "fix": "Reboot the server when you can (sudo reboot): requested by libc6, linux-image-6.8.0-50-generic…. (automatic restart is off: sudo basalith updates auto-reboot on to allow it)",
+  "fix": "Restart the server when you can (requested by libc6, linux-image-6.8.0-50-generic…): sudo reboot. Automatic restart is off; to allow it: sudo basalith updates auto-reboot on.",
   "commands": [
+   "sudo reboot",
    "sudo basalith updates auto-reboot on"
   ],
   "vars": [
@@ -570,8 +574,10 @@
   ]
  },
  {
-  "fix": "Reboot the server when you can (sudo reboot): requested by libc6, linux-image-6.8.0-50-generic….",
-  "commands": [],
+  "fix": "Restart the server when you can (requested by libc6, linux-image-6.8.0-50-generic…): sudo reboot.",
+  "commands": [
+   "sudo reboot"
+  ],
   "vars": [
    "libc6, linux-image-6.8.0-50-generic",
    "…"
