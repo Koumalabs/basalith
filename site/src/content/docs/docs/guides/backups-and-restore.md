@@ -22,6 +22,24 @@ The console shows the schedule on each database's **Backups** page (under **Moni
 
 `sudo basalith upgrade` also backs up all the databases before it changes anything (see [Updates](/docs/guides/updates/)).
 
+### Backups never fill the disk
+
+A nightly run does three things in this order:
+
+1. It deletes the backups older than the retention period, keeping the most recent backup of each database.
+2. Before each dump, it checks the free space of the disk that holds the backup folder. A dump needs about the size of the last backup of that database, plus 20%.
+3. It writes the dump, unless it would leave less than 10% of the disk free. A database with no backup yet is backed up when more than 10% of the disk is free.
+
+When a dump is skipped, the run fails, so `sudo basalith doctor` and the alerts tell you. The message reads like this:
+
+```text
+Backup of myapp failed: not enough disk space: this backup needs about 1.2 GB, 900 MB free on /var/lib/basalith/backups, and 10% of the disk must stay free. Free up space or grow the disk, then run sudo basalith backup run.
+```
+
+What to do: free up space or enlarge the disk, then run `sudo basalith backup run`. A shorter retention (`BASALITH_BACKUP_RETENTION_DAYS`) also frees space at the next run.
+
+The backup runs at a low priority (`Nice=10`, best-effort I/O class, priority 7), so it yields to your applications. `pg_dump` runs inside the Postgres container: the lower priority applies to writing the dump file and to the S3 upload, not to Postgres reading the data.
+
 ### Settings
 
 These keys go in `/etc/basalith/basalith.conf`:

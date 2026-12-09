@@ -5,6 +5,16 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A warning before the disk is full.** At 80% used on `/var/lib`
+  (20% free), `doctor` and `status` show a note (it does not make `doctor`
+  fail), the console bell shows "Disk filling up" (at 90%, "Disk almost
+  full"), and one alert is sent. At 90% the problem stays as before:
+  `doctor` fails and the alert is repeated every day.
+- **An alert channel offer at the end of the installation.** When the alerts
+  module is off, the summary ends with one line that says how to turn it on.
+
 ### Changed
 
 - **Restarts need your consent.** The nightly updates no longer restart the
@@ -12,6 +22,12 @@ and the project follows [semantic versioning](https://semver.org/).
   (`sudo basalith updates auto-reboot on`, or `--auto-reboot` at
   installation). Servers already installed switch to off. Without the option,
   Basalith warns in the console, `doctor`, `status` and alerts.
+- **Backups no longer fill the disk.** A run deletes the expired backups
+  first, then skips a dump that would leave less than 10% of the disk free
+  (estimated from the last backup plus 20%). A skip counts as a failed
+  backup, so `doctor` and alerts report it. The backup also runs at a low
+  priority (it lowers the writing of the dump and the S3 upload, not
+  Postgres reading the data).
 
 ### Good to know
 
@@ -22,6 +38,9 @@ and the project follows [semantic versioning](https://semver.org/).
 - **Going back to v0.2.0** brings back its automatic restart. With the option
   on, v0.2.0 refuses the unknown `BASALITH_UPDATES_REBOOT` key: run
   `sudo basalith updates auto-reboot off` first.
+- **A disk alert already open may be sent once more.** The disk alert now
+  has two levels; a server that has one open when it upgrades can get the
+  "problem" message again.
 
 ## [0.2.0] - 2026-12-08
 
