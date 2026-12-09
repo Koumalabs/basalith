@@ -19,8 +19,8 @@ function state(over: Partial<UpdatesState> = {}): UpdatesState {
 const security = {
   basalith: { status: "warning" as const, installed: "v1.4.1", latest: "v1.4.3", securitySince: "v1.4.2", postgres: "18.7", pgbouncer: "1.24.1", summary: "", security: true },
 };
-const resp = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true): UpdatesResponse => ({
-  state: s, attempts, auto, network: true, hour: "04:00",
+const resp = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true, autoReboot = true): UpdatesResponse => ({
+  state: s, attempts, auto, network: true, autoReboot, hour: "04:00",
 });
 const installed: UpdateAttempt = { at: local(15, 4), version: "v1.4.1", result: "installed", downtimeSeconds: 12 };
 
@@ -143,6 +143,15 @@ describe("update notice rules", () => {
     const n = first(resp(state({ reboot: { required: true, since: local(14, 6) } }),
       [{ at: local(16, 4), result: "blocked", reason: "the restart did not help: libc6", rebootRefused: true }]));
     expect(n.text).toBe("The automatic reboot did not happen: the restart did not help: libc6. Reboot the server yourself:");
+  });
+
+  it("reboot pending, module on, automatic restart off: warns after the delay only", () => {
+    const n = first(resp(state({ reboot: { required: true, since: local(14, 6) } }), [], true, false));
+    expect(n.kind).toBe("restart");
+    expect(n.title).toBe("Server reboot pending since Nov 14");
+    expect(n.text).toBe("Automatic restart is turned off. Reboot the server yourself:");
+    expect(n.cmd).toBe("sudo reboot");
+    expect(kinds(resp(state({ reboot: { required: true, since: local(16, 12) } }), [], true, false))).toEqual([]);
   });
 
   it("reboot pending for 28 h reported, under 24 h nothing", () => {
