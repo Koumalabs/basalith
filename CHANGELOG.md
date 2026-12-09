@@ -8,8 +8,8 @@ and the project follows [semantic versioning](https://semver.org/).
 ### Added
 
 - **A warning before the disk is full.** At 80% used on `/var/lib`
-  (20% free), `doctor` and `status` show a note (it does not make `doctor`
-  fail), the console bell shows "Disk filling up" (at 90%, "Disk almost
+  (20% free), `doctor` shows a note (`status` points to it; it does not make
+  `doctor` fail), the console bell shows "Disk filling up" (at 90%, "Disk almost
   full"), and one alert is sent. At 90% the problem stays as before:
   `doctor` fails and the alert is repeated every day.
 - **An alert channel offer at the end of the installation.** When the alerts
@@ -28,6 +28,8 @@ and the project follows [semantic versioning](https://semver.org/).
   backup, so `doctor` and alerts report it. The backup also runs at a low
   priority (it lowers the writing of the dump and the S3 upload, not
   Postgres reading the data).
+- **`upgrade --allow-unhealthy` needs 10% of the disk free.** The backup
+  before the update is skipped below that, so free up space first.
 
 ### Good to know
 

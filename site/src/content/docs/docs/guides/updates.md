@@ -39,6 +39,8 @@ If the fix for the failing check is precisely in the new version, use `--allow-u
 sudo basalith upgrade --allow-unhealthy
 ```
 
+The backup before the update needs at least 10% of the disk free: below that, free up space first.
+
 What is compared before and after: the failing items that a check names (a container, a systemd unit, the backup of a database, the `/var/lib` disk, so its percentage can drop a bit during the update), and, for a check that names none (ports, certificate...), its exact message. An item that was already failing before the update no longer counts. Any other failing item, or the same message changing, causes a rollback.
 
 ### If the SSH connection drops
