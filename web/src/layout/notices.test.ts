@@ -133,8 +133,8 @@ describe("update notice rules", () => {
 
   it("reboot pending for over 24 h, automatic off", () => {
     const n = first(resp(state({ reboot: { required: true, since: local(14, 6), packages: ["libc6"] } }), [], false));
-    expect(n.title).toBe("Server reboot pending since Nov 14");
-    expect(n.text).toBe("Automatic updates are turned off. Reboot the server yourself:");
+    expect(n.title).toBe("Server restart pending since Nov 14");
+    expect(n.text).toBe("Automatic updates are turned off. Restart the server yourself:");
     expect(n.cmd).toBe("sudo reboot");
   });
 
@@ -142,14 +142,14 @@ describe("update notice rules", () => {
     expect(kinds(resp(state({ reboot: { required: true, since: local(14, 6) } })))).toEqual([]);
     const n = first(resp(state({ reboot: { required: true, since: local(14, 6) } }),
       [{ at: local(16, 4), result: "blocked", reason: "the restart did not help: libc6", rebootRefused: true }]));
-    expect(n.text).toBe("The automatic reboot did not happen: the restart did not help: libc6. Reboot the server yourself:");
+    expect(n.text).toBe("The automatic restart did not happen: the restart did not help: libc6. Restart the server yourself:");
   });
 
   it("reboot pending, module on, automatic restart off: warns after the delay only", () => {
     const n = first(resp(state({ reboot: { required: true, since: local(14, 6) } }), [], true, false));
     expect(n.kind).toBe("restart");
-    expect(n.title).toBe("Server reboot pending since Nov 14");
-    expect(n.text).toBe("Automatic restart is turned off. Reboot the server yourself:");
+    expect(n.title).toBe("Server restart pending since Nov 14");
+    expect(n.text).toBe("Automatic restart is turned off. Restart the server yourself:");
     expect(n.cmd).toBe("sudo reboot");
     expect(kinds(resp(state({ reboot: { required: true, since: local(16, 12) } }), [], true, false))).toEqual([]);
   });
@@ -164,7 +164,7 @@ describe("update notice rules", () => {
       { at: local(17, 4, 1), result: "blocked", reason: "postponed: the Basalith update did not complete tonight (sudo basalith status); restart by hand after you have looked (sudo reboot)", rebootRefused: true },
       { at: local(17, 4), version: "v1.4.3", result: "blocked", reason: "doctor failing" },
     ]));
-    expect(n.text).toBe("The automatic reboot did not happen: postponed: the Basalith update did not complete tonight (sudo basalith status); restart by hand after you have looked (sudo reboot). Reboot the server yourself:");
+    expect(n.text).toBe("The automatic restart did not happen: postponed: the Basalith update did not complete tonight (sudo basalith status); restart by hand after you have looked (sudo reboot). Restart the server yourself:");
   });
 
   it("blocked Ubuntu fixes", () => {

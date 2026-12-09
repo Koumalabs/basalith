@@ -146,12 +146,12 @@ export function bannerWarnings(r: UpdatesResponse, now: Date): Warning[] {
     if (!r.auto || !r.autoReboot || refused) {
       out.push({
         key: "restart",
-        title: `Server reboot pending since ${dayLabel(rb.since, now)}`,
+        title: `Server restart pending since ${dayLabel(rb.since, now)}`,
         text: refused
-          ? `The automatic reboot did not happen${refused.reason ? `: ${refused.reason}` : ""}. Reboot the server yourself:`
+          ? `The automatic restart did not happen${refused.reason ? `: ${refused.reason}` : ""}. Restart the server yourself:`
           : r.auto
-            ? "Automatic restart is turned off. Reboot the server yourself:"
-            : "Automatic updates are turned off. Reboot the server yourself:",
+            ? "Automatic restart is turned off. Restart the server yourself:"
+            : "Automatic updates are turned off. Restart the server yourself:",
         cmd: REBOOT_CMD,
       });
     }

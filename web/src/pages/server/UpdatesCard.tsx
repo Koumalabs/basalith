@@ -28,7 +28,7 @@ const RESULTS: Record<UpdateAttempt["result"], string> = {
   installed: "installed",
   failed: "failed",
   blocked: "blocked",
-  restarted: "reboot started",
+  restarted: "restart started",
   announced: "install it yourself",
 };
 
@@ -70,12 +70,12 @@ function postgresLine(s: UpdatesState): Line {
 
 function rebootLine(s: UpdatesState, now: Date): Line {
   const r = s.reboot;
-  if (!r.required) return { label: "Reboot", tone: "ok", status: "none requested" };
+  if (!r.required) return { label: "Restart", tone: "ok", status: "none requested" };
   const since = r.since && !Number.isNaN(Date.parse(r.since)) ? r.since : undefined;
   const old = since !== undefined && now.getTime() - Date.parse(since) > REBOOT_WARN_MS;
   const pkgs = r.packages ?? [];
   return {
-    label: "Reboot",
+    label: "Restart",
     tone: old ? "warn" : "info",
     status: since ? `requested since ${dayLabel(since, now)}` : "requested",
     detail: pkgs.length > 0 ? `Requested by: ${pkgs.slice(0, 5).join(", ")}${pkgs.length > 5 ? "…" : ""}` : undefined,
@@ -99,13 +99,12 @@ function ubuntuRow(s: UpdatesState, now: Date): Line {
 // Automatic restart: shown, never changed from here (the owner runs the command).
 function restartRow(r: UpdatesResponse): Line {
   if (r.settingsUnreadable) return { label: "Automatic restart", tone: "mute", status: "unknown (settings unreadable)" };
-  const on = r.autoReboot === true;
-  return {
-    label: "Automatic restart",
-    tone: on ? "info" : "mute",
-    status: on ? "On" : "Off",
-    detail: on ? "Basalith restarts the server by itself when an update needs it." : "Basalith never restarts the server by itself: you restart it.",
-  };
+  if (r.autoReboot !== true)
+    return { label: "Automatic restart", tone: "mute", status: "Off", detail: "Basalith never restarts the server by itself: you restart it." };
+  // Allowed, but the nightly run that restarts is off (module or network check).
+  if (!r.auto)
+    return { label: "Automatic restart", tone: "mute", status: "On", detail: "Allowed, but automatic updates are off: nothing restarts the server." };
+  return { label: "Automatic restart", tone: "info", status: "On", detail: "Basalith restarts the server at night when Ubuntu asks for it." };
 }
 
 function Row({ l, checkedAt, now }: { l: Line; checkedAt?: string; now: Date }) {
