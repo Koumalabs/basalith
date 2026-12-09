@@ -185,7 +185,7 @@ The attempt is recorded **as soon as the installation starts**. A refusal by `up
 Basalith does **not** restart your server by itself unless you allow it. The option is off by default, including on servers installed before it existed. The nightly update still installs Basalith security updates; when Ubuntu asks for a restart (`/var/run/reboot-required`), Basalith only warns:
 
 - in the console: in the **Notifications** bell, and on the **Server > Updates** page, in the **Automatic restart** row, with the command to copy;
-- in `sudo basalith doctor` and `sudo basalith status`, whose fix line ends with "(automatic restart is off: sudo basalith updates auto-reboot on to allow it)";
+- in `sudo basalith doctor` and `sudo basalith status`, whose fix line says "Restart the server when you can: sudo reboot. Automatic restart is off; to allow it: sudo basalith updates auto-reboot on.";
 - with the "Restart pending" alert after 24 hours, if an alert channel is configured.
 
 To allow it:
@@ -198,7 +198,9 @@ sudo basalith updates auto-reboot       # show the current state
 
 The installer also asks "Restart the server by itself at night when Ubuntu asks for it?" on a new installation with the `updates` module on (default: No). To answer in advance, use `--auto-reboot` or `--no-auto-reboot`; `--yes` asks nothing and leaves it off. Installing again keeps the value you chose. The console only displays the setting: it never changes it.
 
-With the option on, `/etc/basalith/basalith.conf` holds `BASALITH_UPDATES_REBOOT=on` (the line is absent when off). Any other value is a settings error. The setting is read again right before the restart; if it cannot be read, or the `updates` module is off, the server does not restart.
+**Coming from v0.2.0.** v0.2.0 restarts the server by itself when Ubuntu asks for it. If the nightly update installs the new version, it is v0.2.0 that finishes the night: it may still restart the server that one night. To avoid it, update by hand before the night with `sudo basalith upgrade`.
+
+With the option on, `/etc/basalith/basalith.conf` holds `BASALITH_UPDATES_REBOOT=on` (the line is absent when off). Any other value is a settings error: a line written by hand such as `BASALITH_UPDATES_REBOOT=yes` means no restart, so fix it by hand or delete it. The setting is read again right before the restart; if it cannot be read, or the `updates` module is off, the server does not restart.
 
 If Ubuntu asks for a restart, the option is on, and the Basalith update did not fail and was not blocked that night, the server restarts, with these rules:
 
@@ -207,7 +209,7 @@ If Ubuntu asks for a restart, the option is on, and the Basalith update did not 
 - never during a backup;
 - never twice in a row for the same package versions: if the requested restart comes back right after, the server warns instead of restarting again.
 
-When the Basalith update was blocked or failed, or an update is running or interrupted, the restart waits. After 24 hours of waiting, the console notice ("Server reboot pending since ...", in the **Notifications** bell) and the "Restart pending" alert say so.
+When the Basalith update was blocked or failed, or an update is running or interrupted, the restart waits. After 24 hours of waiting, the console notice ("Server restart pending since ...", in the **Notifications** bell) and the "Restart pending" alert say so.
 
 ### On Debian
 

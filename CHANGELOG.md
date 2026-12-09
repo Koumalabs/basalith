@@ -15,6 +15,10 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ### Good to know
 
+- **Until this version is installed, v0.2.0 keeps its old rule.** If the
+  nightly update installs this version, it is v0.2.0 that finishes the night,
+  and it may still restart the server that one night if Ubuntu asks for it. To
+  avoid it, run `sudo basalith upgrade` by hand before the night.
 - **Going back to v0.2.0** brings back its automatic restart. With the option
   on, v0.2.0 refuses the unknown `BASALITH_UPDATES_REBOOT` key: run
   `sudo basalith updates auto-reboot off` first.
