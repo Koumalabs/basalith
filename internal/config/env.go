@@ -178,6 +178,7 @@ func Load(path string) (Config, error) {
 	vals := map[string]string{}
 	for _, k := range []string{KeyPublicHost, KeyACMEEmail, KeyAdminEmail, KeyTailscale, KeyPostgresPort, KeyPoolerPort,
 		KeyConsolePort, KeyTLSCertFile, KeyTLSKeyFile, KeyExtraPorts, KeyUpdatesTime, KeyUpdatesNetwork,
+		KeyUpdatesReboot,
 		KeyCachePort, KeyCacheMaxMemory, KeyCacheMaxClients} {
 		vals[k] = get(k)
 	}
