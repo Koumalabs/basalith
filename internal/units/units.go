@@ -358,6 +358,12 @@ Wants=docker.service
 [Service]
 Type=oneshot
 ExecStart=` + firewall.BinaryPath + ` backup run
+# pg_dump itself runs inside the Postgres container: these lines lower the
+# priority of writing the dump file and of the upload, not of Postgres
+# reading the data.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 ` + rootHardening)
 	timer = []byte(`[Unit]
 Description=Basalith nightly database backup

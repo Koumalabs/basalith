@@ -122,6 +122,11 @@ func (j Job) Run(ctx context.Context, dbs []string, now time.Time) Report {
 	defer release()
 
 	var r Report
+	// Prune first: expired backups free the space the new dumps need.
+	r.Pruned, r.PruneErr = PruneKeeping(j.Dir, j.Retention, now, dbs)
+	if r.PruneErr != nil {
+		j.logf("rotation failed: %s", r.PruneErr)
+	}
 	r.Dumped, r.DumpErr = j.Dumper.runOpen(ctx, j.Runner, j.Dir, dbs, now)
 	defer func() {
 		for _, b := range r.Dumped {
@@ -150,11 +155,6 @@ func (j Job) Run(ctx context.Context, dbs []string, now time.Time) Report {
 			root.Close()
 		}
 	}
-	r.Pruned, r.PruneErr = Prune(j.Dir, j.Retention, now)
-	if r.PruneErr != nil {
-		j.logf("rotation failed: %s", r.PruneErr)
-	}
-
 	up := j.Uploader
 	var upErr error
 	if up == nil && j.NewUploader != nil {

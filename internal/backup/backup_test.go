@@ -576,3 +576,29 @@ func TestPrune_DeletedBeforeFirstBackup(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(dir, "brief"))
 }
+
+func TestPruneKeeping_LiveIgnoresDeletedMarker(t *testing.T) {
+	day := 24 * time.Hour
+	setup := func(t *testing.T) (dir, newer, older string) {
+		dir = t.TempDir()
+		newer = seed(t, dir, "app", t0.Add(-20*day))
+		older = seed(t, dir, "app", t0.Add(-30*day))
+		require.NoError(t, backup.MarkDeleted(dir, "app"))
+		return
+	}
+	t.Run("live", func(t *testing.T) {
+		dir, newer, older := setup(t)
+		removed, err := backup.PruneKeeping(dir, 14*day, t0, []string{"app"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{older}, removed)
+		assert.FileExists(t, newer)
+		assert.FileExists(t, filepath.Join(dir, "app", backup.DeletedMarker))
+	})
+	t.Run("not live: existing behaviour", func(t *testing.T) {
+		dir, _, _ := setup(t)
+		removed, err := backup.PruneKeeping(dir, 14*day, t0, nil)
+		require.NoError(t, err)
+		assert.Len(t, removed, 2)
+		assert.NoDirExists(t, filepath.Join(dir, "app"))
+	})
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -540,6 +541,14 @@ func CreatedAt(dir, db string) (time.Time, bool, error) {
 // backups go as they pass retention, and the folder once empty. Other empty
 // folders stay.
 func Prune(dir string, retention time.Duration, now time.Time) ([]string, error) {
+	return PruneKeeping(dir, retention, now, nil)
+}
+
+// PruneKeeping is Prune, except that for a database named in live a
+// DeletedMarker is ignored: its most recent backup is kept and its folder is
+// not removed. The backup job prunes before dumping, so a database created
+// again under the same name still has its marker at that point.
+func PruneKeeping(dir string, retention time.Duration, now time.Time, live []string) ([]string, error) {
 	names, err := dbDirs(dir)
 	if err != nil {
 		return nil, err
@@ -558,7 +567,7 @@ func Prune(dir string, retention time.Duration, now time.Time) ([]string, error)
 			continue
 		}
 		_, statErr := root.Lstat(db + "/" + DeletedMarker)
-		deleted := statErr == nil
+		deleted := statErr == nil && !slices.Contains(live, db)
 		keep := min(1, len(l))
 		if deleted {
 			keep = 0
