@@ -47,3 +47,18 @@ func openPoolRequests() (cli.PoolRequests, error) {
 	}
 	return cli.PoolRequests{Files: system.Files{}, Owner: uint32(uid)}, nil
 }
+
+// rebootService connects "basalith updates auto-reboot" to the installer.
+type rebootService struct{ i *install.Installer }
+
+func (s rebootService) Get(ctx context.Context) (bool, error) { return s.i.UpdatesReboot(ctx) }
+func (s rebootService) Set(ctx context.Context, on bool) error { return s.i.SetUpdatesReboot(ctx, on) }
+
+// openUpdatesReboot prepares the installer for "basalith updates auto-reboot".
+func openUpdatesReboot() (cli.UpdatesRebootService, func(), error) {
+	logFile, err := install.OpenLog(system.Files{})
+	if err != nil {
+		return nil, nil, err
+	}
+	return rebootService{newInstaller(logFile, nil)}, func() { _ = logFile.Close() }, nil
+}

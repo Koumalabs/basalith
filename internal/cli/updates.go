@@ -33,14 +33,13 @@ func startUpdatesCheck(ctx context.Context, deps Deps, out io.Writer) {
 	}
 }
 
-// newUpdatesCommand builds the hidden `updates` command and its subcommand
-// `check`, started as root by basalith-updates-check.timer every day (and by
+// newUpdatesCommand builds the `updates` command: `auto-reboot` is public,
+// `check` and `apply` are hidden. `check` is started as root by basalith-updates-check.timer every day (and by
 // hand when doctor suggests it).
 func newUpdatesCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:    "updates",
-		Hidden: true,
-		Short:  "Security updates (internal use)",
+		Use:   "updates",
+		Short: "Automatic updates settings",
 	}
 	verify := &cobra.Command{
 		Use:    "check",
@@ -82,7 +81,7 @@ func newUpdatesCommand(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(verify, newUpdatesApplyCommand(deps))
+	cmd.AddCommand(verify, newUpdatesApplyCommand(deps), newUpdatesAutoRebootCommand(deps))
 	return cmd
 }
 

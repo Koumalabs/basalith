@@ -394,6 +394,21 @@ basalith uninstall [flags]
 | `--keep-data` | Keep Postgres 18 and the backups. |
 | `--yes` | Skip the confirmation prompt. |
 
+## basalith updates
+
+Automatic updates settings.
+
+- [`basalith updates auto-reboot`](#basalith-updates-auto-reboot): Show or change whether the server restarts at night when Ubuntu asks for it
+
+### basalith updates auto-reboot
+
+Show or change whether the server restarts at night, after the security updates, when Ubuntu asks for it.
+Off by default: Basalith then only tells you that a restart is pending.
+
+```sh
+basalith updates auto-reboot [on|off]
+```
+
 ## basalith upgrade
 
 Update Basalith, with a rollback on failure.
