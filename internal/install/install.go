@@ -129,7 +129,13 @@ type Summary struct {
 	// AutoReboot: AutoRebootOn or AutoRebootOff, what the updates module does
 	// when Ubuntu asks for a restart; empty when the module is off.
 	AutoReboot string
+	// AlertsOff: the alerts module is off at the end of the run; the end
+	// prints AlertsOffer (one line, nothing is asked).
+	AlertsOff bool
 }
+
+// AlertsOffer is the last line of the summary when the alerts module is off.
+const AlertsOffer = "Get told when something breaks: sudo basalith alerts configure telegram (or discord), then sudo basalith module enable alerts."
 
 // The value of the "Automatic restart" line at the end of the installation.
 const (
@@ -1638,7 +1644,7 @@ func (r *run) autoReboot() string {
 func (r *run) summary(ctx context.Context) Summary {
 	if !r.settings.Modules.On(modules.Console) {
 		return Summary{ConsoleOff: true, LogDir: LogDir, ProvidedCert: !r.settings.Modules.On(modules.Certificate), CertFingerprint: r.certFingerprint(),
-			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress(), AutoReboot: r.autoReboot()}
+			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress(), AutoReboot: r.autoReboot(), AlertsOff: !r.settings.Modules.On(modules.Alerts)}
 	}
 	user := r.h.getenv("SUDO_USER")
 	if user == "" {
@@ -1674,6 +1680,7 @@ func (r *run) summary(ctx context.Context) Summary {
 		UnprovenAddress: r.unprovenAddress(),
 		PrivateAddress:  r.privateAddress(),
 		AutoReboot:      r.autoReboot(),
+		AlertsOff:       !r.settings.Modules.On(modules.Alerts),
 	}
 	if r.in.UseTailscale && r.tsIP != "" {
 		sum.TailscaleURL = "http://" + net.JoinHostPort(r.tsIP, strconv.Itoa(port))

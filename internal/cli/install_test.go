@@ -763,3 +763,12 @@ func TestPrintSummary_AutoReboot(t *testing.T) {
 	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir})
 	assert.NotContains(t, out.String(), "Automatic restart")
 }
+
+func TestPrintSummary_AlertsOffer(t *testing.T) {
+	var out bytes.Buffer
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir, AlertsOff: true, ProvidedCert: true})
+	assert.True(t, strings.HasSuffix(out.String(), "\n"+install.AlertsOffer+"\n"), "the offer is the last line")
+	out.Reset()
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir})
+	assert.NotContains(t, out.String(), install.AlertsOffer)
+}

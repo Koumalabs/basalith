@@ -2076,3 +2076,15 @@ func TestDone_AutoRebootLine(t *testing.T) {
 	m, _ = send(t, m, runMsg{sum: install.Summary{AdminEmail: testEmail}})
 	assert.NotContains(t, m.render(), "Automatic restart", "updates module off: no line")
 }
+
+func TestDone_AlertsOffer(t *testing.T) {
+	m, _ := atInstall(t, testConfig(&fakeService{}, &testClock{}))
+	m, _ = send(t, m, runMsg{sum: install.Summary{AdminEmail: testEmail, ConsoleURL: "http://localhost:7400", AlertsOff: true}})
+	v := m.render()
+	assert.Contains(t, flat(v), install.AlertsOffer)
+	assert.NotContains(t, v, "\n\n\n")
+	assert.True(t, strings.HasSuffix(strings.TrimSpace(flat(v)), install.AlertsOffer), "the offer is the last thing shown")
+	m, _ = atInstall(t, testConfig(&fakeService{}, &testClock{}))
+	m, _ = send(t, m, runMsg{sum: install.Summary{AdminEmail: testEmail}})
+	assert.NotContains(t, flat(m.render()), "alerts configure")
+}

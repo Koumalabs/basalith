@@ -599,6 +599,10 @@ func printSummary(w io.Writer, s install.Summary) {
 			fmt.Fprintln(w, l)
 		}
 	}
+	if s.AlertsOff {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, install.AlertsOffer)
+	}
 }
 
 // formatDuration writes "38 s" or "2 min 41 s".

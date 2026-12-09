@@ -91,5 +91,9 @@ func (m Model) viewDone() string {
 			lines = append(lines, m.wrapStyled(l, "  ", "  ", lipgloss.NewStyle())...)
 		}
 	}
+	if sum.AlertsOff {
+		blank()
+		lines = append(lines, m.wrapStyled(install.AlertsOffer, "  ", "  ", st.dim)...)
+	}
 	return strings.Join(lines, "\n")
 }
