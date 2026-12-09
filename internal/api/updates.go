@@ -33,6 +33,9 @@ type UpdatesSettings struct {
 	ModuleOn bool   // updates module active
 	Network  bool   // BASALITH_UPDATES_NETWORK
 	Hour     string // slot HH:MM, server time
+	// AutoReboot: BASALITH_UPDATES_REBOOT. Shown only: the console never
+	// changes it (sudo basalith updates auto-reboot on|off).
+	AutoReboot bool
 }
 
 // updatesAttempt: an attempt, as the console shows it (reason already
@@ -61,6 +64,7 @@ type updatesBody struct {
 	// (SettingsUnreadable): everything is false.
 	Auto               bool   `json:"auto"`
 	Network            bool   `json:"network"`
+	AutoReboot         bool   `json:"autoReboot"`
 	Hour               string `json:"hour"`
 	SettingsUnreadable bool   `json:"settingsUnreadable"`
 	// Build: the commit of a binary that is not a published version (built
@@ -93,6 +97,7 @@ func (s *server) getUpdates(w http.ResponseWriter, r *http.Request) {
 		body.SettingsUnreadable = true
 	} else {
 		body.Auto, body.Network, body.Hour = set.ModuleOn && set.Network, set.Network, set.Hour
+		body.AutoReboot = set.AutoReboot
 	}
 
 	st, err := updates.ReadState(src.Files)

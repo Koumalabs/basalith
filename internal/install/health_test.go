@@ -723,6 +723,32 @@ func TestHealth_Disk(t *testing.T) {
 	// Named item: --allow-unhealthy does not compare the rounded percentage.
 	assert.Equal(t, []string{"/var/lib"}, r.Failures)
 
+	assert.True(t, r.Blocking, "below 10% free: blocking, as before")
+	assert.Equal(t, "9% free on /var/lib (more than 10% needed)", r.Detail)
+
+	// Between 10 and 20 % free: a non-blocking note, same action.
+	fix := r.Fix
+	fx.d.FreePercent = func(string) (float64, error) { return 15, nil }
+	r = byID(t, Health(context.Background(), fx.d), "disk")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "15% free on /var/lib: the disk is filling up", r.Detail)
+	assert.Equal(t, fix, r.Fix)
+	assert.Equal(t, []string{"/var/lib"}, r.Failures)
+
+	fx.d.FreePercent = func(string) (float64, error) { return 25, nil }
+	r = byID(t, Health(context.Background(), fx.d), "disk")
+	assert.Equal(t, hostcheck.OK, r.Status)
+	assert.Equal(t, "25% free on /var/lib", r.Detail)
+
+	// Exactly 20 % free: no note; exactly 10 %: a note, not blocking.
+	fx.d.FreePercent = func(string) (float64, error) { return 20, nil }
+	assert.Equal(t, hostcheck.OK, byID(t, Health(context.Background(), fx.d), "disk").Status)
+	fx.d.FreePercent = func(string) (float64, error) { return 10, nil }
+	r = byID(t, Health(context.Background(), fx.d), "disk")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+
 	fx.d.FreePercent = func(string) (float64, error) { return 0, errors.New("statfs: permission denied") }
 	r = byID(t, Health(context.Background(), fx.d), "disk")
 	assert.Equal(t, hostcheck.Failed, r.Status)
@@ -1460,8 +1486,10 @@ func TestHealthWith_AlertThresholds(t *testing.T) {
 	fx.backup("myproject", time.Now().Add(-30*time.Hour))
 	assert.Equal(t, hostcheck.Failed, byID(t, HealthWith(context.Background(), fx.d, DoctorThresholds), "backups").Status)
 	assert.Equal(t, hostcheck.OK, byID(t, HealthWith(context.Background(), fx.d, AlertThresholds), "backups").Status)
-	assert.Equal(t, Thresholds{14 * 24 * time.Hour, 26 * time.Hour, 10}, DoctorThresholds)
-	assert.Equal(t, Thresholds{14 * 24 * time.Hour, 36 * time.Hour, 10}, AlertThresholds)
+	assert.Equal(t, Thresholds{CertMinRemaining: 14 * 24 * time.Hour, BackupMaxAge: 26 * time.Hour,
+		DiskMinFreePercent: 10, DiskWarnFreePercent: 20}, DoctorThresholds)
+	assert.Equal(t, Thresholds{CertMinRemaining: 14 * 24 * time.Hour, BackupMaxAge: 36 * time.Hour,
+		DiskMinFreePercent: 10, DiskWarnFreePercent: 20}, AlertThresholds)
 }
 
 func TestHealth_FirewallDisabledOK(t *testing.T) {

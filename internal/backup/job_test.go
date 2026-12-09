@@ -231,7 +231,9 @@ func TestJob_BackupOfSameNameUnmarks(t *testing.T) {
 	rep := j.Run(context.Background(), []string{"a"}, t0)
 	require.NoError(t, rep.PruneErr)
 	assert.NoFileExists(t, filepath.Join(j.Dir, "a", backup.DeletedMarker), "project a exists again")
-	assert.NoFileExists(t, old, "past retention, behind a newer backup")
+	// Pruning runs before the dump: the old backup is still the most recent
+	// of a live database then, and stays until the next run.
+	assert.FileExists(t, old, "kept: most recent when pruning ran, database is live")
 }
 
 func TestJob_FirstBackupClearsCreatedMarker(t *testing.T) {
@@ -240,4 +242,49 @@ func TestJob_FirstBackupClearsCreatedMarker(t *testing.T) {
 	rep := j.Run(context.Background(), []string{"a"}, t0)
 	require.NoError(t, rep.DumpErr)
 	assert.NoFileExists(t, filepath.Join(j.Dir, "a", backup.CreatedMarker), "the first backup is done")
+}
+
+func TestRun_PrunesBeforeDumping(t *testing.T) {
+	j, _ := newJob(t, systemtest.New(t).On(dumpPrefix+"a", system.Result{}, errors.New("boom")))
+	day := 24 * time.Hour
+	old := seed(t, j.Dir, "a", t0.Add(-30*day))
+	recent := seed(t, j.Dir, "a", t0.Add(-day))
+	rep := j.Run(context.Background(), []string{"a"}, t0)
+	require.Error(t, rep.DumpErr)
+	assert.NoFileExists(t, old)
+	assert.FileExists(t, recent)
+	assert.Equal(t, []string{old}, rep.Pruned)
+}
+
+// orderRunner checks, when pg_dump is called, whether the expired file is gone.
+type orderRunner struct {
+	expired    string
+	goneAtDump bool
+	sawDump    bool
+}
+
+func (o *orderRunner) Run(_ context.Context, c system.Cmd) (system.Result, error) {
+	for _, a := range c.Args {
+		if a == "pg_dump" {
+			o.sawDump = true
+			_, err := os.Stat(o.expired)
+			o.goneAtDump = errors.Is(err, os.ErrNotExist)
+		}
+	}
+	if c.Stdout != nil {
+		_, _ = c.Stdout.Write([]byte("PGDMP-a"))
+	}
+	return system.Result{}, nil
+}
+
+func TestRun_PruneOrder(t *testing.T) {
+	o := &orderRunner{}
+	j, _ := newJob(t, o)
+	day := 24 * time.Hour
+	o.expired = seed(t, j.Dir, "a", t0.Add(-30*day))
+	seed(t, j.Dir, "a", t0.Add(-day))
+	rep := j.Run(context.Background(), []string{"a"}, t0)
+	require.NoError(t, rep.DumpErr)
+	require.True(t, o.sawDump)
+	assert.True(t, o.goneAtDump, "the expired backup must be pruned before pg_dump runs")
 }

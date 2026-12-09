@@ -55,6 +55,13 @@ describe("fixCommands", () => {
     ]);
   });
 
+  it("sudo reboot is complete on its own, and comes first", () => {
+    expect(fixCommands("Restart the server when you can (requested by libc6): sudo reboot. Automatic restart is off; to allow it: sudo basalith updates auto-reboot on.")).toEqual([
+      "sudo reboot",
+      "sudo basalith updates auto-reboot on",
+    ]);
+  });
+
   it("what is not a complete command stays text", () => {
     expect(fixCommands("Delete what is not a folder of root (sudo rm), then restart it.")).toEqual([]);
     expect(fixCommands("Free port 80 (sudo basalith module disable certificate --cert … --key …).")).toEqual([]);

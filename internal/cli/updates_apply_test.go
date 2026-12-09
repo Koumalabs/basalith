@@ -133,8 +133,9 @@ func (m *updatesMachine) deps() Deps {
 			return updates.ApplyDeps{
 				Files: m.files, Runner: dpkgOK{}, Now: func() time.Time { return m.now }, Hour: "04:00",
 				ModuleOn: true, Network: true, Installed: m.installed(), BackupsOn: m.backupsOn,
-				Uptime: func() (time.Duration, error) { return updates.ReadUptime(m.files) },
-				Reboot: func(context.Context) error { m.reboots++; return nil },
+				Uptime:     func() (time.Duration, error) { return updates.ReadUptime(m.files) },
+				Reboot:     func(context.Context) error { m.reboots++; return nil },
+				AutoReboot: func() (bool, error) { return true, nil },
 			}, func() {}, nil
 		},
 		Upgrade: func() (upgrade.Deps, func(), error) {

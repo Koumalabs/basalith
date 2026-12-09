@@ -69,7 +69,7 @@ export function parseUpdates(x: unknown): UpdatesResponse | null {
   }
   return {
     state, attempts, attemptsUnreadable: x.attemptsUnreadable === true,
-    auto: x.auto, network: x.network === true, hour: x.hour, settingsUnreadable: x.settingsUnreadable === true,
+    auto: x.auto, network: x.network === true, autoReboot: x.autoReboot === true, hour: x.hour, settingsUnreadable: x.settingsUnreadable === true,
     ...(typeof x.build === "string" && DEV_BUILD.test(x.build) ? { build: x.build } : {}),
   };
 }
@@ -143,13 +143,15 @@ export function bannerWarnings(r: UpdatesResponse, now: Date): Warning[] {
   const rb = s.reboot;
   if (rb.required && valid(rb.since) && now.getTime() - Date.parse(rb.since) > REBOOT_WARN_MS) {
     const refused = r.attempts.find((a) => a.rebootRefused && Date.parse(a.at) >= Date.parse(rb.since!));
-    if (!r.auto || refused) {
+    if (!r.auto || !r.autoReboot || refused) {
       out.push({
         key: "restart",
-        title: `Server reboot pending since ${dayLabel(rb.since, now)}`,
+        title: `Server restart pending since ${dayLabel(rb.since, now)}`,
         text: refused
-          ? `The automatic reboot did not happen${refused.reason ? `: ${refused.reason}` : ""}. Reboot the server yourself:`
-          : "Automatic updates are turned off. Reboot the server yourself:",
+          ? `The automatic restart did not happen${refused.reason ? `: ${refused.reason}` : ""}. Restart the server yourself:`
+          : r.auto
+            ? "Automatic restart is turned off. Restart the server yourself:"
+            : "Automatic updates are turned off. Restart the server yourself:",
         cmd: REBOOT_CMD,
       });
     }

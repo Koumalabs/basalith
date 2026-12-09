@@ -902,6 +902,17 @@ func TestUpgrade_UnhealthyRefusesBeforeAnything(t *testing.T) {
 	assert.Equal(t, "<absent>", e.get(StatePath))
 }
 
+// The disk filling up (80 % used) is a note: it neither refuses the
+// update nor makes it roll back.
+func TestUpgrade_DiskNoteDoesNotBlock(t *testing.T) {
+	e := newEnv(t)
+	note := hostcheck.Result{ID: "disk", Title: "Disk", Detail: "15% free on /var/lib: the disk is filling up", Status: hostcheck.Failed}
+	e.health = []hostcheck.Result{{ID: "containers", Status: hostcheck.OK}, note}
+	e.applyHealth = func() []hostcheck.Result { return []hostcheck.Result{{ID: "containers", Status: hostcheck.OK}, note} }
+	require.NoError(t, e.run(Options{}))
+	assert.Equal(t, newBin, e.get(BinaryPath))
+}
+
 // Health is checked before the backup (step 2).
 func TestUpgrade_HealthCheckedBeforeBackup(t *testing.T) {
 	e := newEnv(t)

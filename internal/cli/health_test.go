@@ -197,6 +197,16 @@ func TestDoctor_ExitCode(t *testing.T) {
 		assert.Contains(t, r.out, "→ Add a domain")
 		assert.Contains(t, r.out, "1 non-blocking note(s)")
 	})
+	t.Run("disk filling up: a note (⚠), exit 0", func(t *testing.T) {
+		res := append(greenResults(), hostcheck.Result{ID: "disk", Title: "Disk", Status: hostcheck.Failed,
+			Detail: "15% free on /var/lib: the disk is filling up", Fix: "Free up space"})
+		r := runHealthCmd(t, "doctor", &fakeHealth{results: res}, true, "alpha")
+		assert.Equal(t, 0, r.code)
+		assert.Contains(t, r.out, "  ⚠ Disk")
+		assert.NotContains(t, r.out, "✗")
+		assert.Contains(t, r.out, "→ Free up space")
+		assert.Contains(t, r.out, "1 non-blocking note(s)")
+	})
 	t.Run("without root", func(t *testing.T) {
 		r := runHealthCmd(t, "doctor", &fakeHealth{}, false)
 		assert.Equal(t, 1, r.code)

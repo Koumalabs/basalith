@@ -219,3 +219,31 @@ func TestReadUpdatesAlerts_AttemptsErrorIsMarked(t *testing.T) {
 	assert.Empty(t, as)
 	assert.False(t, s.CheckedAt.IsZero())
 }
+
+// The automatic restart follows BASALITH_UPDATES_REBOOT, read again on each
+// call; off when absent, and off (with an error) when the file is unreadable.
+func TestUpdatesApplyDeps_AutoReboot(t *testing.T) {
+	root := t.TempDir()
+	f := system.Files{Root: root}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "/etc/basalith"), 0o755))
+	write := func(conf string) {
+		require.NoError(t, os.WriteFile(filepath.Join(root, config.DefaultFile), []byte(conf), 0o600))
+	}
+	write("BASALITH_PUBLIC_HOST=db.exemple.com\n")
+	d, err := updatesApplyDeps(f, systemtest.New(t))
+	require.NoError(t, err)
+	require.NotNil(t, d.AutoReboot)
+	on, err := d.AutoReboot()
+	require.NoError(t, err)
+	assert.False(t, on, "absent means off")
+
+	write("BASALITH_PUBLIC_HOST=db.exemple.com\nBASALITH_UPDATES_REBOOT=on\n")
+	on, err = d.AutoReboot()
+	require.NoError(t, err)
+	assert.True(t, on)
+
+	write("BASALITH_PUBLIC_HOST=db.exemple.com\nBASALITH_UPDATES_REBOOT=yes\n")
+	on, err = d.AutoReboot()
+	assert.Error(t, err)
+	assert.False(t, on, "a typo never restarts")
+}

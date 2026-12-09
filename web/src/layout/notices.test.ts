@@ -19,8 +19,8 @@ function state(over: Partial<UpdatesState> = {}): UpdatesState {
 const security = {
   basalith: { status: "warning" as const, installed: "v1.4.1", latest: "v1.4.3", securitySince: "v1.4.2", postgres: "18.7", pgbouncer: "1.24.1", summary: "", security: true },
 };
-const resp = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true): UpdatesResponse => ({
-  state: s, attempts, auto, network: true, hour: "04:00",
+const resp = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true, autoReboot = true): UpdatesResponse => ({
+  state: s, attempts, auto, network: true, autoReboot, hour: "04:00",
 });
 const installed: UpdateAttempt = { at: local(15, 4), version: "v1.4.1", result: "installed", downtimeSeconds: 12 };
 
@@ -30,8 +30,32 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("buildNotices", () => {
+  it("disk 90% or more: a notice that backups stop, before the update notices", () => {
+    const n = buildNotices(resp(state({ ...security }), [], false), true, NOW, 90.4);
+    expect(n.map((x) => x.kind)).toEqual(["disk", "security", "backups"]);
+    expect(n[0]).toEqual({
+      key: "disk", kind: "disk", title: "Disk almost full", to: "/server", actionable: true,
+      text: "90% of the disk is used. Backups stop when less than 10% is free. Free up space or grow the disk.",
+    });
+  });
+
+  it("disk from 80% to 89%: a lighter notice", () => {
+    const n = buildNotices(null, false, NOW, 84);
+    expect(n).toEqual([{
+      key: "disk", kind: "disk", title: "Disk filling up", to: "/server", actionable: true,
+      text: "84% of the disk is used. Free up space or grow the disk before it fills up.",
+    }]);
+    expect(buildNotices(null, false, NOW, 79.6)[0].text).toContain("80%");
+    expect(buildNotices(null, false, NOW, 89.4)[0].title).toBe("Disk filling up");
+  });
+
+  it("below 80% or unknown: no disk notice", () => {
+    expect(buildNotices(null, false, NOW, 79.4)).toEqual([]);
+    expect(buildNotices(null, false, NOW, null)).toEqual([]);
+  });
+
   it("nothing to read, backups on: no notice", () => {
-    expect(buildNotices(null, false, NOW)).toEqual([]);
+    expect(buildNotices(null, false, NOW, null)).toEqual([]);
   });
 
   it("the notices to act on, in the order security, restart, Ubuntu, backups", () => {
@@ -40,7 +64,7 @@ describe("buildNotices", () => {
       reboot: { required: true, since: local(15, 6) },
       ubuntu: { status: "warning", unattended: true, securityPending: 3, pendingSince: local(14, 6) },
     });
-    const n = buildNotices(resp(s, [], false), true, NOW);
+    const n = buildNotices(resp(s, [], false), true, NOW, null);
     expect(n.map((x) => x.kind)).toEqual(["security", "restart", "ubuntu", "backups"]);
     expect(n.every((x) => x.actionable)).toBe(true);
     expect(n[0].title).toBe("Security update: Basalith v1.4.3 (Postgres 18.7)");
@@ -49,7 +73,7 @@ describe("buildNotices", () => {
   });
 
   it("disabled backups alone", () => {
-    expect(buildNotices(null, true, NOW)).toEqual([
+    expect(buildNotices(null, true, NOW, null)).toEqual([
       expect.objectContaining({
         kind: "backups", actionable: true, title: "Backups are off",
         text: "Basalith is not backing up your databases. Turn backups back on:",
@@ -59,18 +83,18 @@ describe("buildNotices", () => {
   });
 
   it("installed update held by PgBouncer: the requests waited", () => {
-    const n = buildNotices(resp(state(), [{ ...installed, held: true }]), true, NOW);
+    const n = buildNotices(resp(state(), [{ ...installed, held: true }]), true, NOW, null);
     expect(n[1].title).toBe("Security update installed on Nov 15 at 04:00 (requests waited 12 s).");
   });
 
   it("installed update: last, not to act on, dismissable", () => {
-    const n = buildNotices(resp(state(), [installed]), true, NOW);
+    const n = buildNotices(resp(state(), [installed]), true, NOW, null);
     expect(n.map((x) => x.kind)).toEqual(["backups", "installed"]);
     expect(n[1]).toEqual(expect.objectContaining({ actionable: false, version: "v1.4.1", to: "/server/updates" }));
     expect(n[1].title).toBe("Security update installed on Nov 15 at 04:00 (downtime: 12 s).");
     dismissInfo("v1.4.1");
     expect(infoDismissed("v1.4.1")).toBe(true);
-    expect(buildNotices(resp(state(), [installed]), true, NOW).map((x) => x.kind)).toEqual(["backups"]);
+    expect(buildNotices(resp(state(), [installed]), true, NOW, null).map((x) => x.kind)).toEqual(["backups"]);
   });
 });
 
@@ -92,15 +116,15 @@ describe("storage unavailable", () => {
     expect(securityHiddenToday(NOW)).toBe(false);
     expect(() => dismissInfo("v1.4.1")).not.toThrow();
     expect(infoDismissed("v1.4.1")).toBe(false);
-    expect(buildNotices(resp(state(), [installed]), false, NOW).map((x) => x.kind)).toEqual(["installed"]);
+    expect(buildNotices(resp(state(), [installed]), false, NOW, null).map((x) => x.kind)).toEqual(["installed"]);
   });
 });
 
 // The update rules, taken from the old UpdateBanner.test.tsx:
 // they were only tested through the banner.
 describe("update notice rules", () => {
-  const kinds = (r: UpdatesResponse) => buildNotices(r, false, NOW).map((n) => n.kind);
-  const first = (r: UpdatesResponse) => buildNotices(r, false, NOW)[0];
+  const kinds = (r: UpdatesResponse) => buildNotices(r, false, NOW, null).map((n) => n.kind);
+  const first = (r: UpdatesResponse) => buildNotices(r, false, NOW, null)[0];
   const sec = (st: Partial<UpdatesState["basalith"]> = {}) => ({ basalith: { ...security.basalith, ...st } });
   const TITLE = "Security update: Basalith v1.4.3 (Postgres 18.7)";
 
@@ -133,8 +157,8 @@ describe("update notice rules", () => {
 
   it("reboot pending for over 24 h, automatic off", () => {
     const n = first(resp(state({ reboot: { required: true, since: local(14, 6), packages: ["libc6"] } }), [], false));
-    expect(n.title).toBe("Server reboot pending since Nov 14");
-    expect(n.text).toBe("Automatic updates are turned off. Reboot the server yourself:");
+    expect(n.title).toBe("Server restart pending since Nov 14");
+    expect(n.text).toBe("Automatic updates are turned off. Restart the server yourself:");
     expect(n.cmd).toBe("sudo reboot");
   });
 
@@ -142,7 +166,16 @@ describe("update notice rules", () => {
     expect(kinds(resp(state({ reboot: { required: true, since: local(14, 6) } })))).toEqual([]);
     const n = first(resp(state({ reboot: { required: true, since: local(14, 6) } }),
       [{ at: local(16, 4), result: "blocked", reason: "the restart did not help: libc6", rebootRefused: true }]));
-    expect(n.text).toBe("The automatic reboot did not happen: the restart did not help: libc6. Reboot the server yourself:");
+    expect(n.text).toBe("The automatic restart did not happen: the restart did not help: libc6. Restart the server yourself:");
+  });
+
+  it("reboot pending, module on, automatic restart off: warns after the delay only", () => {
+    const n = first(resp(state({ reboot: { required: true, since: local(14, 6) } }), [], true, false));
+    expect(n.kind).toBe("restart");
+    expect(n.title).toBe("Server restart pending since Nov 14");
+    expect(n.text).toBe("Automatic restart is turned off. Restart the server yourself:");
+    expect(n.cmd).toBe("sudo reboot");
+    expect(kinds(resp(state({ reboot: { required: true, since: local(16, 12) } }), [], true, false))).toEqual([]);
   });
 
   it("reboot pending for 28 h reported, under 24 h nothing", () => {
@@ -155,7 +188,7 @@ describe("update notice rules", () => {
       { at: local(17, 4, 1), result: "blocked", reason: "postponed: the Basalith update did not complete tonight (sudo basalith status); restart by hand after you have looked (sudo reboot)", rebootRefused: true },
       { at: local(17, 4), version: "v1.4.3", result: "blocked", reason: "doctor failing" },
     ]));
-    expect(n.text).toBe("The automatic reboot did not happen: postponed: the Basalith update did not complete tonight (sudo basalith status); restart by hand after you have looked (sudo reboot). Reboot the server yourself:");
+    expect(n.text).toBe("The automatic restart did not happen: postponed: the Basalith update did not complete tonight (sudo basalith status); restart by hand after you have looked (sudo reboot). Restart the server yourself:");
   });
 
   it("blocked Ubuntu fixes", () => {

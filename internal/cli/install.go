@@ -57,6 +57,7 @@ type installFlags struct {
 	without, with                         []string
 	certFile, keyFile, extraPorts         string
 	tailscale, noTS, yes                  bool
+	autoReboot, noAutoReboot              bool
 	acmeDir, acmeCA                       string
 }
 
@@ -75,6 +76,9 @@ func newInstallCommand(deps Deps) *cobra.Command {
 			}
 			if fl.tailscale && fl.noTS {
 				return &ExitError{Code: 1, Msg: "Choose --tailscale or --no-tailscale, not both."}
+			}
+			if fl.autoReboot && fl.noAutoReboot {
+				return &ExitError{Code: 1, Msg: "Choose --auto-reboot or --no-auto-reboot, not both."}
 			}
 			if err := runLockedInstall(cmd, deps, fl); err != nil {
 				return err
@@ -100,6 +104,8 @@ func newInstallCommand(deps Deps) *cobra.Command {
 	f.StringVar(&fl.extraPorts, "open-ports", "", "ports to open in addition in the firewall, separated by commas (e.g. 443,8080)")
 	f.BoolVar(&fl.tailscale, "tailscale", false, "also make the console reachable over Tailscale")
 	f.BoolVar(&fl.noTS, "no-tailscale", false, "console on 127.0.0.1 only, even if Tailscale is there")
+	f.BoolVar(&fl.autoReboot, "auto-reboot", false, "let the updates module restart the server at night when Ubuntu asks for it")
+	f.BoolVar(&fl.noAutoReboot, "no-auto-reboot", false, "never restart the server by itself: Basalith tells you when Ubuntu asks for it (default on a new install)")
 	f.BoolVar(&fl.yes, "yes", false, "no interface: text mode, password read from the first line of the standard input")
 	f.StringVar(&fl.acmeDir, "acme-directory", "", "ACME directory (tests)")
 	f.StringVar(&fl.acmeCA, "acme-ca-cert", "", "ACME authority certificate (tests)")
@@ -131,6 +137,21 @@ func runLockedInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 		return nil
 	}
 	return runTextInstall(cmd, deps, fl)
+}
+
+// autoRebootChoice keeps the difference between --auto-reboot,
+// --no-auto-reboot and no option (nil: the value of basalith.conf, off on a
+// new install; the interface asks the question).
+func (fl installFlags) autoRebootChoice() *bool {
+	switch {
+	case fl.autoReboot:
+		v := true
+		return &v
+	case fl.noAutoReboot:
+		v := false
+		return &v
+	}
+	return nil
 }
 
 // tailscaleChoice keeps the difference between --tailscale, --no-tailscale and
@@ -184,6 +205,7 @@ func (fl installFlags) inputs(cmd *cobra.Command) (install.Inputs, error) {
 		PoolerPort: fl.poolerPort, PostgresPort: fl.postgresPort, ConsolePort: fl.consolePort,
 		CertFile: strings.TrimSpace(fl.certFile), KeyFile: strings.TrimSpace(fl.keyFile),
 		UseTailscale: fl.tailscale, ACMEDirectory: fl.acmeDir,
+		AutoReboot: fl.autoRebootChoice(),
 	}
 	if in.Domain != "" && in.IP != "" {
 		return in, &ExitError{Code: 1, Msg: "Give --domain or --ip, not both"}
@@ -478,9 +500,9 @@ func checkSymbol(s hostcheck.Status) string {
 
 func printCheck(w io.Writer, r hostcheck.Result) {
 	sym := checkSymbol(r.Status)
-	// No domain (IP mode) is a reminder, never a failure. Only this note:
-	// the other non-blocking ones keep their symbol.
-	if r.ID == "domain" && r.Status == hostcheck.Failed && !r.Blocking {
+	// No domain (IP mode) and a disk filling up are reminders, never
+	// failures. Only these notes: the other non-blocking ones keep their symbol.
+	if (r.ID == "domain" || r.ID == "disk") && r.Status == hostcheck.Failed && !r.Blocking {
 		sym = "⚠"
 	}
 	fmt.Fprintf(w, "  %s %-17s %s\n", sym, r.Title, r.Detail)
@@ -559,6 +581,9 @@ func printSummary(w io.Writer, s install.Summary) {
 		fmt.Fprintf(w, "\nAdministrator account  %s\n", account)
 	}
 	fmt.Fprintf(w, "Logs                   %s\n", s.LogDir)
+	if s.AutoReboot != "" {
+		fmt.Fprintf(w, "Automatic restart      %s\n", s.AutoReboot)
+	}
 	if s.CertFingerprint != "" {
 		fmt.Fprintf(w, "Certificate: self-signed, fingerprint %s\n", s.CertFingerprint)
 	}
@@ -573,6 +598,10 @@ func printSummary(w io.Writer, s install.Summary) {
 		for _, l := range install.ProvidedCertLines() {
 			fmt.Fprintln(w, l)
 		}
+	}
+	if s.AlertsOff {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, install.AlertsOffer)
 	}
 }
 

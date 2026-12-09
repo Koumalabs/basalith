@@ -526,3 +526,51 @@ func TestPlan_Property_AppearAndResolve(t *testing.T) {
 		}
 	}
 }
+
+func diskStage(stage string) Problem {
+	p := Problem{Key: "disk", Title: "Disk", Detail: "15% free on /var/lib: the disk is filling up",
+		Fix: "Free some space.", Stage: stage}
+	if stage == StageDiskFull {
+		p.Detail, p.Repeat = "8% free on /var/lib (more than 10% needed)", RemindEvery
+	}
+	return p
+}
+
+// 80 % -> 90 % -> 80 % -> below 80 %: one message at 80, a new one at
+// 90, reminders while at 90, none back at 80, resolved below 80.
+func TestPlan_DiskLevels(t *testing.T) {
+	st, msgs := check(State{}, []Problem{diskStage(StageDiskFilling)}, twoChannels, t0)
+	assert.Equal(t, []string{"telegram:problem", "discord:problem"}, kinds(msgs))
+	assert.Contains(t, msgs[0].Text, "filling up")
+
+	at := t0.Add(25 * time.Hour)
+	st, msgs = check(st, []Problem{diskStage(StageDiskFilling)}, twoChannels, at)
+	assert.Empty(t, msgs, "80 %: never reminded")
+
+	at = at.Add(time.Hour)
+	st, msgs = check(st, []Problem{diskStage(StageDiskFull)}, twoChannels, at)
+	assert.Equal(t, []string{"telegram:problem", "discord:problem"}, kinds(msgs), "80 -> 90: a new problem")
+	assert.Contains(t, msgs[0].Text, "more than 10% needed")
+
+	at = at.Add(time.Hour)
+	st, msgs = check(st, []Problem{diskStage(StageDiskFull)}, twoChannels, at)
+	assert.Empty(t, msgs)
+
+	at = at.Add(24 * time.Hour)
+	st, msgs = check(st, []Problem{diskStage(StageDiskFull)}, twoChannels, at)
+	assert.Equal(t, []string{"telegram:reminder", "discord:reminder"}, kinds(msgs), "90 %: reminded daily")
+
+	for i := 1; i <= 30; i++ { // back to 80 %, for more than a day
+		st, msgs = check(st, []Problem{diskStage(StageDiskFilling)}, twoChannels, at.Add(time.Duration(i)*time.Hour))
+		assert.Empty(t, msgs, "back to 80 %%: nothing (hour %d)", i)
+	}
+	at = at.Add(30 * time.Hour)
+	assert.Equal(t, t0, st.Entries["disk"].Since, "same episode from the start")
+
+	var all []Message
+	for i := 1; i <= ResolveAfter; i++ {
+		st, msgs = check(st, nil, twoChannels, at.Add(time.Duration(i)*5*time.Minute))
+		all = append(all, msgs...)
+	}
+	assert.Equal(t, []string{"telegram:resolved", "discord:resolved"}, kinds(all), "below 80 %: resolved")
+}

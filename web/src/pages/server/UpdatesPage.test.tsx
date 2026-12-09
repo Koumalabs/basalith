@@ -40,7 +40,7 @@ describe("UpdatesPage", () => {
     }));
     const { container } = render(<MemoryRouter><UpdatesPage /></MemoryRouter>);
     const card = screen.getByRole("region", { name: "Updates" });
-    await vi.waitFor(() => expect(card.querySelectorAll("[data-upd-row]")).toHaveLength(4));
+    await vi.waitFor(() => expect(card.querySelectorAll("[data-upd-row]")).toHaveLength(5));
     // The page, the card of its section: no more border or shadow than the card.
     const page = card.parentElement!;
     expect(traits(page)).toEqual([]);

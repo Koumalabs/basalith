@@ -73,6 +73,9 @@ func (m Model) viewDone() string {
 		logDir = install.LogDir
 	}
 	lines = append(lines, padTo("  "+st.bold.Render("Logs"), labelColumn)+logDir)
+	if sum.AutoReboot != "" {
+		lines = append(lines, wrap(sum.AutoReboot, m.width, padTo("  "+st.bold.Render("Automatic restart"), labelColumn), strings.Repeat(" ", labelColumn))...)
+	}
 	if sum.CertFingerprint != "" {
 		lines = append(lines, m.wrapStyled("Certificate: self-signed, fingerprint "+sum.CertFingerprint, "  ", "  ", lipgloss.NewStyle())...)
 	}
@@ -87,6 +90,10 @@ func (m Model) viewDone() string {
 		for _, l := range install.ProvidedCertLines() {
 			lines = append(lines, m.wrapStyled(l, "  ", "  ", lipgloss.NewStyle())...)
 		}
+	}
+	if sum.AlertsOff {
+		blank()
+		lines = append(lines, m.wrapStyled(install.AlertsOffer, "  ", "  ", st.dim)...)
 	}
 	return strings.Join(lines, "\n")
 }

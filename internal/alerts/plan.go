@@ -43,13 +43,19 @@ const (
 	StageUnreadable = "unreadable"
 )
 
+// Disk stages: 80 % used is said once, 90 % again (and reminded).
+const (
+	StageDiskFilling = "disk-80"
+	StageDiskFull    = "disk-90"
+)
+
 // stageRank ranks the stages: moving to a more serious stage sends a
 // "problem" again. An unknown stage (or none) is 0.
 func stageRank(s string) int {
 	switch s {
-	case Stage14Days:
+	case Stage14Days, StageDiskFilling:
 		return 1
-	case Stage3Days:
+	case Stage3Days, StageDiskFull:
 		return 2
 	case StageExpired:
 		return 3

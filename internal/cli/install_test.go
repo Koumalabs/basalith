@@ -696,3 +696,79 @@ func TestInstall_WithOnlyOptIn(t *testing.T) {
 		assert.Nil(t, f.gotRun, m)
 	}
 }
+
+func TestInstall_AutoRebootFlags(t *testing.T) {
+	base := []string{"--domain", "db.example.com", "--email", "you@example.com", "--yes"}
+
+	t.Run("both flags", func(t *testing.T) {
+		f := &fakeInstall{checks: okChecks()}
+		r := runInstall(t, f, "solid-password\n", true, append(base, "--auto-reboot", "--no-auto-reboot")...)
+		assert.Equal(t, 1, r.code)
+		assert.Contains(t, r.err, "Choose --auto-reboot or --no-auto-reboot, not both.")
+		assert.Nil(t, f.gotChk)
+	})
+
+	for _, c := range []struct {
+		args []string
+		want *bool
+	}{
+		// --yes: no question, nil keeps the file value (off on a new install).
+		{nil, nil},
+		{[]string{"--auto-reboot"}, boolPtr(true)},
+		{[]string{"--no-auto-reboot"}, boolPtr(false)},
+	} {
+		f := &fakeInstall{checks: okChecks(), runEvs: allSteps()}
+		r := runInstall(t, f, "solid-password\n", true, append(base, c.args...)...)
+		require.Equal(t, 0, r.code, r.out+r.err)
+		require.NotNil(t, f.gotRun)
+		assert.Equal(t, c.want, f.gotRun.AutoReboot, c.args)
+		assert.NotContains(t, r.out, "Restart the server by itself", c.args)
+	}
+}
+
+func TestInstall_AutoRebootReachesTUI(t *testing.T) {
+	old := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { stdinIsTerminal = old })
+
+	for _, c := range []struct {
+		args []string
+		want *bool
+	}{
+		{nil, nil},
+		{[]string{"--auto-reboot"}, boolPtr(true)},
+		{[]string{"--no-auto-reboot"}, boolPtr(false)},
+	} {
+		var defaults install.Inputs
+		cmd := NewRootCommand(Deps{Out: io.Discard, Err: io.Discard, In: strings.NewReader(""),
+			IsRoot: func() bool { return true },
+			InstallTUI: func(_ context.Context, in install.Inputs, _ *bool) error {
+				defaults = in
+				return nil
+			}})
+		cmd.SetArgs(append([]string{"install", "--domain", "db.example.com"}, c.args...))
+		require.Equal(t, 0, Run(context.Background(), cmd), c.args)
+		assert.Equal(t, c.want, defaults.AutoReboot, c.args)
+	}
+}
+
+func TestPrintSummary_AutoReboot(t *testing.T) {
+	var out bytes.Buffer
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir, AutoReboot: install.AutoRebootOff})
+	assert.Contains(t, out.String(), "Automatic restart      off · Basalith tells you when Ubuntu asks for one\n")
+	out.Reset()
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir, AutoReboot: install.AutoRebootOn})
+	assert.Contains(t, out.String(), "Automatic restart      on · at night, after the security updates\n")
+	out.Reset()
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir})
+	assert.NotContains(t, out.String(), "Automatic restart")
+}
+
+func TestPrintSummary_AlertsOffer(t *testing.T) {
+	var out bytes.Buffer
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir, AlertsOff: true, ProvidedCert: true})
+	assert.True(t, strings.HasSuffix(out.String(), "\n"+install.AlertsOffer+"\n"), "the offer is the last line")
+	out.Reset()
+	printSummary(&out, install.Summary{ConsoleOff: true, LogDir: install.LogDir})
+	assert.NotContains(t, out.String(), install.AlertsOffer)
+}

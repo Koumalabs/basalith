@@ -69,6 +69,9 @@ type config struct {
 	// otherwise yes.
 	tsDefault bool
 	tsIP      string
+	// askReboot: the automatic restart question is asked (new install,
+	// no option), once the updates module is checked.
+	askReboot bool
 	// publicIP is the address displayed in the DNS instruction.
 	publicIP string
 	// detectedIP prefills the IP field (install.Installer.DetectedIP:
@@ -408,6 +411,9 @@ func prepareConfig(ctx context.Context, inst *install.Installer, defaults instal
 		cfg.tsDefault = done == 0 || saved.UseTailscale
 	}
 	cfg.done = done
+	// Automatic restarts: asked on a new install without an option; a
+	// re-install keeps the value of basalith.conf.
+	cfg.askReboot = in.AutoReboot == nil && done == 0
 	cfg.modules = startModules(inst, &in)
 	cfg.defaults = in
 	cfg.ramGo, _ = inst.RAMGo()

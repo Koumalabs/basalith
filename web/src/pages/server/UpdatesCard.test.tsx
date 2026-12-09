@@ -30,8 +30,8 @@ function mockFetch() {
   vi.stubGlobal("fetch", f);
   return f;
 }
-const respond = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true, network = true) => {
-  body = { state: s, attempts, auto, network, hour: "04:00" };
+const respond = (s: UpdatesState | null, attempts: UpdateAttempt[] = [], auto = true, network = true, autoReboot = false) => {
+  body = { state: s, attempts, auto, network, autoReboot, hour: "04:00" };
   mockFetch();
 };
 const renderCard = () => render(<MemoryRouter><UpdatesCard /></MemoryRouter>);
@@ -110,8 +110,8 @@ describe("UpdatesCard", () => {
     const c = await card();
     expect(row(c, "Postgres")).toHaveTextContent("needs attention");
     expect(row(c, "Postgres")).toHaveTextContent("Postgres 18.7 is out");
-    expect(row(c, "Reboot")).toHaveTextContent("requested since Nov 14");
-    expect(row(c, "Reboot")).toHaveTextContent("libc6, linux-image-6.8.0-50-generic");
+    expect(row(c, "Restart")).toHaveTextContent("requested since Nov 14");
+    expect(row(c, "Restart")).toHaveTextContent("libc6, linux-image-6.8.0-50-generic");
     expect(row(c, "Ubuntu fixes")).toHaveTextContent("3 Ubuntu security fixes pending since Nov 12");
   });
 
@@ -119,11 +119,11 @@ describe("UpdatesCard", () => {
   it("reboot requested 28 h ago: needs attention; 22 h ago: information", async () => {
     respond(state({ reboot: { required: true, since: local(16, 6) } }));
     const { unmount } = renderCard();
-    expect(row(await card(), "Reboot").querySelector("svg")).toHaveAttribute("data-tone", "warn");
+    expect(row(await card(), "Restart").querySelector("svg")).toHaveAttribute("data-tone", "warn");
     unmount();
     respond(state({ reboot: { required: true, since: local(16, 12) } }));
     renderCard();
-    expect(row(await card(), "Reboot").querySelector("svg")).toHaveAttribute("data-tone", "info");
+    expect(row(await card(), "Restart").querySelector("svg")).toHaveAttribute("data-tone", "info");
   });
 
   it("all good: each row says so", async () => {
@@ -131,7 +131,7 @@ describe("UpdatesCard", () => {
     renderCard();
     const c = await card();
     expect(row(c, "Postgres")).toHaveTextContent("up to date");
-    expect(row(c, "Reboot")).toHaveTextContent("none requested");
+    expect(row(c, "Restart")).toHaveTextContent("none requested");
     expect(row(c, "Ubuntu fixes")).toHaveTextContent("installed on their own");
     expect(within(c).queryByText("sudo basalith upgrade")).toBeNull();
   });
@@ -193,6 +193,56 @@ describe("UpdatesCard", () => {
     expect(within(c).getByText("sudo basalith upgrade", { selector: "code" })).toBeInTheDocument();
   });
 
+  it.each<[boolean, string, string]>([
+    [false, "Off", "sudo basalith updates auto-reboot on"],
+    [true, "On", "sudo basalith updates auto-reboot off"],
+  ])("automatic restart %s: shows %s and the command to copy, no control", async (on, status, cmd) => {
+    respond(state(), [], true, true, on);
+    renderCard();
+    const c = await card();
+    const r = row(c, "Automatic restart");
+    expect(r).toHaveTextContent(status);
+    expect(within(c).getByText(cmd, { selector: "code" })).toBeInTheDocument();
+    expect(within(c).queryByRole("switch")).toBeNull();
+    expect(within(c).queryByRole("checkbox")).toBeNull();
+    expect(c.querySelectorAll("input, select")).toHaveLength(0);
+  });
+
+  it("automatic restart on, automatic updates on: says when it restarts", async () => {
+    respond(state(), [], true, true, true);
+    renderCard();
+    const r = row(await card(), "Automatic restart");
+    expect(r).toHaveTextContent("On");
+    expect(r).toHaveTextContent("Basalith restarts the server at night when Ubuntu asks for it.");
+  });
+
+  it.each<[boolean, boolean]>([
+    [false, true],
+    [false, false],
+  ])("automatic restart on, but automatic updates off (auto %s, network %s): nothing restarts", async (auto, network) => {
+    respond(state(), [], auto, network, true);
+    renderCard();
+    const r = row(await card(), "Automatic restart");
+    expect(r).toHaveTextContent("On");
+    expect(r).toHaveTextContent("Allowed, but automatic updates are off: nothing restarts the server.");
+    expect(r).not.toHaveTextContent("Basalith restarts the server");
+  });
+
+  it("automatic restart shown even before the first check", async () => {
+    respond(null);
+    renderCard();
+    expect(row(await card(), "Automatic restart")).toHaveTextContent("Off");
+  });
+
+  it("settings unreadable: no claim about the automatic restart", async () => {
+    body = { state: state(), attempts: [], auto: false, network: false, autoReboot: false, hour: "", settingsUnreadable: true };
+    mockFetch();
+    renderCard();
+    const r = row(await card(), "Automatic restart");
+    expect(r).toHaveTextContent("unknown");
+    expect(within(await card()).queryByText(/auto-reboot/, { selector: "code" })).toBeNull();
+  });
+
   it("normal version: the command to install it", async () => {
     respond(state(basalith({ latest: "v1.5.0" })));
     renderCard();
@@ -219,7 +269,7 @@ describe("UpdatesCard", () => {
     expect(items[1]).toHaveTextContent("failed");
     expect(items[1]).toHaveTextContent("reason 1");
     expect(items[2]).toHaveTextContent("blocked");
-    expect(items[3]).toHaveTextContent("reboot started");
+    expect(items[3]).toHaveTextContent("restart started");
     expect(items[4]).toHaveTextContent("install it yourself");
     expect(c).not.toHaveTextContent("reason 10");
   });
@@ -258,7 +308,7 @@ describe("UpdatesCard", () => {
     // to copy keeps the CodeBlock frame).
     const rows = [...c.querySelectorAll("[data-upd-row]")];
     const sects = [...c.querySelectorAll("[data-upd-sect]")];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     expect(sects).toHaveLength(3);
     for (const el of rows) expect(traits(el, true), el.textContent ?? "").toEqual([]);
     for (const el of [c.querySelector("[data-upd-body]")!, c.querySelector("[data-upd-rows]")!, ...sects]) expect(traits(el), el.textContent ?? "").toEqual([]);

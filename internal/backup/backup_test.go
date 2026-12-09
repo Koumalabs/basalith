@@ -576,3 +576,126 @@ func TestPrune_DeletedBeforeFirstBackup(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(dir, "brief"))
 }
+
+func TestPruneKeeping_LiveIgnoresDeletedMarker(t *testing.T) {
+	day := 24 * time.Hour
+	setup := func(t *testing.T) (dir, newer, older string) {
+		dir = t.TempDir()
+		newer = seed(t, dir, "app", t0.Add(-20*day))
+		older = seed(t, dir, "app", t0.Add(-30*day))
+		require.NoError(t, backup.MarkDeleted(dir, "app"))
+		return
+	}
+	t.Run("live", func(t *testing.T) {
+		dir, newer, older := setup(t)
+		removed, err := backup.PruneKeeping(dir, 14*day, t0, []string{"app"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{older}, removed)
+		assert.FileExists(t, newer)
+		assert.FileExists(t, filepath.Join(dir, "app", backup.DeletedMarker))
+	})
+	t.Run("not live: existing behaviour", func(t *testing.T) {
+		dir, _, _ := setup(t)
+		removed, err := backup.PruneKeeping(dir, 14*day, t0, nil)
+		require.NoError(t, err)
+		assert.Len(t, removed, 2)
+		assert.NoDirExists(t, filepath.Join(dir, "app"))
+	})
+}
+
+// seedSized seeds a backup of the given size (sparse file).
+func seedSized(t *testing.T, dir, db string, at time.Time, size int64) {
+	t.Helper()
+	p := seed(t, dir, db, at)
+	require.NoError(t, os.Truncate(p, size))
+}
+
+func fakeSpace(free, total uint64, paths *[]string) func(string) (uint64, uint64, error) {
+	return func(p string) (uint64, uint64, error) {
+		if paths != nil {
+			*paths = append(*paths, p)
+		}
+		return free, total, nil
+	}
+}
+
+func spaceRunner(t *testing.T, dbs ...string) *systemtest.Fake {
+	f := systemtest.New(t)
+	for _, db := range dbs {
+		f = f.On(dumpPrefix+db, system.Result{Stdout: []byte("PGDMP-content")}, nil)
+	}
+	return f
+}
+
+func TestRunOpen_SkipsWhenDumpWouldFillDisk(t *testing.T) {
+	dir := t.TempDir()
+	seedSized(t, dir, "app", t0.Add(-24*time.Hour), 5_000_000_000)
+	seedSized(t, dir, "small", t0.Add(-24*time.Hour), 1_000_000)
+	f := spaceRunner(t, "app", "small")
+	d := backup.Dumper{Space: fakeSpace(12e9, 100e9, nil)}
+	got, err := d.Run(context.Background(), f, dir, []string{"app", "small"}, t0)
+	require.Error(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "small", got[0].DB)
+	assert.NotContains(t, f.Lines(), dumpPrefix+"app")
+	fails := backup.Failures(err)
+	require.Len(t, fails, 1)
+	assert.Equal(t, "app", fails[0].DB)
+	var ns *backup.NoSpaceError
+	require.True(t, errors.As(err, &ns))
+	assert.Equal(t, backup.NoSpaceError{Dir: dir, Need: 6_000_000_000, Free: 12e9, Total: 100e9}, *ns)
+}
+
+func TestRunOpen_AtThresholdIsAttempted(t *testing.T) {
+	dir := t.TempDir()
+	seedSized(t, dir, "app", t0.Add(-24*time.Hour), 5_000_000_000)
+	d := backup.Dumper{Space: fakeSpace(16e9, 100e9, nil)}
+	got, err := d.Run(context.Background(), spaceRunner(t, "app"), dir, []string{"app"}, t0)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+}
+
+func TestRunOpen_FirstBackupAttemptedAbove10Percent(t *testing.T) {
+	dir := t.TempDir()
+	d := backup.Dumper{Space: fakeSpace(11e9, 100e9, nil)}
+	got, err := d.Run(context.Background(), spaceRunner(t, "app"), dir, []string{"app"}, t0)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+
+	dir = t.TempDir()
+	f := spaceRunner(t, "app")
+	d = backup.Dumper{Space: fakeSpace(9e9, 100e9, nil)}
+	got, err = d.Run(context.Background(), f, dir, []string{"app"}, t0)
+	assert.Empty(t, got)
+	assert.Empty(t, f.Lines())
+	var ns *backup.NoSpaceError
+	require.True(t, errors.As(err, &ns))
+	assert.Equal(t, uint64(0), ns.Need)
+}
+
+func TestRunOpen_SpaceUnreadableAttempts(t *testing.T) {
+	dir := t.TempDir()
+	d := backup.Dumper{Space: func(string) (uint64, uint64, error) { return 0, 0, errors.New("statfs failed") }}
+	got, err := d.Run(context.Background(), spaceRunner(t, "app"), dir, []string{"app"}, t0)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+}
+
+func TestRunOpen_SpaceMeasuresBackupDir(t *testing.T) {
+	dir := t.TempDir()
+	var paths []string
+	d := backup.Dumper{Space: fakeSpace(50e9, 100e9, &paths)}
+	_, err := d.Run(context.Background(), spaceRunner(t, "app"), dir, []string{"app"}, t0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{dir}, paths)
+}
+
+func TestNoSpaceError_Message(t *testing.T) {
+	e := &backup.NoSpaceError{Dir: "/var/lib/basalith/backups", Need: 6_000_000_000, Free: 12_000_000_000, Total: 100_000_000_000}
+	assert.Equal(t, "not enough disk space: this backup needs about 5.6 GB, 11 GB free on /var/lib/basalith/backups, and 10% of the disk must stay free. Free up space or grow the disk, then try again.", e.Error())
+}
+
+func TestNoSpaceError_SizesAreBase1024(t *testing.T) {
+	e := &backup.NoSpaceError{Dir: "/d", Need: 1_048_576, Free: 943_718_400, Total: 1 << 40}
+	assert.Contains(t, e.Error(), "needs about 1.0 MB, 900 MB free on /d")
+}

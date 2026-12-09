@@ -26,6 +26,7 @@ const UpdatesStale = 54 * time.Hour
 // happen tonight (basalith.conf).
 type UpdatesAuto struct {
 	ModuleOn, Network bool
+	Reboot            bool   // BASALITH_UPDATES_REBOOT: restarting at night is allowed
 	Hour              string // HH:MM, empty: modules.DefaultUpdatesHour
 }
 
@@ -119,18 +120,22 @@ func UpdatesResult(s updates.State, auto UpdatesAuto, now time.Time) hostcheck.R
 	}
 
 	if rb := s.Reboot; rb.Required {
-		d := "reboot pending"
+		d := "restart pending"
 		if !rb.Since.IsZero() {
 			d += " since " + updatesDate(rb.Since, now)
 		}
-		fix := "Reboot the server when you can (sudo reboot)."
+		// sudo reboot comes first: the console copies the commands in order.
+		fix := "Restart the server when you can: sudo reboot."
 		if len(rb.Packages) > 0 {
 			pk := rb.Packages
 			more := ""
 			if len(pk) > updatesRebootPackages {
 				pk, more = pk[:updatesRebootPackages], "…"
 			}
-			fix = "Reboot the server when you can (sudo reboot): requested by " + strings.Join(pk, ", ") + more + "."
+			fix = "Restart the server when you can (requested by " + strings.Join(pk, ", ") + more + "): sudo reboot."
+		}
+		if !auto.Reboot {
+			fix += " Automatic restart is off; to allow it: sudo basalith updates auto-reboot on."
 		}
 		warn(d, fix)
 	}
@@ -208,7 +213,7 @@ func (d HealthDeps) checkUpdates() hostcheck.Result {
 			Fix:    "Run sudo basalith updates check: it rewrites it."}
 	}
 	s = s.ForBinary(d.Version, pgsetup.Version())
-	auto := UpdatesAuto{ModuleOn: d.modules().On(modules.Updates), Network: d.Config.UpdatesNetwork, Hour: d.Config.UpdatesHour}
+	auto := UpdatesAuto{ModuleOn: d.modules().On(modules.Updates), Network: d.Config.UpdatesNetwork, Reboot: d.Config.UpdatesReboot, Hour: d.Config.UpdatesHour}
 	return UpdatesResult(s, auto, d.now())
 }
 

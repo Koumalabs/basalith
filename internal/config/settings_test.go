@@ -528,3 +528,32 @@ func TestPut_CacheDefaultsNotWritten(t *testing.T) {
 	s.Put(vals)
 	assert.Equal(t, "on", vals["BASALITH_MODULE_CACHE"])
 }
+
+func TestSettings_UpdatesReboot(t *testing.T) {
+	s, err := ParseSettings(map[string]string{})
+	require.NoError(t, err)
+	assert.False(t, s.UpdatesReboot, "key absent: off")
+
+	s, err = ParseSettings(map[string]string{KeyUpdatesReboot: "on"})
+	require.NoError(t, err)
+	assert.True(t, s.UpdatesReboot)
+
+	s, err = ParseSettings(map[string]string{KeyUpdatesReboot: "off"})
+	require.NoError(t, err)
+	assert.False(t, s.UpdatesReboot)
+
+	_, err = ParseSettings(map[string]string{KeyUpdatesReboot: "yes"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "BASALITH_UPDATES_REBOOT must be on or off")
+
+	on := DefaultSettings()
+	on.UpdatesReboot = true
+	vals := map[string]string{}
+	on.Put(vals)
+	assert.Equal(t, "on", vals["BASALITH_UPDATES_REBOOT"])
+	assert.NotEqual(t, DefaultSettings().Digest(), on.Digest())
+
+	vals = map[string]string{KeyUpdatesReboot: "on"}
+	DefaultSettings().Put(vals)
+	assert.NotContains(t, vals, "BASALITH_UPDATES_REBOOT")
+}
