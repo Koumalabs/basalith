@@ -5,7 +5,7 @@ sidebar:
   order: 8
 ---
 
-`sudo basalith upgrade` updates Basalith with a backup first and a rollback on failure. By default, the server also installs Basalith security updates by itself, in a nightly slot. This page covers both, and what an update costs your applications.
+`sudo basalith upgrade` updates Basalith with a backup first and a rollback on failure. By default, the server also installs Basalith security updates by itself, in a nightly slot. It restarts the server only if you allowed it. This page covers both, and what an update costs your applications.
 
 ## Update Basalith
 
@@ -98,7 +98,7 @@ The next update to a version that has this feature creates them again.
 
 - **Postgres.** If the update changes the Postgres image (the case of every Postgres security update), the Postgres container is recreated, with its data kept. In the `transaction` pool mode (the default), PgBouncer pauses first: requests sent through the pooler wait instead of failing, and `upgrade` says how long (`requests through PgBouncer waited ..., no connection was refused.`). PgBouncer waits up to 30 seconds for the transactions in progress to finish; if they do not, Postgres is not restarted, the update fails (`Postgres was not restarted: transactions through PgBouncer did not finish within 30 s.`) and is rolled back. In `session` mode, there is no pause: a few seconds of downtime.
 - **The pooler.** If the update changes the PgBouncer image, the pooler is recreated: a few seconds of refused connections (`the pooler was restarted: a few seconds of refused connections`).
-- **A server restart**, when Ubuntu asks for one, cuts everything for about a minute.
+- **A server restart**, when Ubuntu asks for one, cuts everything for about a minute. Basalith does it only if you allowed it (see [The automatic restart](#the-automatic-restart)); otherwise you choose the moment.
 
 Each automatic attempt records its measured duration in the history of the console's **Updates** page (**Latest attempts**) and in `/var/log/basalith/upgrade.log`. If the nightly slot is a bad time, move it or turn off the module (see below).
 
@@ -112,7 +112,7 @@ Once a day, at a random time, and fifteen minutes after each boot, the timer `ba
 
 - the latest published version of Basalith, through its signed files (`checksums.txt`, its signature, `version.txt` and `release.json`). The binary is not downloaded, and an invalid signature gives "unable to check", never "up to date";
 - the latest minor version of Postgres 18 published by the project, compared with the one Basalith embeds. This feed is not signed: it warns, it never triggers anything;
-- the restart requested by Ubuntu (`/var/run/reboot-required`);
+- the restart requested by Ubuntu (`/var/run/reboot-required`), which Basalith only reports unless you allowed automatic restarts;
 - whether `unattended-upgrades` is enabled, and the number of pending Ubuntu security fixes. Basalith installs no Ubuntu package: that is the role of `unattended-upgrades`.
 
 The result is in `/var/lib/basalith/updates.json`. It appears:
@@ -165,7 +165,9 @@ sudo basalith module enable updates    # back on
 
 Without the module, or with `BASALITH_UPDATES_NETWORK=off`, neither installation nor restart is automatic: install the security updates yourself with `sudo basalith upgrade`, and do the restarts Ubuntu asks for (Basalith warns).
 
-The module and `BASALITH_UPDATES_NETWORK` are read again right before the installation and right before the restart: turned off in the meantime, nothing is done that night. If `/etc/basalith/basalith.conf` cannot be read (invalid value), nothing is applied, the "Automatic update blocked" alert says "settings unreadable", and `sudo basalith doctor` shows the same error.
+The restart has its own switch, off by default (see [The automatic restart](#the-automatic-restart)).
+
+The module, `BASALITH_UPDATES_NETWORK` and `BASALITH_UPDATES_REBOOT` are read again right before the installation and right before the restart: turned off in the meantime, nothing is done that night. If `/etc/basalith/basalith.conf` cannot be read (invalid value), nothing is applied, the "Automatic update blocked" alert says "settings unreadable", and `sudo basalith doctor` shows the same error.
 
 ### The safeguards
 
@@ -180,7 +182,25 @@ The attempt is recorded **as soon as the installation starts**. A refusal by `up
 
 ### The automatic restart
 
-If Ubuntu asks for a restart, and the Basalith update did not fail and was not blocked that night, the server restarts, with these rules:
+Basalith does **not** restart your server by itself unless you allow it. The option is off by default, including on servers installed before it existed. The nightly update still installs Basalith security updates; when Ubuntu asks for a restart (`/var/run/reboot-required`), Basalith only warns:
+
+- in the console: in the **Notifications** bell, and on the **Server > Updates** page, in the **Automatic restart** row, with the command to copy;
+- in `sudo basalith doctor` and `sudo basalith status`, whose fix line ends with "(automatic restart is off: sudo basalith updates auto-reboot on to allow it)";
+- with the "Restart pending" alert after 24 hours, if an alert channel is configured.
+
+To allow it:
+
+```sh
+sudo basalith updates auto-reboot on    # allow
+sudo basalith updates auto-reboot off   # back to the default
+sudo basalith updates auto-reboot       # show the current state
+```
+
+The installer also asks "Restart the server by itself at night when Ubuntu asks for it?" on a new installation with the `updates` module on (default: No). To answer in advance, use `--auto-reboot` or `--no-auto-reboot`; `--yes` asks nothing and leaves it off. Installing again keeps the value you chose. The console only displays the setting: it never changes it.
+
+With the option on, `/etc/basalith/basalith.conf` holds `BASALITH_UPDATES_REBOOT=on` (the line is absent when off). Any other value is a settings error. The setting is read again right before the restart; if it cannot be read, or the `updates` module is off, the server does not restart.
+
+If Ubuntu asks for a restart, the option is on, and the Basalith update did not fail and was not blocked that night, the server restarts, with these rules:
 
 - at most **one per day** (calendar day, server time);
 - **never** if the server has been running for less than an hour;
@@ -193,7 +213,7 @@ When the Basalith update was blocked or failed, or an update is running or inter
 
 The checks are written for Ubuntu, and the messages talk about Ubuntu. On Debian 12 or 13, they apply to the system, with three differences:
 
-- **The requested restart is not seen.** Basalith reads `/var/run/reboot-required`, which Debian does not usually create (a package specific to Ubuntu writes it). The restart is therefore always "none requested", and the server **never restarts by itself**: after a kernel or libc update, restart it yourself (`sudo reboot`, for example when `needrestart` asks for it).
+- **The requested restart is not seen.** Basalith reads `/var/run/reboot-required`, which Debian does not usually create (a package specific to Ubuntu writes it). The restart is therefore always "none requested", and the server **never restarts by itself**, whatever the option: after a kernel or libc update, restart it yourself (`sudo reboot`, for example when `needrestart` asks for it).
 - **The pending security fixes are counted** without `apt-check` (absent from Debian), with an `apt-get -s upgrade` simulation limited to the `-security` origins: the number is correct. If it cannot be read, it appears as "cannot be counted".
 - **`unattended-upgrades` is not installed by default.** Basalith then reports "Ubuntu automatic updates disabled". Install and enable it:
 

@@ -5,6 +5,20 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Restarts need your consent.** The nightly updates no longer restart the
+  server when Ubuntu asks for it, unless you allow it
+  (`sudo basalith updates auto-reboot on`, or `--auto-reboot` at
+  installation). Servers already installed switch to off. Without the option,
+  Basalith warns in the console, `doctor`, `status` and alerts.
+
+### Good to know
+
+- **Going back to v0.2.0** brings back its automatic restart. With the option
+  on, v0.2.0 refuses the unknown `BASALITH_UPDATES_REBOOT` key: run
+  `sudo basalith updates auto-reboot off` first.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
