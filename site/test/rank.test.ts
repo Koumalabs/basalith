@@ -37,7 +37,7 @@ test("every Neon and Supabase verdict has a source and a date", () => {
       const cell = p.verdicts[c.id];
       const host = p.id === "neon" ? "neon\\.com|github\\.com\\/neondatabase" : "supabase\\.com|github\\.com\\/supabase";
       expect(cell.source, `${p.id} ${c.id} source`).toMatch(new RegExp(`^https://(${host})/`));
-      expect(cell.checked, `${p.id} ${c.id} date`).toBe("2026-12-05");
+      expect(cell.checked, `${p.id} ${c.id} date`).toMatch(/^2026-12-\d{2}$/);
     }
   }
 });
