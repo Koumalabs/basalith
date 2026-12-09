@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/upgrade"
 )
 
@@ -86,6 +87,39 @@ func TestUpdatesAutoReboot(t *testing.T) {
 		assert.Equal(t, 0, r.code, r.err)
 		assert.Equal(t, onMsg+"\n", r.out)
 		assert.Equal(t, []bool{true}, f.sets)
+	})
+	t.Run("on with the updates module off: says nothing restarts", func(t *testing.T) {
+		f := &fakeReboot{}
+		d := rebootDeps(f)
+		d.ModuleView = func() (modules.View, bool, error) {
+			return modules.View{Modules: map[modules.Name]bool{modules.Updates: false}}, false, nil
+		}
+		r := runAutoReboot(t, d, "on")
+		assert.Equal(t, 0, r.code, r.err)
+		assert.Equal(t, onMsg+"\nThe updates module is off: nothing restarts until sudo basalith module enable updates.\n", r.out)
+		assert.Equal(t, []bool{true}, f.sets)
+	})
+	t.Run("on with the updates module on, or unreadable: no extra line", func(t *testing.T) {
+		for _, view := range []func() (modules.View, bool, error){
+			func() (modules.View, bool, error) {
+				return modules.View{Modules: map[modules.Name]bool{modules.Updates: true}}, false, nil
+			},
+			func() (modules.View, bool, error) { return modules.View{}, false, errors.New("unreadable") },
+		} {
+			d := rebootDeps(&fakeReboot{})
+			d.ModuleView = view
+			r := runAutoReboot(t, d, "on")
+			assert.Equal(t, 0, r.code, r.err)
+			assert.Equal(t, onMsg+"\n", r.out)
+		}
+	})
+	t.Run("off with the updates module off: no extra line", func(t *testing.T) {
+		d := rebootDeps(&fakeReboot{on: true})
+		d.ModuleView = func() (modules.View, bool, error) {
+			return modules.View{Modules: map[modules.Name]bool{modules.Updates: false}}, false, nil
+		}
+		r := runAutoReboot(t, d, "off")
+		assert.Equal(t, offMsg+"\n", r.out)
 	})
 	t.Run("off", func(t *testing.T) {
 		f := &fakeReboot{on: true}

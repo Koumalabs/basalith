@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"github.com/basalith/basalith/internal/modules"
 )
 
 // UpdatesRebootService reads and changes the automatic restart option
@@ -18,6 +20,8 @@ type UpdatesRebootService interface {
 const (
 	rebootOnText  = "Automatic restart: on. The server restarts at night, after the security updates, when Ubuntu asks for it."
 	rebootOffText = "Automatic restart: off. Basalith tells you when Ubuntu asks for a restart."
+	// The restart is part of the nightly run of the updates module.
+	rebootModuleOffText = "The updates module is off: nothing restarts until sudo basalith module enable updates."
 )
 
 // newUpdatesAutoRebootCommand is "basalith updates auto-reboot [on|off]". No
@@ -68,12 +72,29 @@ func newUpdatesAutoRebootCommand(deps Deps) *cobra.Command {
 			}
 			if on {
 				fmt.Fprintln(out, rebootOnText)
+				if updatesModuleOff(deps) {
+					fmt.Fprintln(out, rebootModuleOffText)
+				}
 			} else {
 				fmt.Fprintln(out, rebootOffText)
 			}
 			return nil
 		},
 	}
+}
+
+// updatesModuleOff says whether the updates module is known to be off;
+// unreadable: not said.
+func updatesModuleOff(deps Deps) bool {
+	if deps.ModuleView == nil {
+		return false
+	}
+	v, _, err := deps.ModuleView()
+	if err != nil {
+		return false
+	}
+	on, known := v.Modules[modules.Updates]
+	return known && !on
 }
 
 func onOff(on bool) string {

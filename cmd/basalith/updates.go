@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/basalith/basalith/internal/buildinfo"
+	"github.com/basalith/basalith/internal/cli"
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/release"
 	"github.com/basalith/basalith/internal/system"
@@ -117,4 +119,19 @@ func updatesApplyDeps(files system.Files, r system.Runner) (updates.ApplyDeps, e
 			return s.UpdatesReboot, nil
 		},
 	}, nil
+}
+
+// rebootService connects "basalith updates auto-reboot" to the installer.
+type rebootService struct{ i *install.Installer }
+
+func (s rebootService) Get(ctx context.Context) (bool, error)  { return s.i.UpdatesReboot(ctx) }
+func (s rebootService) Set(ctx context.Context, on bool) error { return s.i.SetUpdatesReboot(ctx, on) }
+
+// openUpdatesReboot prepares the installer for "basalith updates auto-reboot".
+func openUpdatesReboot() (cli.UpdatesRebootService, func(), error) {
+	logFile, err := install.OpenLog(system.Files{})
+	if err != nil {
+		return nil, nil, err
+	}
+	return rebootService{newInstaller(logFile, nil)}, func() { _ = logFile.Close() }, nil
 }
