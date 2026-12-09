@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -1971,4 +1972,107 @@ func TestInputs_EmptyFieldShowsWholePlaceholder(t *testing.T) {
 
 	m = typeText(t, m, "a")
 	require.NotContains(t, m.render(), "you@example.com")
+}
+
+// The automatic restart question comes after the modules, on a new install
+// with the updates module on and no option; No by default.
+func TestAutoRebootQuestion(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		key  string
+		want bool
+	}{
+		{"Enter keeps No", "enter", false},
+		{"n", "n", false},
+		{"y", "y", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := testConfig(&fakeService{}, &testClock{})
+			cfg.askReboot = true
+			m := toModules(t, newTest(t, cfg))
+			m = press(t, m, "enter")
+			require.Equal(t, fieldReboot, m.input.field)
+			assert.Equal(t, phaseInput, m.phase)
+			v := flat(m.render())
+			assert.Contains(t, v, rebootQuestion+" [y/N]")
+			assert.Contains(t, v, "[y] yes   [n] no   [Ctrl-C] quit")
+			m = press(t, m, c.key)
+			assert.Equal(t, fieldPassword, m.input.field, "then the password")
+			in := m.inputs(false)
+			require.NotNil(t, in.AutoReboot)
+			assert.Equal(t, c.want, *in.AutoReboot)
+			answer := "no"
+			if c.want {
+				answer = "yes"
+			}
+			assert.Regexp(t, `Automatic restart +`+answer, m.render())
+			assert.NotContains(t, m.render(), rebootQuestion)
+		})
+	}
+
+	t.Run("updates module unchecked: no question", func(t *testing.T) {
+		cfg := testConfig(&fakeService{}, &testClock{})
+		cfg.askReboot = true
+		m := toModules(t, newTest(t, cfg))
+		for range slices.Index(modules.All(), modules.Updates) {
+			m = press(t, m, "down")
+		}
+		m = press(t, m, "space")
+		require.False(t, m.input.modules.On(modules.Updates))
+		m = press(t, m, "enter")
+		assert.Equal(t, fieldPassword, m.input.field)
+		assert.NotContains(t, m.render(), rebootQuestion)
+		assert.Nil(t, m.inputs(false).AutoReboot, "not asked: the file decides (off)")
+	})
+
+	t.Run("not asked", func(t *testing.T) {
+		m := toModules(t, newTest(t, testConfig(&fakeService{}, &testClock{})))
+		m = press(t, m, "enter")
+		assert.Equal(t, fieldPassword, m.input.field)
+		assert.Nil(t, m.inputs(false).AutoReboot)
+	})
+}
+
+// prepareConfig asks the question only on a new install without an option;
+// an option reaches the install unchanged.
+func TestRun_AutoRebootAsked(t *testing.T) {
+	on := true
+	for _, c := range []struct {
+		name   string
+		state  string
+		choice *bool
+		ask    bool
+	}{
+		{"new install, no option", "", nil, true},
+		{"new install, --auto-reboot", "", &on, false},
+		{"re-install, no option", `{"version":1,"inputs":{"domain":"db.example.com","email":"you@example.com","adminEmail":"you@example.com","poolerPort":6432,"useTailscale":false},"done":{"1":"2026-11-11T10:00:00Z"}}`, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			inst, _, root := newRunInstaller(t, false)
+			if c.state != "" {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(install.StatePath)), 0o711))
+				require.NoError(t, os.WriteFile(filepath.Join(root, install.StatePath), []byte(c.state), 0o600))
+			}
+			cfg, err := prepareConfig(context.Background(), inst, install.Inputs{PoolerPort: install.DefaultPoolerPort, AutoReboot: c.choice}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, c.ask, cfg.askReboot)
+			assert.Equal(t, c.choice, cfg.defaults.AutoReboot)
+		})
+	}
+}
+
+func TestDone_AutoRebootLine(t *testing.T) {
+	for _, c := range []struct {
+		value, want string
+	}{
+		{install.AutoRebootOff, "off · Basalith tells you when Ubuntu asks for one"},
+		{install.AutoRebootOn, "on · at night, after the security updates"},
+	} {
+		m, _ := atInstall(t, testConfig(&fakeService{}, &testClock{}))
+		m, _ = send(t, m, runMsg{sum: install.Summary{AdminEmail: testEmail, ConsoleURL: "http://localhost:7400", AutoReboot: c.value}})
+		assert.Regexp(t, `\n  Automatic restart +`+regexp.QuoteMeta(c.want)+`\n`, m.render()+"\n")
+	}
+	m, _ := atInstall(t, testConfig(&fakeService{}, &testClock{}))
+	m, _ = send(t, m, runMsg{sum: install.Summary{AdminEmail: testEmail}})
+	assert.NotContains(t, m.render(), "Automatic restart", "updates module off: no line")
 }

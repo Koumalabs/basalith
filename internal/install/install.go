@@ -79,6 +79,9 @@ type Inputs struct {
 	ExtraPorts []int
 	// UseTailscale is always a choice made (options, question or resume).
 	UseTailscale bool
+	// AutoReboot: --auto-reboot, --no-auto-reboot or the answer to the
+	// question; nil keeps the value of basalith.conf (off on a new install).
+	AutoReboot *bool
 	// ACMEDirectory and ACMECACert replace Let's Encrypt (tests, Pebble).
 	ACMEDirectory string
 	ACMECACert    []byte
@@ -123,7 +126,16 @@ type Summary struct {
 	// is private (local network, VPN): the end says who can connect
 	// (AddressPrivateLine). Empty otherwise.
 	PrivateAddress string
+	// AutoReboot: AutoRebootOn or AutoRebootOff, what the updates module does
+	// when Ubuntu asks for a restart; empty when the module is off.
+	AutoReboot string
 }
+
+// The value of the "Automatic restart" line at the end of the installation.
+const (
+	AutoRebootOn  = "on · at night, after the security updates"
+	AutoRebootOff = "off · Basalith tells you when Ubuntu asks for one"
+)
 
 // AddressUnprovenLine is the line at the end of the installation when the IP
 // address is on no network interface of this server.
@@ -474,6 +486,10 @@ func settingValues(s config.Settings) map[string]string {
 	if _, ok := vals[config.KeyUpdatesNetwork]; !ok {
 		vals[config.KeyUpdatesNetwork] = onOff(s.UpdatesNetwork)
 	}
+	// Compared only: Put leaves the key out of the file when off.
+	if _, ok := vals[config.KeyUpdatesReboot]; !ok {
+		vals[config.KeyUpdatesReboot] = onOff(s.UpdatesReboot)
+	}
 	for k, v := range map[string]string{
 		config.KeyPoolSize: strconv.Itoa(s.Pool.PoolSize), config.KeyPoolReserve: strconv.Itoa(s.Pool.Reserve),
 		config.KeyPoolMode: s.Pool.Mode, config.KeyPoolClients: strconv.Itoa(s.Pool.MaxClients),
@@ -657,6 +673,10 @@ func mergeSettings(conf map[string]string, st State, in Inputs, tailscale bool) 
 	}
 	if tailscale {
 		vals[config.KeyTailscale] = onOff(in.UseTailscale)
+	}
+	if in.AutoReboot != nil {
+		// Settings.Put writes the key only when on: off leaves it out of the file.
+		vals[config.KeyUpdatesReboot] = onOff(*in.AutoReboot)
 	}
 	port(config.KeyPoolerPort, in.PoolerPort)
 	port(config.KeyPostgresPort, in.PostgresPort)
@@ -1603,10 +1623,22 @@ func (r *run) privateAddress() string {
 	return ip.String()
 }
 
+// autoReboot is the value of the "Automatic restart" line: empty when the
+// updates module is off (it restarts nothing).
+func (r *run) autoReboot() string {
+	switch {
+	case !r.settings.Modules.On(modules.Updates):
+		return ""
+	case r.settings.UpdatesReboot:
+		return AutoRebootOn
+	}
+	return AutoRebootOff
+}
+
 func (r *run) summary(ctx context.Context) Summary {
 	if !r.settings.Modules.On(modules.Console) {
 		return Summary{ConsoleOff: true, LogDir: LogDir, ProvidedCert: !r.settings.Modules.On(modules.Certificate), CertFingerprint: r.certFingerprint(),
-			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress()}
+			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress(), AutoReboot: r.autoReboot()}
 	}
 	user := r.h.getenv("SUDO_USER")
 	if user == "" {
@@ -1641,6 +1673,7 @@ func (r *run) summary(ctx context.Context) Summary {
 		CertFingerprint: r.certFingerprint(),
 		UnprovenAddress: r.unprovenAddress(),
 		PrivateAddress:  r.privateAddress(),
+		AutoReboot:      r.autoReboot(),
 	}
 	if r.in.UseTailscale && r.tsIP != "" {
 		sum.TailscaleURL = "http://" + net.JoinHostPort(r.tsIP, strconv.Itoa(port))

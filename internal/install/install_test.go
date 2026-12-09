@@ -2145,3 +2145,57 @@ func TestIPMode(t *testing.T) {
 	assert.True(t, IsIPHost("[2001:db8::10]"))
 	assert.False(t, IsIPHost("db.example.com"))
 }
+
+// TestRun_AutoRebootOffByDefault: a new install without a choice leaves
+// automatic restarts off, and the key out of basalith.conf (an older binary
+// refuses an unknown key).
+func TestRun_AutoRebootOffByDefault(t *testing.T) {
+	fx := newFixture(t)
+	sum, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	assert.NotContains(t, fx.conf(), config.KeyUpdatesReboot)
+	assert.False(t, fx.confSettings().UpdatesReboot)
+	assert.Equal(t, AutoRebootOff, sum.AutoReboot)
+}
+
+// TestRun_AutoRebootChosen: --auto-reboot writes the key, and the summary says so.
+func TestRun_AutoRebootChosen(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.inputs()
+	on := true
+	in.AutoReboot = &on
+	sum, err := fx.inst.Run(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "on", fx.conf()[config.KeyUpdatesReboot])
+	assert.True(t, fx.confSettings().UpdatesReboot)
+	assert.Equal(t, AutoRebootOn, sum.AutoReboot)
+}
+
+// TestPreview_AutoRebootKeptOnReinstall: re-installing over a file with the
+// option on keeps it without a choice; --no-auto-reboot turns it off.
+func TestPreview_AutoRebootKeptOnReinstall(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.UpdatesReboot = true
+	fx.writeConf(confWith(s, nil))
+	fx.markDone(1, 2, 3, 4, 5, 6, 7, 8, 9)
+
+	p, err := fx.inst.Preview(fx.inputs())
+	require.NoError(t, err)
+	assert.True(t, p.Settings.UpdatesReboot, "no choice: the value of the file")
+
+	in := fx.inputs()
+	off := false
+	in.AutoReboot = &off
+	p, err = fx.inst.Preview(in)
+	require.NoError(t, err)
+	assert.False(t, p.Settings.UpdatesReboot)
+	assert.Contains(t, p.Changes, SettingChange{config.KeyUpdatesReboot, "on", "off"})
+}
+
+func TestPreview_AutoRebootNewInstallOff(t *testing.T) {
+	fx := newFixture(t)
+	p, err := fx.inst.Preview(fx.inputs())
+	require.NoError(t, err)
+	assert.False(t, p.Settings.UpdatesReboot)
+}

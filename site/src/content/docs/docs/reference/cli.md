@@ -211,12 +211,14 @@ basalith install [flags]
 
 | Option | Description |
 | --- | --- |
+| `--auto-reboot` | Let the updates module restart the server at night when Ubuntu asks for it. |
 | `--cert <string>` | Full certificate (chain included) to use without the certificate module. |
 | `--console-port <int>` | Console port (7400 by default). |
 | `--domain <string>` | Domain name of the server (optional; A record pointing to this server). |
 | `--email <string>` | Email for Let's Encrypt and the administrator account. |
 | `--ip <string>` | IP address of the server, used when there is no --domain (default: the one detected, public first; a private one works on a local network or VPN). |
 | `--key <string>` | Key of the provided certificate. |
+| `--no-auto-reboot` | Never restart the server by itself: Basalith tells you when Ubuntu asks for it (default on a new install). |
 | `--no-tailscale` | Console on 127.0.0.1 only, even if Tailscale is there. |
 | `--open-ports <string>` | Ports to open in addition in the firewall, separated by commas (e.g. 443,8080). |
 | `--pooler-port <int>` | Pooler port open to the Internet (6432 by default). |

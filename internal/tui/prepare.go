@@ -30,7 +30,8 @@ import (
 type field int
 
 // The fields, in the order of the input. Tailscale is asked only if it
-// is detected, the certificate only without the certificate module, the password
+// is detected, the automatic restarts only on a new install with the updates
+// module checked, the certificate only without the certificate module, the password
 // only if install.NeedsPassword asks for it.
 const (
 	fieldDomain field = iota
@@ -38,6 +39,7 @@ const (
 	fieldEmail
 	fieldTailscale
 	fieldModules
+	fieldReboot
 	fieldCert
 	fieldKey
 	fieldPassword
@@ -70,12 +72,20 @@ const (
 	msgCertRefused = "This certificate is not accepted: check the two paths."
 )
 
+// The automatic restart question, asked after the modules.
+const (
+	rebootQuestion = "Restart the server by itself at night when Ubuntu asks for it?"
+	rebootHint     = "No: Basalith tells you when Ubuntu asks for a restart, and you choose the time. To change it later: sudo basalith updates auto-reboot on"
+)
+
 // inputState is the input. The password lives only in the two fields,
 // cleared when the install starts; it is never displayed.
 type inputState struct {
 	field                                           field
 	domain, ip, email, cert, key, password, confirm textinput.Model
 	useTailscale                                    bool
+	// autoReboot: the answer to the automatic restart question.
+	autoReboot bool
 	// modules says which modules are checked; cursor is the chosen line
 	// in the list (order of modules.All).
 	modules modules.Set
@@ -220,6 +230,10 @@ func (m Model) inputs(withPassword bool) install.Inputs {
 	if m.cfg.askTailscale {
 		in.UseTailscale = s.useTailscale
 	}
+	if m.asksReboot() {
+		v := s.autoReboot
+		in.AutoReboot = &v
+	}
 	if len(m.prep.extra) > 0 {
 		// Like the text mode: the accepted ports are added to the list.
 		in.ExtraPorts = append(slices.Clone(s.preview.Settings.ExtraPorts), m.prep.extra...)
@@ -260,6 +274,19 @@ func (m Model) updateInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.advance(fieldTailscale)
+	case fieldReboot:
+		if !isKey {
+			return m, nil
+		}
+		switch key.String() {
+		case "enter", "n", "N":
+			s.autoReboot = false
+		case "y", "Y":
+			s.autoReboot = true
+		default:
+			return m, nil
+		}
+		return m.advance(fieldReboot)
 	case fieldModules:
 		if !isKey {
 			return m, nil
@@ -373,7 +400,9 @@ func (m Model) advance(from field) (tea.Model, tea.Cmd) {
 		return m, s.focus(fieldTailscale)
 	case from < fieldModules:
 		return m, s.focus(fieldModules)
-	case from == fieldModules && !s.modules.On(modules.Certificate):
+	case from == fieldModules && m.asksReboot():
+		return m, s.focus(fieldReboot)
+	case (from == fieldModules || from == fieldReboot) && !s.modules.On(modules.Certificate):
 		return m, s.focus(fieldCert)
 	case from == fieldCert:
 		return m, s.focus(fieldKey)
@@ -395,6 +424,13 @@ func (m Model) advance(from field) (tea.Model, tea.Cmd) {
 		return m, s.focus(fieldPassword)
 	}
 	return m.startChecks()
+}
+
+// asksReboot says whether the automatic restart question is asked: new
+// install, no option, and the updates module checked (off, it restarts
+// nothing).
+func (m Model) asksReboot() bool {
+	return m.cfg.askReboot && m.input.modules.On(modules.Updates)
 }
 
 // certRefused says whether Preview accepts the same choices without the provided
@@ -485,6 +521,8 @@ func (m Model) shown(f field) bool {
 		return strings.TrimSpace(s.domain.Value()) == ""
 	case fieldTailscale:
 		return m.cfg.askTailscale
+	case fieldReboot:
+		return m.asksReboot()
 	case fieldCert, fieldKey:
 		return !s.modules.On(modules.Certificate)
 	case fieldPassword, fieldConfirm:
@@ -519,6 +557,16 @@ func (m Model) inputLines() ([]string, *tea.Cursor) {
 				answer = "yes"
 			}
 			lines = append(lines, padTo("  "+st.bold.Render("Tailscale"), inputColumn)+answer)
+		case fieldReboot:
+			if f == s.field {
+				continue // the question is asked further down
+			}
+			answer := "no"
+			if s.autoReboot {
+				answer = "yes"
+			}
+			label := "  " + st.bold.Render("Automatic restart")
+			lines = append(lines, padTo(label, max(inputColumn, width(label)+1))+answer)
 		case fieldModules:
 			lines = append(lines, "  "+st.bold.Render("Modules"))
 			lines = append(lines, m.moduleLines(f == s.field)...)
@@ -565,6 +613,9 @@ func (m Model) inputLines() ([]string, *tea.Cursor) {
 			choice = "[Y/n]"
 		}
 		lines = append(lines, m.wrapStyled(fmt.Sprintf("Also make the console reachable over Tailscale (%s)? %s", m.cfg.tsIP, choice), "  ", "  ", lipgloss.NewStyle())...)
+	case s.field == fieldReboot:
+		lines = append(lines, m.wrapStyled(rebootQuestion+" [y/N]", "  ", "  ", lipgloss.NewStyle())...)
+		lines = append(lines, m.wrapStyled(rebootHint, "  ", "  ", st.dim)...)
 	case s.field == fieldIP:
 		lines = append(lines, m.wrapStyled(m.ipHint(), "  ", "  ", st.dim)...)
 	case inputHints[s.field] != "":
@@ -572,7 +623,7 @@ func (m Model) inputLines() ([]string, *tea.Cursor) {
 	}
 	keys := "[Enter] confirm   [Ctrl-C] quit"
 	switch s.field {
-	case fieldTailscale:
+	case fieldTailscale, fieldReboot:
 		keys = "[y] yes   [n] no   [Ctrl-C] quit"
 	case fieldModules:
 		keys = "[↑/↓] choose   [Space] check   [Enter] confirm   [Ctrl-C] quit"
