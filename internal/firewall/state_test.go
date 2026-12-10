@@ -39,3 +39,12 @@ func TestFiltering(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.As(err, new(*system.ExitError)))
 }
+
+// Saved: firewall.json is there (written by every nftables load).
+func TestSaved(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	assert.False(t, firewall.Saved(f))
+	require.NoError(t, f.MkdirAll("/etc/basalith", 0o755, "", ""))
+	require.NoError(t, f.Write(firewall.SpecPath, []byte("{}\n"), 0o644, "", ""))
+	assert.True(t, firewall.Saved(f))
+}

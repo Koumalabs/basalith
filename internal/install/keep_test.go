@@ -3,12 +3,15 @@ package install
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
@@ -37,6 +40,7 @@ tcp LISTEN 0 511 [::]:443 [::]:* users:(("nginx",pid=1,fd=8))
 tcp LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=1,fd=6))
 udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:* users:(("wireguard",pid=4,fd=3))
 tcp LISTEN 0 128 10.0.0.5:5000 0.0.0.0:* users:(("app",pid=5,fd=3))
+tcp LISTEN 0 128 172.17.0.1:3000 0.0.0.0:* users:(("api",pid=11,fd=3))
 tcp LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("docker-proxy",pid=7,fd=4))
 tcp LISTEN 0 4096 [::]:8080 [::]:* users:(("docker-proxy",pid=8,fd=4))
 tcp LISTEN 0 511 127.0.0.1:6379 0.0.0.0:* users:(("redis-server",pid=9,fd=6))
@@ -45,7 +49,8 @@ tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=2,fd=3))
 tcp LISTEN 0 128 0.0.0.0:6432 0.0.0.0:* users:(("pgbouncer",pid=3,fd=3))
 `
 
-var runningKeep = []Keep{tcpKeep(443, "nginx"), tcpKeep(5000, "app"), udpKeep(51820, "wireguard")}
+// 3000 listens only on the docker0 address (Review Focus 1): kept.
+var runningKeep = []Keep{tcpKeep(443, "nginx"), tcpKeep(3000, "api"), tcpKeep(5000, "app"), udpKeep(51820, "wireguard")}
 
 // First install: every port listening on a non-loopback address is kept,
 // TCP and UDP, private address included; SSH, Basalith's ports, the DHCP
@@ -57,7 +62,7 @@ func TestKeepCandidates_FirstInstall(t *testing.T) {
 	got, err := fx.inst.KeepCandidates(context.Background(), fx.inputs())
 	require.NoError(t, err)
 	assert.Equal(t, runningKeep, got)
-	assert.Equal(t, "These ports stay open: 443/tcp (nginx), 5000/tcp (app), 51820/udp (wireguard)", KeepLine(got))
+	assert.Equal(t, "These ports stay open: 443/tcp (nginx), 3000/tcp (api), 5000/tcp (app), 51820/udp (wireguard)", KeepLine(got))
 
 	reserved, err := fx.inst.Reserved(context.Background(), fx.inputs())
 	require.NoError(t, err)
@@ -78,12 +83,12 @@ func TestKeepCandidates_KnownPorts(t *testing.T) {
 	in.ExtraPorts = []int{443}
 	got, err := fx.inst.KeepCandidates(context.Background(), in)
 	require.NoError(t, err)
-	assert.Equal(t, []Keep{tcpKeep(5000, "app"), udpKeep(51820, "wireguard")}, got)
+	assert.Equal(t, []Keep{tcpKeep(3000, "api"), tcpKeep(5000, "app"), udpKeep(51820, "wireguard")}, got)
 
 	fx.certOff()
 	got, err = fx.inst.KeepCandidates(context.Background(), fx.inputs())
 	require.NoError(t, err)
-	assert.Equal(t, []Keep{tcpKeep(80, "nginx"), tcpKeep(443, "nginx"), tcpKeep(5000, "app"), udpKeep(51820, "wireguard")}, got)
+	assert.Equal(t, []Keep{tcpKeep(80, "nginx"), tcpKeep(443, "nginx"), tcpKeep(3000, "api"), tcpKeep(5000, "app"), udpKeep(51820, "wireguard")}, got)
 }
 
 // The table already filters (reinstall, update): nothing is added.
@@ -157,6 +162,8 @@ func TestKeepCandidates_AppliedPoolerPortLeftOut(t *testing.T) {
 	conf := fx.conf()
 	conf["BASALITH_POOLER_PORT"] = "6433"
 	fx.writeConf(conf)
+	// The table is about to filter for the first time (no saved rules).
+	require.NoError(t, fx.inst.Files.Remove(firewall.SpecPath))
 	fx.tableAbsent()
 	fx.fake.On("ss -ltnupH", out(ssRunning), nil)
 	fx.fake.On("docker inspect -f {{.State.Pid}} basalith-pgbouncer", system.Result{}, exitErr(1, "Cannot connect to the Docker daemon"))
@@ -227,8 +234,8 @@ func TestRun_KeepsEveryOpenPort(t *testing.T) {
 		close []firewall.PortProto
 		want  string
 	}{
-		"all kept (Enter, --yes)": {nil, "443,5000,51820/udp"},
-		"51820/udp closed":        {[]firewall.PortProto{{Port: 51820, Proto: "udp"}}, "443,5000"},
+		"all kept (Enter, --yes)": {nil, "443,3000,5000,51820/udp"},
+		"51820/udp closed":        {[]firewall.PortProto{{Port: 51820, Proto: "udp"}}, "443,3000,5000"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newFixture(t)
@@ -277,8 +284,8 @@ func TestModuleEnableFirewall_KeepsEveryOpenPort(t *testing.T) {
 		close []firewall.PortProto
 		want  string
 	}{
-		"all kept":  {nil, "443,5000,51820/udp"},
-		"5000 shut": {[]firewall.PortProto{{Port: 5000, Proto: "tcp"}}, "443,51820/udp"},
+		"all kept":  {nil, "443,3000,5000,51820/udp"},
+		"5000 shut": {[]firewall.PortProto{{Port: 5000, Proto: "tcp"}}, "443,3000,51820/udp"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newFixture(t)
@@ -306,6 +313,7 @@ func TestModuleEnableFirewall_KeepsEveryOpenPort(t *testing.T) {
 func TestPlanModule_EnableFirewall_TableLoaded(t *testing.T) {
 	fx := newFixture(t)
 	fx.installed(modules.Firewall)
+	fx.fake.On("nft list table inet basalith", out("table inet basalith {\n}\n"), nil)
 	fx.fake.On("ss -ltnupH", out(ssRunning), nil)
 	p, err := fx.inst.PlanModule(context.Background(), modules.Firewall, true, ModuleOptions{})
 	require.NoError(t, err)
@@ -326,4 +334,86 @@ func TestStepFirewall_MergesSavedSSHPorts(t *testing.T) {
 	var got firewall.Spec
 	require.NoError(t, json.Unmarshal([]byte(fx.read(firewall.SpecPath)), &got))
 	assert.Equal(t, []int{22, 2222}, got.SSHPorts)
+}
+
+// The table merely disappeared (systemctl restart nftables, failed load at
+// boot) while Basalith was filtering in nftables mode (firewall.json is
+// there): an update reloads the saved lists and adds nothing.
+func TestReconcile_FlushedTableAddsNothing(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	before := fx.conf()["BASALITH_FIREWALL_EXTRA_PORTS"]
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(ssRunning), nil)
+	got, err := fx.inst.KeepCandidates(context.Background(), Inputs{})
+	require.NoError(t, err)
+	assert.Empty(t, got, "nothing offered either")
+	_, err = fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, before, fx.conf()["BASALITH_FIREWALL_EXTRA_PORTS"])
+	assert.NotContains(t, fx.read(firewall.NftPath), "51820")
+}
+
+// UFW was active at install (no firewall.json) and has been turned off
+// since: the table is about to filter for the first time, every port is kept.
+func TestReconcile_UFWTurnedOffKeepsAll(t *testing.T) {
+	fx := newFixture(t)
+	fx.ufwActive("22/tcp                     ALLOW IN    Anywhere")
+	fx.installed()
+	fx.fake.On("ufw status", out("Status: inactive\n"), nil)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(ssRunning), nil)
+	_, err := fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "443,3000,5000,51820/udp", fx.conf()["BASALITH_FIREWALL_EXTRA_PORTS"])
+}
+
+// The firewall module switched from off to on in basalith.conf, applied by
+// an update: every port is kept.
+func TestReconcile_ModuleOffToOnKeepsAll(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed(modules.Firewall)
+	conf := fx.conf()
+	conf["BASALITH_MODULE_FIREWALL"] = "on"
+	fx.writeConf(conf)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(ssRunning), nil)
+	_, err := fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "443,3000,5000,51820/udp", fx.conf()["BASALITH_FIREWALL_EXTRA_PORTS"])
+}
+
+// ss failing: the run stops before writing anything.
+func TestRun_KeepScanFailureStops(t *testing.T) {
+	fx := newFixture(t)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", system.Result{}, exitErr(1, "Cannot open netlink socket"))
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "Cannot list the ports to keep open")
+	_, statErr := os.Stat(filepath.Join(fx.root, config.DefaultFile))
+	assert.True(t, os.IsNotExist(statErr), "basalith.conf not written")
+}
+
+// A saved SSH port that is now the Postgres or console port is dropped; an
+// unreadable firewall.json is logged.
+func TestStepFirewall_SavedSSHPortsChecked(t *testing.T) {
+	fx := newFixture(t)
+	saved, err := json.Marshal(firewall.Spec{SSHPorts: []int{22, 5432, 7400}, PoolerPort: 6432})
+	require.NoError(t, err)
+	require.NoError(t, fx.inst.Files.MkdirAll("/etc/basalith", 0o755, "", ""))
+	require.NoError(t, fx.inst.Files.Write(firewall.SpecPath, saved, 0o644, "", ""))
+	_, err = fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	var got firewall.Spec
+	require.NoError(t, json.Unmarshal([]byte(fx.read(firewall.SpecPath)), &got))
+	assert.Equal(t, []int{22}, got.SSHPorts)
+
+	fx = newFixture(t)
+	require.NoError(t, fx.inst.Files.MkdirAll("/etc/basalith", 0o755, "", ""))
+	require.NoError(t, fx.inst.Files.Write(firewall.SpecPath, []byte("{not json"), 0o644, "", ""))
+	_, err = fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	assert.Contains(t, fx.log.String(), "firewall.json is unreadable")
 }

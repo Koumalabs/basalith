@@ -31,7 +31,8 @@ type Keep struct {
 // lists of the merged settings), the Postgres and console ports (see
 // Reserved), the DHCP client and the ports published by Docker. Empty when
 // UFW is active (Basalith closes nothing there) or when the table already
-// filters (reinstall, update: nothing is added automatically).
+// filters (reinstall, update: nothing is added automatically), or was
+// filtering in nftables mode and was only flushed (firewall.Saved).
 func (i *Installer) KeepCandidates(ctx context.Context, in Inputs) ([]Keep, error) {
 	s, err := i.settings(in)
 	if err != nil {
@@ -114,7 +115,9 @@ func (i *Installer) scanPorts(ctx context.Context, s config.Settings) ([]Keep, [
 	if err != nil {
 		return nil, nil, err
 	}
-	if filtering || len(open) == 0 {
+	// firewall.json there: Basalith was filtering and the table was only
+	// flushed; reloading it restores the saved lists, nothing is added.
+	if filtering || firewall.Saved(i.Files) || len(open) == 0 {
 		return nil, reserved, nil
 	}
 	known, err := i.knownTCP(ctx, s)

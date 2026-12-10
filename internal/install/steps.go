@@ -239,7 +239,7 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 	// next to those found now (sshd moved to another port keeps the old one
 	// until "basalith firewall close"). The probe uses a port found now.
 	probePort := ports[0]
-	ports = withSavedSSH(r.i.Files, ports)
+	ports = r.withSavedSSH(ports)
 	spec := firewall.Spec{SSHPorts: ports, SSHGuessed: !found, PoolerPort: r.in.PoolerPort, Tailscale: tsPresent,
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
 		ExtraPorts: r.settings.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
@@ -268,13 +268,25 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 }
 
 // withSavedSSH adds to ports the SSH ports of the saved rules
-// (firewall.json), sorted and without duplicates. A missing or unreadable
-// file adds nothing.
-func withSavedSSH(f system.Files, ports []int) []int {
+// (firewall.json), sorted and without duplicates. A saved port that is now
+// the Postgres or console port is dropped (never opened to the Internet). A
+// missing file adds nothing; an unreadable one is logged and adds nothing.
+func (r *run) withSavedSSH(ports []int) []int {
 	all := slices.Clone(ports)
+	data, err := r.i.Files.Read(firewall.SpecPath)
 	var saved firewall.Spec
-	if data, err := f.Read(firewall.SpecPath); err == nil && json.Unmarshal(data, &saved) == nil {
-		all = append(all, saved.SSHPorts...)
+	if err == nil {
+		err = json.Unmarshal(data, &saved)
+	}
+	switch {
+	case err == nil:
+		for _, p := range saved.SSHPorts {
+			if p != r.in.PostgresPort && p != r.in.ConsolePort {
+				all = append(all, p)
+			}
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		r.i.logf("   %s is unreadable, its SSH ports are not added: %v", firewall.SpecPath, err)
 	}
 	slices.Sort(all)
 	return slices.Compact(all)

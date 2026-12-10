@@ -1141,7 +1141,9 @@ func (r *run) prepare() (State, error) {
 	// loads no table.
 	if r.loadsFirewall(st, settings) {
 		kept, err := i.keepOpen(r.ctx, &settings, r.in.ClosePorts)
-		if fw := (*firewall.Error)(nil); err != nil && (errors.As(err, &fw) || r.ctx.Err() != nil) {
+		var fw *firewall.Error
+		if err != nil && (errors.As(err, &fw) || r.ctx.Err() != nil) {
+			// Already a cause and an action, or a cancellation.
 			return State{}, err
 		}
 		if err != nil {
