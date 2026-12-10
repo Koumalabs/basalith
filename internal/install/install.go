@@ -77,6 +77,10 @@ type Inputs struct {
 	// ExtraPorts: the ports to open in addition; non nil, it replaces the list
 	// of the file.
 	ExtraPorts []int
+	// ClosePorts: the ports listening when the Basalith table starts
+	// filtering that the user chose to close (KeepCandidates); every other
+	// candidate is added to the extra lists and stays open.
+	ClosePorts []firewall.PortProto
 	// UseTailscale is always a choice made (options, question or resume).
 	UseTailscale bool
 	// ACMEDirectory and ACMECACert replace Let's Encrypt (tests, Pebble).
@@ -777,6 +781,19 @@ type run struct {
 	// moduleChange: "module enable|disable" (ApplyModule). modules.json
 	// is written only once the change succeeded.
 	moduleChange bool
+	// moduleFirewall: the module change replays step 2 (firewall,
+	// certificate, cache): the table may be loaded.
+	moduleFirewall bool
+}
+
+// loadsFirewall says whether this run may load the Basalith table: step 2
+// runs (not done yet, settings changed, update) or the module change
+// replays it.
+func (r *run) loadsFirewall(st State, s config.Settings) bool {
+	if r.moduleChange {
+		return r.moduleFirewall
+	}
+	return r.reconcile || !st.IsDone(2) || st.SettingsDigest != s.Digest()
 }
 
 func (r *run) detail(d string) {
@@ -1117,6 +1134,25 @@ func (r *run) prepare() (State, error) {
 	}
 	if err := r.offCacheCheck(st); err != nil {
 		return State{}, err
+	}
+	// The table is about to filter while it did not just before: the
+	// services already running stay reachable. Only when step 2 will run:
+	// a resume that skips it, or a module change that does not replay it,
+	// loads no table.
+	if r.loadsFirewall(st, settings) {
+		kept, err := i.keepOpen(r.ctx, &settings, r.in.ClosePorts)
+		if fw := (*firewall.Error)(nil); err != nil && (errors.As(err, &fw) || r.ctx.Err() != nil) {
+			return State{}, err
+		}
+		if err != nil {
+			return State{}, &StepError{Cause: "Cannot list the ports to keep open: " + shortErr(err) + ".",
+				Fix: "Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run again."}
+		}
+		if len(kept) > 0 {
+			i.logf("   %s", KeepLine(kept))
+			r.settings = settings
+			r.in = r.in.withSettings(settings)
+		}
 	}
 
 	if r.in.UseTailscale {

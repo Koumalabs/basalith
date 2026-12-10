@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -233,12 +235,17 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		return detail, nil
 	}
 	_, _, tsPresent := hostcheck.Tailscale(ctx, r.i.Runner)
+	// No SSH port is removed automatically: those of the last rules stay
+	// next to those found now (sshd moved to another port keeps the old one
+	// until "basalith firewall close"). The probe uses a port found now.
+	probePort := ports[0]
+	ports = withSavedSSH(r.i.Files, ports)
 	spec := firewall.Spec{SSHPorts: ports, SSHGuessed: !found, PoolerPort: r.in.PoolerPort, Tailscale: tsPresent,
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
 		ExtraPorts: r.settings.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
 		CloseHTTP: !r.settings.Modules.On(modules.Certificate),
 		CachePort: cachePort(r.settings)}
-	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(ports[0]))
+	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(probePort))
 	if err != nil {
 		return "", err
 	}
@@ -258,6 +265,19 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		detail += " · " + UFWCacheNotice(spec.CachePort)
 	}
 	return detail, nil
+}
+
+// withSavedSSH adds to ports the SSH ports of the saved rules
+// (firewall.json), sorted and without duplicates. A missing or unreadable
+// file adds nothing.
+func withSavedSSH(f system.Files, ports []int) []int {
+	all := slices.Clone(ports)
+	var saved firewall.Spec
+	if data, err := f.Read(firewall.SpecPath); err == nil && json.Unmarshal(data, &saved) == nil {
+		all = append(all, saved.SSHPorts...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // UFWCacheNotice: with UFW, the cache port is only opened; the limit of new

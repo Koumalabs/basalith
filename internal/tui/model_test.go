@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	bconfig "github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -47,22 +48,22 @@ type fakeService struct {
 	recheck []hostcheck.Result
 	run     func(ctx context.Context, in install.Inputs) (install.Summary, error)
 
-	// warnings and previewErr: what Preview returns; exposed and reserved:
-	// what Exposed and Reserved return.
+	// warnings and previewErr: what Preview returns; keep and reserved:
+	// what KeepCandidates and Reserved return.
 	warnings   []string
 	previewErr error
 	// previewCheck, if given, refuses some choices (like the
 	// merged settings); changes: the settings changed.
 	previewCheck func(install.Inputs) error
 	changes      []install.SettingChange
-	exposed      []hostcheck.Exposed
+	keep         []install.Keep
 	reserved     []install.Reserved
 
-	checkCalls   int
-	exposedCalls int
-	gotPrev      []hostcheck.Result
-	gotRun       []install.Inputs
-	gotPreview   []install.Inputs
+	checkCalls int
+	keepCalls  int
+	gotPrev    []hostcheck.Result
+	gotRun     []install.Inputs
+	gotPreview []install.Inputs
 }
 
 func (f *fakeService) Checks(context.Context, install.Inputs) []hostcheck.Result {
@@ -104,11 +105,11 @@ func (f *fakeService) Preview(in install.Inputs) (install.Preview, error) {
 	return install.Preview{Settings: s, Warnings: f.warnings, Changes: f.changes}, nil
 }
 
-func (f *fakeService) Exposed(context.Context, install.Inputs) ([]hostcheck.Exposed, error) {
+func (f *fakeService) KeepCandidates(context.Context, install.Inputs) ([]install.Keep, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.exposedCalls++
-	return f.exposed, nil
+	f.keepCalls++
+	return f.keep, nil
 }
 
 func (f *fakeService) Reserved(context.Context, install.Inputs) ([]install.Reserved, error) {
@@ -269,20 +270,20 @@ func atChecks(t *testing.T, cfg config, results []hostcheck.Result) (Model, tea.
 }
 
 // atInstall brings the model to the install (the pooler received a
-// connection, no exposed port); the returned command runs Run.
+// connection, no port to keep); the returned command runs Run.
 func atInstall(t *testing.T, cfg config) (Model, tea.Cmd) {
 	t.Helper()
 	m, cmd := atChecks(t, cfg, okChecks())
 	require.NotNil(t, cmd, "the pooler probe starts")
 	m, cmd = send(t, m, probeMsg{ip: net.ParseIP("198.51.100.7")})
-	m, cmd = throughExposed(t, m, cmd)
+	m, cmd = throughKeep(t, m, cmd)
 	require.Equal(t, phaseInstall, m.phase)
 	return m, cmd
 }
 
-// throughExposed goes through the search for exposed ports (firewall checked): the
+// throughKeep goes through the search for the ports to keep (firewall checked): the
 // command is run and its result handed to the model.
-func throughExposed(t *testing.T, m Model, cmd tea.Cmd) (Model, tea.Cmd) {
+func throughKeep(t *testing.T, m Model, cmd tea.Cmd) (Model, tea.Cmd) {
 	t.Helper()
 	if m.phase != phaseChecks || !m.prep.fetching {
 		return m, cmd
@@ -597,7 +598,7 @@ func TestSkipPooler(t *testing.T) {
 	assert.Nil(t, cmd)
 	assert.True(t, m.prep.skipping)
 	m, cmd = send(t, m, probeMsg{err: context.Canceled})
-	m, cmd = throughExposed(t, m, cmd)
+	m, cmd = throughKeep(t, m, cmd)
 	require.Equal(t, phaseInstall, m.phase)
 	require.NotNil(t, cmd)
 	_, isRun := cmd().(runMsg)
@@ -625,7 +626,7 @@ func TestProbeStartsAndStops(t *testing.T) {
 	m, _ = send(t, m, keyMsg("p"))
 	msg := <-got // [p] canceled the listening
 	m, cmd = send(t, m, msg)
-	m, cmd = throughExposed(t, m, cmd)
+	m, cmd = throughKeep(t, m, cmd)
 	assert.Equal(t, phaseInstall, m.phase)
 	assert.NotNil(t, cmd)
 }
@@ -644,7 +645,7 @@ func TestProbeListenFailsKeepsCheck(t *testing.T) {
 	assert.NotContains(t, v, "address already in use")
 	assert.Contains(t, v, "[Enter] continue")
 	m, cmd = send(t, m, keyMsg("enter"))
-	m, cmd = throughExposed(t, m, cmd)
+	m, cmd = throughKeep(t, m, cmd)
 	assert.Equal(t, phaseInstall, m.phase)
 	assert.NotNil(t, cmd)
 }
@@ -653,7 +654,7 @@ func TestProbeListenFailsSkipStillWorks(t *testing.T) {
 	m, _ := atChecks(t, testConfig(&fakeService{}, &testClock{}), okChecks())
 	m, _ = send(t, m, probeMsg{err: errors.New("address already in use")})
 	m, cmd := send(t, m, keyMsg("p"))
-	m, cmd = throughExposed(t, m, cmd)
+	m, cmd = throughKeep(t, m, cmd)
 	assert.Equal(t, phaseInstall, m.phase)
 	assert.NotNil(t, cmd)
 }
@@ -1368,7 +1369,7 @@ func TestModules_UncheckConsoleHidesPassword(t *testing.T) {
 	assert.Contains(t, svc.gotPreview[len(svc.gotPreview)-1].Without, modules.Console, "Preview judged without the console")
 	m, _ = send(t, m, checksMsg{okChecks()})
 	m, cmd = send(t, m, probeMsg{ip: net.ParseIP("198.51.100.7")})
-	m, cmd = throughExposed(t, m, cmd)
+	m, cmd = throughKeep(t, m, cmd)
 	require.Equal(t, phaseInstall, m.phase)
 	_ = cmd()
 	require.Len(t, svc.gotRun, 1)
@@ -1459,54 +1460,85 @@ func TestModules_PreviewErrorShown(t *testing.T) {
 	assert.Contains(t, flat(m.render()), "basalith.conf is invalid: port. Fix the file.")
 }
 
-func exposedSvc() *fakeService {
+func keepSvc() *fakeService {
 	return &fakeService{
-		exposed:  []hostcheck.Exposed{{Port: 443, Program: "nginx"}},
+		keep: []install.Keep{
+			{PortProto: firewall.PortProto{Port: 443, Proto: "tcp"}, Program: "nginx"},
+			{PortProto: firewall.PortProto{Port: 5000, Proto: "tcp"}, Program: "app"},
+			{PortProto: firewall.PortProto{Port: 51820, Proto: "udp"}},
+		},
 		reserved: []install.Reserved{{Exposed: hostcheck.Exposed{Port: 7400, Program: "node"}, What: hostcheck.WhatConsole}},
 	}
 }
 
-// atExposed brings the model to the exposed ports question.
-func atExposed(t *testing.T, svc *fakeService) Model {
+// atKeep brings the model to the list of ports that stay open.
+func atKeep(t *testing.T, svc *fakeService) Model {
 	t.Helper()
 	m, _ := atChecks(t, testConfig(svc, &testClock{}), okChecks())
 	m, cmd := send(t, m, probeMsg{ip: net.ParseIP("198.51.100.7")})
 	require.True(t, m.prep.fetching)
-	m, _ = throughExposed(t, m, cmd)
+	m, _ = throughKeep(t, m, cmd)
 	require.Equal(t, phaseChecks, m.phase)
 	return m
 }
 
-func TestChecks_ExposedPortQuestion(t *testing.T) {
-	for _, c := range []struct {
-		key  string
-		want []int
-	}{{"y", []int{443}}, {"enter", []int{443}}, {"n", nil}} {
-		t.Run(c.key, func(t *testing.T) {
-			svc := exposedSvc()
-			m := atExposed(t, svc)
-			v := m.render()
-			e := svc.exposed[0]
-			assert.Contains(t, flat(v), install.ExposedQuestion(e)+" (Y/n)")
-			assert.Contains(t, flat(v), install.ReservedNotice(svc.reserved[0]))
-			m, cmd := send(t, m, keyMsg(c.key))
-			require.Equal(t, phaseInstall, m.phase)
-			_ = cmd()
-			require.Len(t, svc.gotRun, 1)
-			assert.Equal(t, c.want, svc.gotRun[0].ExtraPorts)
-		})
-	}
+// Every port is checked: Enter keeps them all.
+func TestChecks_KeepListAllChecked(t *testing.T) {
+	svc := keepSvc()
+	m := atKeep(t, svc)
+	v := flat(m.render())
+	assert.Contains(t, v, "These ports stay open (uncheck a port to close it):")
+	assert.Contains(t, v, "[x] 443/tcp")
+	assert.Contains(t, v, "[x] 5000/tcp")
+	assert.Contains(t, v, "[x] 51820/udp")
+	assert.NotContains(t, v, "[ ]")
+	assert.Contains(t, v, install.ReservedNotice(svc.reserved[0]))
+	m, cmd := send(t, m, keyMsg("enter"))
+	require.Equal(t, phaseInstall, m.phase)
+	_ = cmd()
+	require.Len(t, svc.gotRun, 1)
+	assert.Empty(t, svc.gotRun[0].ClosePorts)
+	assert.Nil(t, svc.gotRun[0].ExtraPorts)
 }
 
-// Without the firewall module, no question: nothing would be closed.
-func TestChecks_NoExposedQuestionWithoutFirewall(t *testing.T) {
-	svc := exposedSvc()
+// Unchecking a port closes it: it goes to ClosePorts.
+func TestChecks_KeepListUncheckCloses(t *testing.T) {
+	svc := keepSvc()
+	m := atKeep(t, svc)
+	m = press(t, m, "down", "down", "space")
+	v := flat(m.render())
+	assert.Contains(t, v, "[ ] 51820/udp")
+	assert.Contains(t, v, "[x] 443/tcp")
+	// Checked again, then the first one unchecked.
+	m = press(t, m, "space", "up", "up", "up", "space")
+	m, cmd := send(t, m, keyMsg("enter"))
+	require.Equal(t, phaseInstall, m.phase)
+	_ = cmd()
+	require.Len(t, svc.gotRun, 1)
+	assert.Equal(t, []firewall.PortProto{{Port: 443, Proto: "tcp"}}, svc.gotRun[0].ClosePorts)
+}
+
+// Only reserved ports: they are reported, Enter continues.
+func TestChecks_ReservedOnly(t *testing.T) {
+	svc := keepSvc()
+	svc.keep = nil
+	m := atKeep(t, svc)
+	v := flat(m.render())
+	assert.Contains(t, v, install.ReservedNotice(svc.reserved[0]))
+	assert.NotContains(t, v, "These ports stay open")
+	m, _ = send(t, m, keyMsg("enter"))
+	assert.Equal(t, phaseInstall, m.phase)
+}
+
+// Without the firewall module, no list: nothing would be closed.
+func TestChecks_NoKeepListWithoutFirewall(t *testing.T) {
+	svc := keepSvc()
 	cfg := testConfig(svc, &testClock{})
 	cfg.modules[modules.Firewall] = false
 	m, _ := atChecks(t, cfg, okChecks())
 	m, _ = send(t, m, probeMsg{ip: net.ParseIP("198.51.100.7")})
 	assert.Equal(t, phaseInstall, m.phase)
-	assert.Zero(t, svc.exposedCalls)
+	assert.Zero(t, svc.keepCalls)
 }
 
 func TestDone_ShowsDeployHook(t *testing.T) {
@@ -1575,8 +1607,9 @@ func TestGolden_PrepareModules(t *testing.T) {
 	golden(t, "prepare_modules", m)
 }
 
-func TestGolden_PrepareExposedPorts(t *testing.T) {
-	golden(t, "prepare_exposed_ports", atExposed(t, exposedSvc()))
+func TestGolden_PrepareKeepPorts(t *testing.T) {
+	m := atKeep(t, keepSvc())
+	golden(t, "prepare_keep_ports", press(t, m, "down", "down", "space"))
 }
 
 // A relative path stays on its field, with a clean message.
@@ -1686,28 +1719,6 @@ func TestTailscaleQuestion_FrenchKeysIgnored(t *testing.T) {
 	assert.True(t, m.inputs(false).UseTailscale)
 }
 
-// Two ports: each answer counts, in order.
-func TestChecks_TwoExposedPorts(t *testing.T) {
-	svc := &fakeService{exposed: []hostcheck.Exposed{{Port: 443, Program: "nginx"}, {Port: 8080, Program: "node"}}}
-	m := atExposed(t, svc)
-	assert.Contains(t, flat(m.render()), install.ExposedQuestion(svc.exposed[0])+" (Y/n)")
-	// o (French yes) is not an answer: the question stays.
-	m, cmd := send(t, m, keyMsg("o"))
-	assert.Nil(t, cmd)
-	assert.Contains(t, flat(m.render()), install.ExposedQuestion(svc.exposed[0])+" (Y/n)")
-	m, cmd = send(t, m, keyMsg("y"))
-	assert.Nil(t, cmd)
-	require.Equal(t, phaseChecks, m.phase)
-	v := flat(m.render())
-	assert.Contains(t, v, install.ExposedQuestion(svc.exposed[1])+" (Y/n)")
-	assert.NotContains(t, v, install.ExposedQuestion(svc.exposed[0]))
-	m, cmd = send(t, m, keyMsg("n"))
-	require.Equal(t, phaseInstall, m.phase)
-	_ = cmd()
-	require.Len(t, svc.gotRun, 1)
-	assert.Equal(t, []int{443}, svc.gotRun[0].ExtraPorts)
-}
-
 // N-1: "firewall" box unchecked under UFW without a rule for the pooler:
 // the installer refuses before step 1; the interface shows the same message
 // as "module disable firewall" and goes no further.
@@ -1768,7 +1779,7 @@ func TestProbeWaitIsVisibleAndBounded(t *testing.T) {
 	m, cmd = send(t, m, keyMsg("p"))
 	assert.Nil(t, cmd)
 	m, cmd = send(t, m, probeMsg{err: context.Canceled})
-	m, _ = throughExposed(t, m, cmd)
+	m, _ = throughKeep(t, m, cmd)
 	assert.Equal(t, phaseInstall, m.phase)
 }
 

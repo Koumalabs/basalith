@@ -45,10 +45,11 @@ type ModulePlan struct {
 	// Actions: what Basalith will do; Expect: what the user
 	// takes care of afterwards.
 	Actions, Expect []string
-	// Exposed: the ports listening publicly that the firewall would close
-	// (enable firewall); AddPorts: those the user keeps open.
-	Exposed  []hostcheck.Exposed
-	AddPorts []int
+	// Keep: the ports that stay open when the table starts filtering
+	// (enable firewall); ClosePorts: those of Keep the user chose to close.
+	// Every other one is added to the extra lists.
+	Keep       []Keep
+	ClosePorts []firewall.PortProto
 	// Reserved: the programs on the Postgres or console port,
 	// closed with no question possible (enable firewall).
 	Reserved []Reserved
@@ -102,10 +103,10 @@ func (i *Installer) moduleBase() (baseline, config.Settings, error) {
 	return b, cur, nil
 }
 
-// edit writes the plan's change into the basalith.conf values: the module key,
-// the provided certificate given, and the ports kept open added
-// to the list (cur is the settings from before).
-func (p ModulePlan) edit(conf map[string]string, cur config.Settings) {
+// edit writes the plan's change into the basalith.conf values: the module key
+// and the provided certificate given. The ports kept open are added by
+// prepare (keepOpen).
+func (p ModulePlan) edit(conf map[string]string) {
 	conf[p.Module.Key()] = onOff(p.Enable)
 	if p.CertFile != "" {
 		conf[config.KeyTLSCertFile] = p.CertFile
@@ -113,16 +114,13 @@ func (p ModulePlan) edit(conf map[string]string, cur config.Settings) {
 	if p.KeyFile != "" {
 		conf[config.KeyTLSKeyFile] = p.KeyFile
 	}
-	if len(p.AddPorts) > 0 {
-		conf[config.KeyExtraPorts] = config.FormatExtraPorts(append(slices.Clone(cur.ExtraPorts), p.AddPorts...), cur.ExtraUDPPorts)
-	}
 }
 
 // moduleSettings returns the settings basalith.conf would have with the plan's
 // change, without writing anything; a change that would make it invalid is refused.
 func moduleSettings(b baseline, cur config.Settings, p ModulePlan) (config.Settings, error) {
 	conf := maps.Clone(b.conf)
-	p.edit(conf, cur)
+	p.edit(conf)
 	next, err := parseSettings(withLegacy(conf, b.st))
 	if err != nil {
 		return config.Settings{}, &StepError{Cause: "This change would make basalith.conf invalid: " + err.Error() + ".",
@@ -207,12 +205,11 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 			p.Actions = append(p.Actions, UFWNotice)
 			break
 		}
-		in := Inputs{UseTailscale: cur.Tailscale}
-		offered, reserved, err := i.exposed(ctx, in)
+		keep, reserved, err := i.scanPorts(ctx, next)
 		if err != nil {
 			return p, err
 		}
-		p.Exposed, p.Reserved = offered, reserved
+		p.Keep, p.Reserved = keep, reserved
 	case name == modules.Firewall && !enable:
 		p.StrongConfirm = true
 		if err := i.ufwKeepsOpen(ctx, cur, "sudo basalith module disable firewall"); err != nil {
@@ -328,8 +325,10 @@ func (i *Installer) ApplyModule(ctx context.Context, p ModulePlan) ([]string, er
 	}
 	old := onOff(cur.Modules.On(p.Module))
 	r := &run{i: i, h: i.hooks.withDefaults(), ctx: ctx, reapply: true, moduleChange: true,
-		in:   Inputs{UseTailscale: cur.Tailscale, ACMEDirectory: p.acme.ACMEDirectory, ACMECACert: p.acme.ACMECACert},
-		edit: func(conf map[string]string) { p.edit(conf, cur) }}
+		moduleFirewall: p.Module == modules.Firewall || p.Module == modules.Certificate || p.Module == modules.Cache,
+		in: Inputs{UseTailscale: cur.Tailscale, ACMEDirectory: p.acme.ACMEDirectory, ACMECACert: p.acme.ACMECACert,
+			ClosePorts: p.ClosePorts},
+		edit: func(conf map[string]string) { p.edit(conf) }}
 	// prepare writes basalith.conf with the change; modules.json is
 	// written only once the change succeeded.
 	st, err := r.prepare()

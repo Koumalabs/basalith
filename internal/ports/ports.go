@@ -68,6 +68,10 @@ const (
 // they are not services, they are in no list.
 var dhcpClient = []firewall.PortProto{{Port: 68, Proto: "udp"}, {Port: 546, Proto: "udp"}}
 
+// IsDHCPClient says whether k is a DHCP client socket (68/udp, 546/udp):
+// not a service, never listed nor kept open.
+func IsDHCPClient(k firewall.PortProto) bool { return slices.Contains(dhcpClient, k) }
+
 func openCommand(k firewall.PortProto) string  { return "sudo basalith firewall open " + k.String() }
 func closeCommand(k firewall.PortProto) string { return "sudo basalith firewall close " + k.String() }
 
@@ -83,7 +87,7 @@ func merge(ls []hostcheck.Listener) (map[firewall.PortProto]*listening, []firewa
 	var order []firewall.PortProto
 	for _, l := range ls {
 		k := firewall.PortProto{Port: l.Port, Proto: l.Proto}
-		if slices.Contains(dhcpClient, k) {
+		if IsDHCPClient(k) {
 			continue
 		}
 		e := m[k]
@@ -183,7 +187,7 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 			add(k, OriginBasalith, "")
 		}
 		for _, k := range ufw.Allowed {
-			if !slices.Contains(dhcpClient, k) {
+			if !IsDHCPClient(k) {
 				add(k, OriginUFWUser, "")
 			}
 		}

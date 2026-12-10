@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -38,9 +39,9 @@ type fakeInstall struct {
 	preview    install.Preview
 	previewErr error
 	gotPrev    *install.Inputs
-	// exposed is what Exposed returns; gotExp what it received.
-	exposed []hostcheck.Exposed
-	gotExp  *install.Inputs
+	// keep is what KeepCandidates returns; gotKeep what it received.
+	keep    []install.Keep
+	gotKeep *install.Inputs
 	// reserved is what Reserved returns.
 	reserved []install.Reserved
 }
@@ -49,9 +50,9 @@ func (f *fakeInstall) Reserved(context.Context, install.Inputs) ([]install.Reser
 	return f.reserved, nil
 }
 
-func (f *fakeInstall) Exposed(_ context.Context, in install.Inputs) ([]hostcheck.Exposed, error) {
-	f.gotExp = &in
-	return f.exposed, nil
+func (f *fakeInstall) KeepCandidates(_ context.Context, in install.Inputs) ([]install.Keep, error) {
+	f.gotKeep = &in
+	return f.keep, nil
 }
 
 func (f *fakeInstall) Checks(_ context.Context, in install.Inputs) []hostcheck.Result {
@@ -423,76 +424,93 @@ func TestInstall_PreviewErrorStops(t *testing.T) {
 	assert.Nil(t, f.gotRun)
 }
 
-// exposedInstall: the firewall is on, nginx listens on 443 and another
-// program on 3000; the file's list already contains 8080.
-func exposedInstall() *fakeInstall {
+// keepInstall: the firewall is on and the table does not filter yet:
+// nginx listens on 443, wireguard on 51820/udp and an app on a private
+// address; the file's list already contains 8080.
+func keepInstall() *fakeInstall {
 	s := config.DefaultSettings()
 	s.ExtraPorts = []int{8080}
 	return &fakeInstall{checks: okChecks(), runEvs: allSteps(), preview: install.Preview{Settings: s},
-		exposed: []hostcheck.Exposed{{Port: 443, Program: "nginx"}, {Port: 3000}}}
+		keep: []install.Keep{
+			{PortProto: firewall.PortProto{Port: 443, Proto: "tcp"}, Program: "nginx"},
+			{PortProto: firewall.PortProto{Port: 5000, Proto: "tcp"}, Program: "app"},
+			{PortProto: firewall.PortProto{Port: 51820, Proto: "udp"}, Program: "wireguard"},
+		},
+		reserved: []install.Reserved{{Exposed: hostcheck.Exposed{Port: 8081, Program: "docker-proxy"}, What: install.WhatDockerPublished}}}
 }
 
-func TestInstall_ExposedPortAsked(t *testing.T) {
+const (
+	keepLine     = "These ports stay open: 443/tcp (nginx), 5000/tcp (app), 51820/udp (wireguard)\n"
+	keepQuestion = "Type the ports to close (for example 8080/tcp 51820/udp), or press Enter to keep them all: "
+	dockerLine   = "docker-proxy is listening on 8081: port published by a Docker container, which the Basalith firewall does not close: nothing to add.\n"
+)
+
+// Enter keeps every port: nothing to close, the installer adds them.
+func TestInstall_KeepsEveryOpenPort(t *testing.T) {
 	args := []string{"--domain", "db.example.com", "--email", "you@example.com"}
-	f := exposedInstall()
-	r := runInstall(t, f, "solid-password\ny\nn\n", true, args...)
+	f := keepInstall()
+	r := runInstall(t, f, "solid-password\n\n", true, args...)
 	require.Equal(t, 0, r.code, r.out+r.err)
-	require.NotNil(t, f.gotExp)
-	assert.Contains(t, r.out, "nginx is listening on 443: this port will be closed. Add it to the list? [Y/n] ")
-	assert.Contains(t, r.out, "a program is listening on 3000: this port will be closed. Add it to the list? [Y/n] ")
+	require.NotNil(t, f.gotKeep)
+	assert.Contains(t, r.out, dockerLine)
+	assert.Contains(t, r.out, keepLine+keepQuestion)
 	require.NotNil(t, f.gotRun)
-	assert.Equal(t, []int{8080, 443}, f.gotRun.ExtraPorts)
-	assert.Less(t, strings.Index(r.out, "Checks"), strings.Index(r.out, "nginx is listening"))
-	assert.Less(t, strings.Index(r.out, "nginx is listening"), strings.Index(r.out, "Installation"))
-
-	// Enter means yes.
-	f = exposedInstall()
-	r = runInstall(t, f, "solid-password\n\nno\n", true, args...)
-	require.Equal(t, 0, r.code, r.out+r.err)
-	assert.Equal(t, []int{8080, 443}, f.gotRun.ExtraPorts)
-
-	// All refused: the file's list is kept as is.
-	f = exposedInstall()
-	r = runInstall(t, f, "solid-password\nn\nn\n", true, args...)
-	require.Equal(t, 0, r.code, r.out+r.err)
-	assert.Nil(t, f.gotRun.ExtraPorts)
+	assert.Empty(t, f.gotRun.ClosePorts)
+	assert.Nil(t, f.gotRun.ExtraPorts, "the installer adds the kept ports itself")
+	assert.Less(t, strings.Index(r.out, "Checks"), strings.Index(r.out, "These ports"))
+	assert.Less(t, strings.Index(r.out, "These ports"), strings.Index(r.out, "Installation"))
 }
 
-// o and oui (French) are no longer yes: the ports are not added.
-func TestInstall_FrenchAnswersDoNotAddExposedPorts(t *testing.T) {
-	f := exposedInstall()
-	r := runInstall(t, f, "solid-password\no\noui\n", true, "--domain", "db.example.com", "--email", "you@example.com")
+// Typing a port closes it; a port outside the list is asked again.
+func TestInstall_TypedPortClosed(t *testing.T) {
+	args := []string{"--domain", "db.example.com", "--email", "you@example.com"}
+	f := keepInstall()
+	r := runInstall(t, f, "solid-password\n51820/udp\n", true, args...)
 	require.Equal(t, 0, r.code, r.out+r.err)
-	require.NotNil(t, f.gotRun)
-	assert.Nil(t, f.gotRun.ExtraPorts)
+	assert.Equal(t, []firewall.PortProto{{Port: 51820, Proto: "udp"}}, f.gotRun.ClosePorts)
+
+	f = keepInstall()
+	r = runInstall(t, f, "solid-password\n9999\n5000 443\n", true, args...)
+	require.Equal(t, 0, r.code, r.out+r.err)
+	assert.Contains(t, r.out, "9999/tcp is not in the list.\n"+keepQuestion)
+	assert.Equal(t, []firewall.PortProto{{Port: 5000, Proto: "tcp"}, {Port: 443, Proto: "tcp"}}, f.gotRun.ClosePorts)
 }
 
-func TestInstall_YesAddsExposedAndSays(t *testing.T) {
-	f := exposedInstall()
+func TestInstall_YesKeepsEveryOpenPort(t *testing.T) {
+	f := keepInstall()
 	r := runInstall(t, f, "solid-password\n", true, "--domain", "db.example.com", "--email", "you@example.com", "--yes")
 	require.Equal(t, 0, r.code, r.out+r.err)
-	assert.NotContains(t, r.out, "[Y/n]")
-	assert.Contains(t, r.out, "nginx is listening on 443: this port will be closed. Add it to the list? Yes (--yes): added to BASALITH_FIREWALL_EXTRA_PORTS, it stays open.\n")
-	assert.Contains(t, r.out, "a program is listening on 3000: this port will be closed. Add it to the list? Yes (--yes): added to BASALITH_FIREWALL_EXTRA_PORTS, it stays open.\n")
-	assert.Equal(t, []int{8080, 443, 3000}, f.gotRun.ExtraPorts)
+	assert.Contains(t, r.out, keepLine)
+	assert.NotContains(t, r.out, "Type the ports")
+	assert.Empty(t, f.gotRun.ClosePorts)
 }
 
-func TestInstall_ExposedNotAskedWithoutFirewallOrOnFailure(t *testing.T) {
+// No candidate (table already filtering, UFW, new server): no list, no question.
+func TestInstall_NothingToKeep(t *testing.T) {
+	f := keepInstall()
+	f.keep, f.reserved = nil, nil
+	r := runInstall(t, f, "solid-password\n", true, "--domain", "db.example.com", "--email", "you@example.com")
+	require.Equal(t, 0, r.code, r.out+r.err)
+	assert.NotContains(t, r.out, "These ports")
+	assert.NotContains(t, r.out, "Type the ports")
+}
+
+func TestInstall_KeepNotAskedWithoutFirewallOrOnFailure(t *testing.T) {
 	args := []string{"--domain", "db.example.com", "--email", "you@example.com", "--yes"}
 	// Firewall disabled: Basalith closes nothing.
-	f := exposedInstall()
+	f := keepInstall()
 	f.preview.Settings.Modules[modules.Firewall] = false
 	r := runInstall(t, f, "solid-password\n", true, args...)
 	require.Equal(t, 0, r.code, r.out+r.err)
-	assert.Nil(t, f.gotExp)
-	assert.Nil(t, f.gotRun.ExtraPorts)
+	assert.Nil(t, f.gotKeep)
+	assert.NotContains(t, r.out, "These ports")
 
 	// Blocking check failed: no question.
-	f = exposedInstall()
+	f = keepInstall()
 	f.checks[4].Status, f.checks[4].Blocking = hostcheck.Failed, true
 	r = runInstall(t, f, "solid-password\n", true, args...)
 	assert.Equal(t, 1, r.code)
-	assert.Nil(t, f.gotExp)
+	assert.Nil(t, f.gotKeep)
 }
 
 func TestInstall_ReservedPortSaid(t *testing.T) {
@@ -502,18 +520,18 @@ func TestInstall_ReservedPortSaid(t *testing.T) {
 		if yes {
 			args = append(args, "--yes")
 		}
-		f := exposedInstall()
-		f.exposed = nil
+		f := keepInstall()
+		f.keep = nil
 		f.reserved = []install.Reserved{{Exposed: hostcheck.Exposed{Port: 7400, Program: "nginx"}, What: hostcheck.WhatConsole}}
 		r := runInstall(t, f, "solid-password\n", true, args...)
 		require.Equal(t, 0, r.code, r.out+r.err)
 		assert.Contains(t, r.out, line, "--yes=%v", yes)
-		assert.NotContains(t, r.out, "[Y/n]")
+		assert.NotContains(t, r.out, "Type the ports")
 		assert.Less(t, strings.Index(r.out, line), strings.Index(r.out, "Installation"))
-		assert.Nil(t, f.gotRun.ExtraPorts, "never added to the list")
+		assert.Empty(t, f.gotRun.ClosePorts)
 	}
 	// Firewall disabled: nothing is closed, nothing is said.
-	f := exposedInstall()
+	f := keepInstall()
 	f.preview.Settings.Modules[modules.Firewall] = false
 	f.reserved = []install.Reserved{{Exposed: hostcheck.Exposed{Port: 7400, Program: "nginx"}, What: hostcheck.WhatConsole}}
 	r := runInstall(t, f, "solid-password\n", true, "--domain", "db.example.com", "--email", "you@example.com", "--yes")

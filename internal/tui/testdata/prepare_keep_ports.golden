@@ -19,6 +19,10 @@ basalith · install                                        step 1/3 · preparati
 
   node is listening on 7400: this port will be closed (port reserved for the
   Basalith console).
-  nginx is listening on 443: this port will be closed. Add it to the list? (Y/n)
 
-  [Enter] yes   [n] no   [q] quit
+  These ports stay open (uncheck a port to close it):
+    [x] 443/tcp    nginx
+    [x] 5000/tcp   app
+  › [ ] 51820/udp
+
+  [↑/↓] choose   [Space] keep or close   [Enter] continue   [q] quit

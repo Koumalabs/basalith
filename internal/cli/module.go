@@ -221,28 +221,11 @@ func runModuleChange(cmd *cobra.Command, deps Deps, enable bool, arg string, fl 
 	}
 
 	answers := bufio.NewReader(cmd.InOrStdin())
-	if len(p.Reserved)+len(p.Exposed) > 0 {
-		fmt.Fprintln(out)
+	closePorts, err := askClose(out, answers, p.Reserved, p.Keep, fl.yes)
+	if err != nil {
+		return err
 	}
-	for _, r := range p.Reserved {
-		fmt.Fprintln(out, install.ReservedNotice(r))
-	}
-	for _, e := range p.Exposed {
-		if fl.yes {
-			fmt.Fprintln(out, exposedYesLine(e))
-			p.AddPorts = append(p.AddPorts, e.Port)
-			continue
-		}
-		fmt.Fprint(out, install.ExposedQuestion(e)+" [Y/n] ")
-		line, err := readAnswer(out, answers)
-		if err != nil {
-			return err
-		}
-		switch strings.ToLower(line) {
-		case "", "y", "yes":
-			p.AddPorts = append(p.AddPorts, e.Port)
-		}
-	}
+	p.ClosePorts = closePorts
 
 	// Disabling the firewall or the cache is typed in full: on a terminal
 	// even with --yes; without a terminal, --yes is enough (script).

@@ -15,6 +15,7 @@ import (
 
 	"github.com/basalith/basalith/internal/certfile"
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -243,34 +244,37 @@ func TestModuleDisableFirewall_YesWithoutTerminal(t *testing.T) {
 	assert.Nil(t, f.applied)
 }
 
-func exposedPlan() install.ModulePlan {
+func keepPlan() install.ModulePlan {
 	return install.ModulePlan{
-		Exposed:  []hostcheck.Exposed{{Port: 443, Program: "caddy"}, {Port: 8080}},
+		Keep: []install.Keep{
+			{PortProto: firewall.PortProto{Port: 443, Proto: "tcp"}, Program: "caddy"},
+			{PortProto: firewall.PortProto{Port: 51820, Proto: "udp"}},
+		},
 		Reserved: []install.Reserved{{Exposed: hostcheck.Exposed{Port: 5432, Program: "postgres"}, What: hostcheck.WhatPostgres}},
 	}
 }
 
-func TestModuleEnableFirewall_AsksPerExposedPort(t *testing.T) {
-	f := &fakeModules{plan: exposedPlan()}
-	r := runModule(t, moduleDeps(f), "\nn\ny\n", "enable", "firewall")
+// Review Focus 3: module enable firewall shows the same list as the first
+// install; Enter keeps them all.
+func TestModuleEnableFirewall_KeepsEveryOpenPort(t *testing.T) {
+	f := &fakeModules{plan: keepPlan()}
+	r := runModule(t, moduleDeps(f), "\ny\n", "enable", "firewall")
 	require.Equal(t, 0, r.code, r.err)
-	p := exposedPlan()
+	p := keepPlan()
 	assert.Contains(t, r.out, install.ReservedNotice(p.Reserved[0]))
-	assert.Contains(t, r.out, install.ExposedQuestion(p.Exposed[0])+" [Y/n] ")
-	assert.Contains(t, r.out, install.ExposedQuestion(p.Exposed[1])+" [Y/n] ")
+	assert.Contains(t, r.out, "These ports stay open: 443/tcp (caddy), 51820/udp\n"+install.KeepQuestion+" ")
 	require.NotNil(t, f.applied)
-	assert.Equal(t, []int{443}, f.applied.AddPorts)
+	assert.Empty(t, f.applied.ClosePorts)
 }
 
-// The French answers o and oui are no longer answers: for a port question
-// that means no (like any unrecognized answer), for "Continue?" a refusal.
-func TestModuleEnableFirewall_FrenchAnswersAreNotYes(t *testing.T) {
-	f := &fakeModules{plan: exposedPlan()}
-	r := runModule(t, moduleDeps(f), "o\noui\ny\n", "enable", "firewall")
+func TestModuleEnableFirewall_TypedPortClosed(t *testing.T) {
+	f := &fakeModules{plan: keepPlan()}
+	r := runModule(t, moduleDeps(f), "51820/udp\ny\n", "enable", "firewall")
 	require.Equal(t, 0, r.code, r.err)
 	require.NotNil(t, f.applied)
-	assert.Empty(t, f.applied.AddPorts)
+	assert.Equal(t, []firewall.PortProto{{Port: 51820, Proto: "udp"}}, f.applied.ClosePorts)
 
+	// The French answers o and oui are not answers to "Continue?".
 	for _, in := range []string{"o\n", "oui\n", "OUI\n"} {
 		f = &fakeModules{plan: install.ModulePlan{Actions: []string{"Basalith turns on the protection module."}}}
 		r = runModule(t, moduleDeps(f), in, "enable", "protection")
@@ -280,14 +284,14 @@ func TestModuleEnableFirewall_FrenchAnswersAreNotYes(t *testing.T) {
 	}
 }
 
-func TestModuleEnableFirewall_YesAddsAndSays(t *testing.T) {
-	f := &fakeModules{plan: exposedPlan()}
+func TestModuleEnableFirewall_YesKeepsAll(t *testing.T) {
+	f := &fakeModules{plan: keepPlan()}
 	r := runModule(t, moduleDeps(f), "", "enable", "firewall", "--yes")
 	require.Equal(t, 0, r.code, r.err)
-	p := exposedPlan()
-	assert.Contains(t, r.out, install.ExposedQuestion(p.Exposed[0])+" Yes (--yes): added to BASALITH_FIREWALL_EXTRA_PORTS, it stays open.")
+	assert.Contains(t, r.out, "These ports stay open: 443/tcp (caddy), 51820/udp\n")
+	assert.NotContains(t, r.out, install.KeepQuestion)
 	require.NotNil(t, f.applied)
-	assert.Equal(t, []int{443, 8080}, f.applied.AddPorts)
+	assert.Empty(t, f.applied.ClosePorts)
 	assert.NotContains(t, r.out, "Continue?")
 }
 

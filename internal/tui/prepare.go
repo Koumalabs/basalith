@@ -20,6 +20,7 @@ import (
 
 	"github.com/basalith/basalith/internal/auth"
 	bconfig "github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -220,10 +221,9 @@ func (m Model) inputs(withPassword bool) install.Inputs {
 	if m.cfg.askTailscale {
 		in.UseTailscale = s.useTailscale
 	}
-	if len(m.prep.extra) > 0 {
-		// Like the text mode: the accepted ports are added to the list.
-		in.ExtraPorts = append(slices.Clone(s.preview.Settings.ExtraPorts), m.prep.extra...)
-	}
+	// Like the text mode: the unchecked ports are closed, the installer
+	// keeps the others.
+	in.ClosePorts = m.prep.closePorts()
 	return in
 }
 
@@ -661,16 +661,27 @@ type prepState struct {
 	// holds it on a reinstall or a resume): Enter continues.
 	listenFailed bool
 
-	// The exposed ports (firewall module), once the checks and the
-	// pooler have passed: fetching during Reserved and Exposed, asking during
-	// the questions (answered: answers given), exposedErr if the
-	// search failed. extra: the accepted ports (Inputs.ExtraPorts).
+	// The ports that stay open (firewall module), once the checks and the
+	// pooler have passed: fetching during Reserved and KeepCandidates,
+	// asking while the list is shown, keepErr if the search failed. closing:
+	// the unchecked ports (Inputs.ClosePorts); keepCursor: the line chosen.
 	fetching, asking bool
-	exposedErr       string
-	offered          []hostcheck.Exposed
+	keepErr          string
+	keep             []install.Keep
 	reserved         []install.Reserved
-	answered         int
-	extra            []int
+	closing          map[firewall.PortProto]bool
+	keepCursor       int
+}
+
+// closePorts returns the unchecked ports, in the order of the list.
+func (p prepState) closePorts() []firewall.PortProto {
+	var out []firewall.PortProto
+	for _, k := range p.keep {
+		if p.closing[k.PortProto] {
+			out = append(out, k.PortProto)
+		}
+	}
+	return out
 }
 
 // wait waits for the end of the checks and of the listening that were started.
@@ -816,21 +827,21 @@ func (m Model) updateChecks(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.results[checkPooler].Detail = fmt.Sprintf("port %d is already in use (Basalith's pooler on a reinstall): if nc -vz %s %d succeeds from your computer, press Enter",
 			m.cfg.defaults.PoolerPort, cmp.Or(in.Domain, in.IP, m.cfg.detectedIP), m.cfg.defaults.PoolerPort)
 		return m, nil
-	case exposedMsg:
+	case keepMsg:
 		p.fetching = false
 		if msg.err != nil {
-			p.exposedErr = errText(msg.err)
+			p.keepErr = errText(msg.err)
 			return m, nil
 		}
-		p.offered, p.reserved, p.answered = msg.offered, msg.reserved, 0
-		if len(p.offered)+len(p.reserved) == 0 {
+		p.keep, p.reserved, p.closing, p.keepCursor = msg.keep, msg.reserved, nil, 0
+		if len(p.keep)+len(p.reserved) == 0 {
 			return m.startInstall()
 		}
 		p.asking = true
 		return m, nil
 	case tea.KeyPressMsg:
-		if p.fetching || p.asking || p.exposedErr != "" {
-			return m.updateExposed(msg)
+		if p.fetching || p.asking || p.keepErr != "" {
+			return m.updateKeep(msg)
 		}
 		switch msg.String() {
 		case "ctrl+c", "q":
@@ -861,16 +872,16 @@ func (m Model) updateChecks(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// exposedMsg is the result of Reserved and Exposed.
-type exposedMsg struct {
-	offered  []hostcheck.Exposed
+// keepMsg is the result of Reserved and KeepCandidates.
+type keepMsg struct {
+	keep     []install.Keep
 	reserved []install.Reserved
 	err      error
 }
 
-// beforeInstall: with the firewall module, the ports listening publicly
-// that it would close are first looked up, then asked about one by one; otherwise
-// the install starts.
+// beforeInstall: with the firewall module, the ports that stay open when
+// the table starts filtering are first looked up, then shown as a list of
+// checked boxes; otherwise the install starts.
 func (m Model) beforeInstall() (tea.Model, tea.Cmd) {
 	if m.prep.blocked() {
 		return m, nil
@@ -878,32 +889,32 @@ func (m Model) beforeInstall() (tea.Model, tea.Cmd) {
 	if !m.input.modules.On(modules.Firewall) {
 		return m.startInstall()
 	}
-	return m.fetchExposed()
+	return m.fetchKeep()
 }
 
-// fetchExposed stops the pooler listening and looks up the exposed ports (read
-// only).
-func (m Model) fetchExposed() (tea.Model, tea.Cmd) {
+// fetchKeep stops the pooler listening and looks up the ports to keep and
+// the reserved ones (read only).
+func (m Model) fetchKeep() (tea.Model, tea.Cmd) {
 	p := &m.prep
 	p.stop()
-	p.fetching, p.asking, p.exposedErr = true, false, ""
+	p.fetching, p.asking, p.keepErr = true, false, ""
 	ctx, cancel := context.WithCancel(m.ctx)
 	p.cancel = cancel
 	svc, in := m.cfg.svc, m.inputs(false)
 	return m, p.track(func() tea.Msg {
 		reserved, err := svc.Reserved(ctx, in)
 		if err != nil {
-			return exposedMsg{err: err}
+			return keepMsg{err: err}
 		}
-		offered, err := svc.Exposed(ctx, in)
-		return exposedMsg{offered: offered, reserved: reserved, err: err}
+		keep, err := svc.KeepCandidates(ctx, in)
+		return keepMsg{keep: keep, reserved: reserved, err: err}
 	})
 }
 
-// updateExposed: one question per exposed port, Enter means yes; the reserved
-// ports are only reported (Enter continues). A failed search is
-// run again with Enter.
-func (m Model) updateExposed(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+// updateKeep: ↑/↓ chooses a port, Space unchecks it (closed) or checks it
+// again, Enter continues; the reserved ports are only reported. A failed
+// search is run again with Enter.
+func (m Model) updateKeep(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	p := &m.prep
 	k := key.String()
 	switch {
@@ -911,25 +922,29 @@ func (m Model) updateExposed(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.interrupt()
 	case p.fetching:
 		return m, nil
-	case p.exposedErr != "":
+	case p.keepErr != "":
 		if k == "enter" {
-			return m.fetchExposed()
+			return m.fetchKeep()
 		}
 		return m, nil
-	case p.answered < len(p.offered):
-		switch k {
-		case "enter", "y", "Y":
-			p.extra = append(slices.Clone(p.extra), p.offered[p.answered].Port)
-		case "n", "N":
-		default:
+	}
+	switch k {
+	case "up", "k":
+		p.keepCursor = max(p.keepCursor-1, 0)
+	case "down", "j":
+		p.keepCursor = min(p.keepCursor+1, max(len(p.keep)-1, 0))
+	case "space", " ":
+		if len(p.keep) == 0 {
 			return m, nil
 		}
-		p.answered++
-		if p.answered < len(p.offered) {
-			return m, nil
+		// A copy: the model stays a value.
+		p.closing = maps.Clone(p.closing)
+		if p.closing == nil {
+			p.closing = map[firewall.PortProto]bool{}
 		}
-		return m.startInstall()
-	case k == "enter":
+		pp := p.keep[p.keepCursor].PortProto
+		p.closing[pp] = !p.closing[pp]
+	case "enter":
 		return m.startInstall()
 	}
 	return m, nil
@@ -1086,9 +1101,9 @@ func (m Model) viewChecks() string {
 	case p.fetching:
 		lines = append(lines, "", "  "+m.frame()+" Ports listening publicly")
 		keys = "[q] quit"
-	case p.exposedErr != "":
+	case p.keepErr != "":
 		lines = append(lines, "")
-		lines = append(lines, m.wrapStyled(p.exposedErr, "  ", "  ", st.failed)...)
+		lines = append(lines, m.wrapStyled(p.keepErr, "  ", "  ", st.failed)...)
 		keys = "[Enter] try again   [q] quit"
 	case p.asking:
 		lines = append(lines, "")
@@ -1096,14 +1111,44 @@ func (m Model) viewChecks() string {
 			lines = append(lines, m.wrapStyled(install.ReservedNotice(r), "  ", "  ", st.dim)...)
 		}
 		keys = "[Enter] continue   [q] quit"
-		if p.answered < len(p.offered) {
-			q := install.ExposedQuestion(p.offered[p.answered]) + " (Y/n)"
-			lines = append(lines, m.wrapStyled(q, "  ", "  ", lipgloss.NewStyle())...)
-			keys = "[Enter] yes   [n] no   [q] quit"
+		if len(p.keep) > 0 {
+			if len(p.reserved) > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, m.keepLines()...)
+			keys = "[↑/↓] choose   [Space] keep or close   [Enter] continue   [q] quit"
 		}
 	}
 	lines = append(lines, "", "  "+st.dim.Render(keys))
 	return strings.Join(lines, "\n")
+}
+
+// keepLines returns the list of ports that stay open: "[x] 443/tcp  nginx",
+// unchecked "[ ]" for a port to close.
+func (m Model) keepLines() []string {
+	p := m.prep
+	st := m.cfg.styles
+	lines := []string{"  These ports stay open (uncheck a port to close it):"}
+	width := 0
+	for _, k := range p.keep {
+		width = max(width, len(k.String()))
+	}
+	for i, k := range p.keep {
+		mark := "[x]"
+		if p.closing[k.PortProto] {
+			mark = "[ ]"
+		}
+		first := "    "
+		if i == p.keepCursor {
+			first = "  › "
+		}
+		line := first + mark + " " + k.String()
+		if k.Program != "" {
+			line = padTo(line, 8+width+2) + st.dim.Render(k.Program)
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // checkLines returns a check: symbol, title, detail, then the action
