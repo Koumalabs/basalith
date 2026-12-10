@@ -114,11 +114,7 @@ func (p ModulePlan) edit(conf map[string]string, cur config.Settings) {
 		conf[config.KeyTLSKeyFile] = p.KeyFile
 	}
 	if len(p.AddPorts) > 0 {
-		var ps []string
-		for _, n := range append(slices.Clone(cur.ExtraPorts), p.AddPorts...) {
-			ps = append(ps, strconv.Itoa(n))
-		}
-		conf[config.KeyExtraPorts] = strings.Join(ps, ",")
+		conf[config.KeyExtraPorts] = config.FormatExtraPorts(append(slices.Clone(cur.ExtraPorts), p.AddPorts...), cur.ExtraUDPPorts)
 	}
 }
 
@@ -277,7 +273,7 @@ func (i *Installer) ufwKeepsOpen(ctx context.Context, s config.Settings, again s
 	if err != nil {
 		return err
 	}
-	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts,
+	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts, ExtraUDPPorts: s.ExtraUDPPorts,
 		CloseHTTP: !s.Modules.On(modules.Certificate), CachePort: cachePort(s)}
 	ports, err := firewall.UFWUncovered(ctx, i.Runner, i.Files, spec)
 	if err != nil || len(ports) == 0 {

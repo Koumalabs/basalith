@@ -83,7 +83,7 @@ func ApplyReport(ctx context.Context, r system.Runner, f system.Files, s Spec, p
 	if mode == "ufw" {
 		return applyUFW(ctx, r, f, s)
 	}
-	return Report{Mode: mode, Ports: s.OpenPorts()}, applyNft(ctx, r, f, s, probe)
+	return Report{Mode: mode, Ports: s.OpenPorts(), UDPPorts: s.UDPPorts()}, applyNft(ctx, r, f, s, probe)
 }
 
 // removeNft removes the "inet basalith" table if it exists, then

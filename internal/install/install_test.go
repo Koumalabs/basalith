@@ -1493,6 +1493,29 @@ func TestStepFirewall_ExtraPorts(t *testing.T) {
 	assert.Equal(t, "open ports: 22 (SSH), 80, 3000, 6432, 8443 · console on localhost only", stepDetail(fx.drain(), 2))
 }
 
+// The UDP ports of basalith.conf are opened, and kept when --open-ports
+// replaces the TCP list.
+func TestStepFirewall_UDPPorts(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.ExtraPorts, s.ExtraUDPPorts = []int{8080}, []int{51820}
+	fx.writeConf(confWith(s, nil))
+	in := fx.inputs()
+	in.ExtraPorts = []int{8443}
+	_, err := fx.inst.Run(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "8443,51820/udp", fx.conf()[config.KeyExtraPorts])
+	nft := fx.read(firewall.NftPath)
+	assert.Contains(t, nft, "tcp dport { 80, 6432, 8443 } accept")
+	assert.Contains(t, nft, "udp dport { 51820 } accept")
+	assert.Equal(t, "open ports: 22 (SSH), 80, 6432, 8443, 51820/udp · console on localhost only", stepDetail(fx.drain(), 2))
+}
+
+func TestFirewallDetail_UDP(t *testing.T) {
+	got := firewallDetail(firewall.Report{Mode: "ufw", Ports: []int{80}, UDPPorts: []int{51820}, DeniedUDP: []int{53}}, []int{22})
+	assert.Equal(t, "UFW, open ports: 80, 51820/udp; SSH stays with your UFW rules · 53/udp: refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed", got)
+}
+
 func TestStepFirewall_UFW(t *testing.T) {
 	fx := newFixture(t)
 	fx.fake.On("ufw status", out("Status: active\n"), nil)

@@ -31,8 +31,8 @@ func TestRules_Golden(t *testing.T) {
 func TestRules_NoTailscale(t *testing.T) {
 	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432}.Nft()
 	require.NoError(t, err)
-	assert.NotContains(t, string(got), "tailscale0")
 	assert.NotContains(t, string(got), "41641")
+	assert.NotContains(t, string(got), "udp dport {")
 	assert.NotContains(t, string(got), "443")
 	assert.NotContains(t, string(got), "5432")
 	assert.NotContains(t, string(got), "7400")
@@ -111,6 +111,7 @@ func TestNft_Syntax(t *testing.T) {
 		"without tailscale": {SSHPorts: []int{22, 2222}, PoolerPort: 6432},
 		"with tailscale":    {SSHPorts: []int{22}, PoolerPort: 6432, Tailscale: true},
 		"with cache":        {SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380, Tailscale: true},
+		"with udp":          {SSHPorts: []int{22}, PoolerPort: 6432, ExtraPorts: []int{8443}, ExtraUDPPorts: []int{53, 51820}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rules, err := s.Nft()
@@ -169,7 +170,7 @@ func TestSpecValidate_PoolerOnConfiguredPostgresPort(t *testing.T) {
 func TestNft_ExtraPortsAndNoHTTP(t *testing.T) {
 	// Unsorted list, with duplicates and the pooler itself.
 	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432,
-		ExtraPorts: []int{8443, 3000, 8443, 6432}, CloseHTTP: true}.Nft()
+		ExtraPorts: []int{8443, 3000, 8443, 6432}, ExtraUDPPorts: []int{51820, 53, 51820}, CloseHTTP: true}.Nft()
 	require.NoError(t, err)
 	want, err := os.ReadFile("testdata/extra-no-http.nft")
 	require.NoError(t, err)
@@ -246,4 +247,45 @@ func TestValidate_CachePortNotPostgres(t *testing.T) {
 	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380}.Validate())
 	// Moved: 5432 is free again.
 	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, PostgresPort: 5433, CachePort: 5432}.Validate())
+}
+
+// Traffic from VPN and container interfaces is accepted whatever the
+// Tailscale setting: a service listening on a private or Docker address
+// stays reachable from there. Tailscale only adds its UDP port.
+func TestNft_InternalInterfaces(t *testing.T) {
+	const ifaces = `iifname { "wg*", "tailscale0", "docker0", "br-*" } accept`
+	for _, ts := range []bool{false, true} {
+		got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, Tailscale: ts}.Nft()
+		require.NoError(t, err)
+		s := string(got)
+		require.Contains(t, s, ifaces)
+		assert.Less(t, strings.Index(s, "ct state invalid drop"), strings.Index(s, ifaces))
+		assert.NotContains(t, s, `iifname "tailscale0" accept`)
+		assert.Equal(t, ts, strings.Contains(s, "udp dport 41641 accept"))
+	}
+}
+
+func TestNft_UDPPorts(t *testing.T) {
+	got, err := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{51820}}.Nft()
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "udp dport { 51820 } accept")
+	assert.Contains(t, string(got), "tcp dport { 80, 6432 } accept", "a UDP port opens nothing in TCP")
+	assert.NotContains(t, string(got), "41641")
+}
+
+// Basalith listens only in TCP: no UDP port is reserved, only the range is checked.
+func TestSpecValidate_UDPPorts(t *testing.T) {
+	assert.NoError(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432,
+		ExtraUDPPorts: []int{5432, 7400, 6432, 22, 443}}.Validate())
+	for _, p := range []int{0, 65536, -1} {
+		var fe *firewall.Error
+		require.ErrorAs(t, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{p}}.Validate(), &fe)
+		assert.NotEmpty(t, fe.Fix)
+	}
+	b, err := json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "extra_udp_ports")
+	b, err = json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{51820}})
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"extra_udp_ports":[51820]`)
 }

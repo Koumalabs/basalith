@@ -848,6 +848,50 @@ func TestHealth_Firewall(t *testing.T) {
 	})
 }
 
+func TestHealth_FirewallUDP(t *testing.T) {
+	t.Run("UDP port in the table", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820}
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "tcp dport { 80, 6432 } accept",
+			"tcp dport { 80, 6432 } accept\n\t\tudp dport { 51820 } accept", 1)), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "51820/udp")
+	})
+	t.Run("UDP port missing from the table", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820}
+		// Open in TCP only: it does not count.
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "{ 80, 6432 }", "{ 80, 6432, 51820 }", 1)), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.Failed, r.Status)
+		assert.Contains(t, r.Detail, "51820/udp")
+		assert.NotEmpty(t, r.Fix)
+	})
+	t.Run("UFW, UDP port missing", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820}
+		fx.fake.On("ufw status", out("Status: active\n\n22/tcp                     ALLOW       Anywhere\n80/tcp                     ALLOW       Anywhere\n6432/tcp                   ALLOW       Anywhere\n51820/tcp                  ALLOW       Anywhere\n"), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.Failed, r.Status)
+		assert.Contains(t, r.Detail, "51820/udp")
+		assert.Contains(t, r.Fix, "sudo ufw allow 51820/udp")
+	})
+	t.Run("UFW, UDP port open", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820, 53}
+		fx.fake.On("ufw status", out("Status: active\n\n22/tcp                     ALLOW       Anywhere\n80/tcp                     ALLOW       Anywhere\n6432/tcp                   ALLOW       Anywhere\n51820/udp                  ALLOW       Anywhere\n53                         ALLOW       Anywhere\n"), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+	})
+}
+
+func TestNftPorts_UDP(t *testing.T) {
+	table := "tcp dport { 22, 6432 } accept\nudp dport { 53, 51820 } accept\nudp dport 41641 accept\n"
+	assert.Equal(t, map[int]bool{22: true, 6432: true}, nftPorts(table))
+	assert.Equal(t, map[int]bool{53: true, 51820: true, 41641: true}, nftUDPPorts(table))
+}
+
 func TestHealth_Fail2ban(t *testing.T) {
 	fx := newHealthFix(t)
 	fx.fake.On("fail2ban-client status", system.Result{}, exitErr(255, "Sorry but the jail 'basalith-pgbouncer' does not exist"))

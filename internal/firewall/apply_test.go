@@ -553,13 +553,13 @@ func (u *ufwSim) Run(_ context.Context, c system.Cmd) (system.Result, error) {
 			out += "Default: " + u.policy + " (incoming), allow (outgoing), disabled (routed)\n"
 		}
 		return system.Result{Stdout: []byte(out + "New profiles: skip\n")}, nil
-	case strings.HasPrefix(line, "ufw allow proto tcp from "):
+	case strings.HasPrefix(line, "ufw allow proto tcp from "), strings.HasPrefix(line, "ufw allow proto udp from "):
 		// "ufw allow proto tcp from 0.0.0.0/0 to any port N comment basalith":
 		// a single family, displayed as an "N/tcp ... Anywhere" rule.
 		require.Len(u.t, c.Args, 11, line)
 		require.Equal(u.t, []string{"to", "any", "port"}, c.Args[5:8], line)
 		require.Equal(u.t, []string{"comment", "basalith"}, c.Args[9:], line)
-		rule := c.Args[8] + "/tcp"
+		rule := c.Args[8] + "/" + c.Args[2]
 		switch c.Args[4] {
 		case "0.0.0.0/0":
 			if r := basalith4(rule); !slices.Contains(u.v4, r) {
@@ -1082,4 +1082,68 @@ func TestUFWSSHScope_InterfaceWide(t *testing.T) {
 	sc, err = firewall.UFWSSHScope(context.Background(), u, []int{22})
 	require.NoError(t, err)
 	assert.Equal(t, firewall.SSHScope{}, sc)
+}
+
+func TestApplyUFW_UDPPort(t *testing.T) {
+	u := newUFW(t, []string{user22, basalith4("80/tcp"), basalith4("6432/tcp")},
+		[]string{user22v6, basalith6("80/tcp"), basalith6("6432/tcp")})
+	s := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{51820}}
+	rep, err := firewall.ApplyReport(context.Background(), u, system.Files{Root: t.TempDir()}, s, okProbe)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ufw allow 51820/udp comment basalith"}, ufwCalls(u.Lines()))
+	assert.Equal(t, []int{51820}, rep.UDPPorts)
+	assert.Equal(t, []int{80, 6432}, rep.Ports, "a UDP port is not a TCP one")
+	assert.Contains(t, u.rules(), flat(basalith4("51820/udp"))[0])
+	assert.Contains(t, u.rules(), flat(basalith6("51820/udp"))[0])
+
+	// Applied again: nothing to do.
+	u.lines = nil
+	require.NoError(t, firewall.Apply(context.Background(), u, system.Files{Root: t.TempDir()}, s, okProbe))
+	assert.Empty(t, ufwCalls(u.Lines()))
+}
+
+func TestApplyUFW_RemovesDroppedUDPPort(t *testing.T) {
+	u := newUFW(t, []string{user22, basalith4("80/tcp"), basalith4("6432/tcp"), basalith4("51820/udp")},
+		[]string{user22v6, basalith6("80/tcp"), basalith6("6432/tcp"), basalith6("51820/udp")})
+	require.NoError(t, firewall.Apply(context.Background(), u, system.Files{Root: t.TempDir()}, spec, okProbe))
+	assert.Equal(t, []string{"ufw --force delete 8", "ufw --force delete 4"}, ufwCalls(u.Lines()))
+	assert.Equal(t, flat(user22, basalith4("80/tcp"), basalith4("6432/tcp"),
+		user22v6, basalith6("80/tcp"), basalith6("6432/tcp")), u.rules())
+}
+
+func TestApplyUFW_UDPOwnershipIsPerProtocol(t *testing.T) {
+	// A user rule on 51820/tcp opens nothing in UDP; a bare "53" (both
+	// protocols) is the user's: Basalith adds nothing on it.
+	u := newUFW(t, []string{user22, basalith4("80/tcp"), basalith4("6432/tcp"),
+		"51820/tcp                  ALLOW IN    Anywhere",
+		"53                         ALLOW IN    Anywhere"},
+		[]string{user22v6, basalith6("80/tcp"), basalith6("6432/tcp"),
+			"51820/tcp (v6)             ALLOW IN    Anywhere (v6)",
+			"53 (v6)                    ALLOW IN    Anywhere (v6)"})
+	s := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{53, 51820}}
+	rep, err := firewall.ApplyReport(context.Background(), u, system.Files{Root: t.TempDir()}, s, okProbe)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ufw allow 51820/udp comment basalith"}, ufwCalls(u.Lines()))
+	assert.Equal(t, []int{53, 51820}, rep.UDPPorts)
+}
+
+func TestRemoveUFW_RemovesUDPRules(t *testing.T) {
+	u := newUFW(t, []string{user22, basalith4("51820/udp")}, []string{user22v6, basalith6("51820/udp")})
+	got, err := firewall.Remove(context.Background(), u, system.Files{Root: newRoot(t)}, []int{22})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"51820/udp"}, got.UFWRules)
+	assert.Equal(t, flat(user22, user22v6), u.rules())
+}
+
+func TestApplyReport_NftUDPPorts(t *testing.T) {
+	root := newRoot(t)
+	s := firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{51820, 53}}
+	rep, err := firewall.ApplyReport(context.Background(), nftFake(t), system.Files{Root: root}, s, okProbe)
+	require.NoError(t, err)
+	assert.Equal(t, []int{53, 51820}, rep.UDPPorts)
+	data, err := os.ReadFile(filepath.Join(root, "etc/basalith/firewall.json"))
+	require.NoError(t, err)
+	var got firewall.Spec
+	require.NoError(t, json.Unmarshal(data, &got))
+	assert.Equal(t, []int{51820, 53}, got.ExtraUDPPorts, "kept for boot")
 }

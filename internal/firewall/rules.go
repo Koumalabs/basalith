@@ -41,6 +41,9 @@ type Spec struct {
 	ConsolePort  int `json:"console_port,omitempty"`
 	// ExtraPorts are the TCP ports opened in addition (firewall module).
 	ExtraPorts []int `json:"extra_ports,omitempty"`
+	// ExtraUDPPorts are the UDP ports opened in addition (firewall module).
+	// Basalith listens only in TCP: none is reserved.
+	ExtraUDPPorts []int `json:"extra_udp_ports,omitempty"`
 	// CachePort is the Valkey TLS port (cache module); zero: no cache. In
 	// nftables mode, new connections to it are limited per source address.
 	CachePort int `json:"cache_port,omitempty"`
@@ -132,8 +135,22 @@ func (s Spec) Validate() error {
 			return &Error{Cause: fmt.Sprintf("Port %d is the console one: Basalith never opens it.", p), Fix: extraFix}
 		}
 	}
+	for _, p := range s.ExtraUDPPorts {
+		if p < 1 || p > 65535 {
+			return &Error{Cause: fmt.Sprintf("The UDP port to open %d is invalid: it must be between 1 and 65535.", p), Fix: extraFix}
+		}
+	}
 	return nil
 }
+
+// UDPPorts returns the UDP ports opened in addition, sorted, without duplicates.
+func (s Spec) UDPPorts() []int { return uniqueSorted(s.ExtraUDPPorts) }
+
+// internalIfaces: VPN (WireGuard, Tailscale) and Docker networks (default
+// bridge, user networks). What comes in through them is accepted: a
+// service listening on a private or Docker address stays reachable from
+// there, whatever the open ports.
+const internalIfaces = `iifname { "wg*", "tailscale0", "docker0", "br-*" } accept`
 
 // validateCache refuses a cache port that is invalid or taken by another
 // component. Zero: no cache.
@@ -192,6 +209,7 @@ func (s Spec) Nft() ([]byte, error) {
 	b.WriteString("\t\tiif lo accept\n")
 	b.WriteString("\t\tct state established,related accept\n")
 	b.WriteString("\t\tct state invalid drop\n")
+	b.WriteString("\t\t" + internalIfaces + "\n")
 	b.WriteString("\t\tmeta l4proto { icmp, ipv6-icmp } accept\n")
 	// DHCPv6 replies (router link-local address): without them, the IPv6
 	// lease is not renewed.
@@ -207,8 +225,12 @@ func (s Spec) Nft() ([]byte, error) {
 		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache6 { ip6 saddr and ffff:ffff:ffff:ffff:: timeout 60s %s } drop\n", s.CachePort, cacheLimit)
 	}
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.OpenPorts()))
+	if udp := s.UDPPorts(); len(udp) > 0 {
+		fmt.Fprintf(&b, "\t\tudp dport { %s } accept\n", JoinPorts(udp))
+	}
 	if s.Tailscale {
-		b.WriteString("\t\tiifname \"tailscale0\" accept\n")
+		// The tailscale0 interface is in internalIfaces; its UDP port lets
+		// direct connections in.
 		b.WriteString("\t\tudp dport 41641 accept\n")
 	}
 	b.WriteString("\t}\n}\n")

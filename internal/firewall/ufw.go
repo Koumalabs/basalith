@@ -29,23 +29,27 @@ type ufwRule struct {
 
 var portSpec = regexp.MustCompile(`^(\d+)(/(tcp|udp))?$`)
 
-// tcpPort returns the port of a destination "N/tcp" or "N" (all
-// protocols). Profiles, ranges, lists and "/udp": false.
-func tcpPort(to string) (int, bool) {
+// protoPort returns the port of a destination "N/proto" or "N" (all
+// protocols). Profiles, ranges, lists and the other protocol: false.
+func protoPort(to, proto string) (int, bool) {
 	m := portSpec.FindStringSubmatch(to)
-	if m == nil || m[3] == "udp" {
+	if m == nil || (m[3] != "" && m[3] != proto) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(m[1])
 	return n, err == nil
 }
 
+// tcpPort returns the port of a destination "N/tcp" or "N" (all
+// protocols). Profiles, ranges, lists and "/udp": false.
+func tcpPort(to string) (int, bool) { return protoPort(to, "tcp") }
+
 // ours says whether the rule was added by Basalith: the comment, and the
-// exact form that "ufw allow N/tcp comment basalith" produces. A rule
-// of another form commented "basalith" is not ours.
+// exact form that "ufw allow N/tcp comment basalith" (or N/udp) produces.
+// A rule of another form commented "basalith" is not ours.
 func (u ufwRule) ours() bool {
-	_, isPort := tcpPort(u.to)
-	return u.comment == UFWComment && isPort && strings.HasSuffix(u.to, "/tcp") &&
+	m := portSpec.FindStringSubmatch(u.to)
+	return u.comment == UFWComment && m != nil && m[3] != "" &&
 		u.dest == "" && u.iface == "" && u.action == "ALLOW IN" && u.from == "Anywhere"
 }
 
@@ -58,34 +62,42 @@ func (u ufwRule) onPort(ports []int) bool {
 	return ok && slices.Contains(ports, n)
 }
 
+// on says whether the rule is about this port and protocol ("N" covers both).
+func (u ufwRule) on(pp PortProto) bool {
+	n, ok := protoPort(u.to, pp.Proto)
+	return ok && n == pp.Port
+}
+
 // userAllows says whether this is a user rule that lets traffic in on
-// port, whatever the source, interface or destination.
-func (u ufwRule) userAllows(port int) bool {
-	return !u.ours() && u.onPort([]int{port}) && (u.action == "ALLOW IN" || u.action == "ALLOW" ||
+// port, in tcp, whatever the source, interface or destination.
+func (u ufwRule) userAllows(port int) bool { return u.userAllowsPP(PortProto{port, "tcp"}) }
+
+func (u ufwRule) userAllowsPP(pp PortProto) bool {
+	return !u.ours() && u.on(pp) && (u.action == "ALLOW IN" || u.action == "ALLOW" ||
 		u.action == "LIMIT IN" || u.action == "LIMIT")
 }
 
 // denies says whether this is a user rule that refuses inbound traffic on
-// port (DENY or REJECT, not OUT), whatever the source.
-func (u ufwRule) denies(port int) bool {
-	return !u.ours() && u.onPort([]int{port}) && (u.action == "DENY IN" || u.action == "DENY" ||
+// the port (DENY or REJECT, not OUT), whatever the source.
+func (u ufwRule) denies(pp PortProto) bool {
+	return !u.ours() && u.on(pp) && (u.action == "DENY IN" || u.action == "DENY" ||
 		u.action == "REJECT IN" || u.action == "REJECT")
 }
 
-// deniedFirst says whether, in a family, the first rule on port (UFW
+// deniedFirst says whether, in a family, the first rule on the port (UFW
 // stops at the first one that matches) is a user refusal.
-func deniedFirst(rules []ufwRule, port int, families []bool) bool {
+func deniedFirst(rules []ufwRule, pp PortProto, families []bool) bool {
 	for _, v6 := range families {
 		first := ufwRule{}
 		for _, u := range rules {
-			if u.v6 != v6 || !(u.denies(port) || u.userAllows(port) || (u.ours() && u.onPort([]int{port}))) {
+			if u.v6 != v6 || !(u.denies(pp) || u.userAllowsPP(pp) || (u.ours() && u.on(pp))) {
 				continue
 			}
 			if first.num == 0 || u.num < first.num {
 				first = u
 			}
 		}
-		if first.num != 0 && first.denies(port) {
+		if first.num != 0 && first.denies(pp) {
 			return true
 		}
 	}
@@ -125,7 +137,7 @@ func parseUFW(out string) []ufwRule {
 			u.iface = to[k+1]
 			to = to[:k]
 		}
-		if _, isPort := tcpPort(lastOf(to)); len(to) == 2 && isPort {
+		if isPort := portSpec.MatchString(lastOf(to)); len(to) == 2 && isPort {
 			u.dest, u.to = to[0], to[1]
 		} else {
 			u.to = strings.Join(to, " ")
@@ -218,10 +230,16 @@ func descending(rules []ufwRule) []ufwRule {
 type UserRule struct {
 	Port              int
 	From, Iface, Dest string
+	// UDP: the rule is about the UDP port (ExtraUDPPorts).
+	UDP bool
 }
 
 func (u UserRule) String() string {
-	return fmt.Sprintf("%d: your UFW rule is kept (%s)", u.Port, u.Limits())
+	port := strconv.Itoa(u.Port)
+	if u.UDP {
+		port += "/udp"
+	}
+	return fmt.Sprintf("%s: your UFW rule is kept (%s)", port, u.Limits())
 }
 
 // Limits says what the rule is limited to: "from 203.0.113.4, on eth0".
@@ -244,14 +262,17 @@ func (u UserRule) Limits() string {
 // instead, and StaleKept when the old
 // Basalith rules were kept for lack of known SSH ports (UFW only).
 type Report struct {
-	Mode      string
-	Ports     []int
+	Mode  string
+	Ports []int
+	// UDPPorts: the UDP ports open to all (ExtraUDPPorts).
+	UDPPorts  []int
 	UserRules []UserRule
 	StaleKept bool
 	// Denied: the wanted ports that a user DENY or REJECT rule,
 	// placed before any opening, refuses in a family (UFW only).
-	// They are not in Ports.
-	Denied []int
+	// They are not in Ports. DeniedUDP: the same for the UDP ports.
+	Denied    []int
+	DeniedUDP []int
 }
 
 // UFWDefaults is the file where UFW says whether it manages IPv6 ("IPV6=no").
@@ -280,10 +301,22 @@ func ufwIPv6(f system.Files) bool {
 	return on
 }
 
-// ufwWanted returns the ports that Basalith wants to open in UFW. Never an SSH
+// ufwWanted returns the TCP ports that Basalith wants to open in UFW. Never an SSH
 // port: its rule stays the user's, which Basalith does not touch.
 func (s Spec) ufwWanted() []int {
 	return slices.DeleteFunc(s.OpenPorts(), func(p int) bool { return slices.Contains(s.SSHPorts, p) })
+}
+
+// ufwWantedPP returns the TCP ports of ufwWanted, then the UDP ports.
+func (s Spec) ufwWantedPP() []PortProto {
+	var out []PortProto
+	for _, p := range s.ufwWanted() {
+		out = append(out, PortProto{p, "tcp"})
+	}
+	for _, p := range s.UDPPorts() {
+		out = append(out, PortProto{p, "udp"})
+	}
+	return out
 }
 
 // anySource is the "everywhere" source of a family, for an addition in
@@ -322,22 +355,22 @@ func applyUFW(ctx context.Context, r system.Runner, f system.Files, s Spec) (Rep
 		families = append(families, true)
 	}
 	var keep []ufwKey
-	for _, p := range s.ufwWanted() {
-		w := strconv.Itoa(p) + "/tcp"
+	for _, pp := range s.ufwWantedPP() {
+		p, w := pp.Port, pp.String()
 		// A limited user rule, in one family or the other:
 		// the port is theirs in both. Basalith adds nothing and removes
 		// its old rules of the port (missing from keep).
-		all := append(userRulesOn(rules, p, false), userRulesOn(rules, p, true)...)
+		all := append(userRulesOnPP(rules, pp, false), userRulesOnPP(rules, pp, true)...)
 		if i := slices.IndexFunc(all, func(u ufwRule) bool { return !u.openToAll() }); i >= 0 {
 			u := all[i]
-			rep.UserRules = append(rep.UserRules, UserRule{Port: p, From: u.from, Iface: u.iface, Dest: u.dest})
+			rep.UserRules = append(rep.UserRules, UserRule{Port: p, From: u.from, Iface: u.iface, Dest: u.dest, UDP: pp.Proto == "udp"})
 			continue
 		}
 		// Otherwise, a family where the user already opens the port to all is
 		// theirs; Basalith fills in the others.
 		var missing, owned []bool
 		for _, v6 := range families {
-			if len(userRulesOn(rules, p, v6)) > 0 {
+			if len(userRulesOnPP(rules, pp, v6)) > 0 {
 				owned = append(owned, v6)
 				continue
 			}
@@ -346,7 +379,11 @@ func applyUFW(ctx context.Context, r system.Runner, f system.Files, s Spec) (Rep
 				missing = append(missing, v6)
 			}
 		}
-		rep.Ports = append(rep.Ports, p)
+		if pp.Proto == "udp" {
+			rep.UDPPorts = append(rep.UDPPorts, p)
+		} else {
+			rep.Ports = append(rep.Ports, p)
+		}
 		var adds [][]string
 		switch {
 		case len(missing) == 0:
@@ -354,7 +391,7 @@ func applyUFW(ctx context.Context, r system.Runner, f system.Files, s Spec) (Rep
 			adds = [][]string{{"allow", w, "comment", UFWComment}}
 		default:
 			for _, v6 := range missing {
-				adds = append(adds, []string{"allow", "proto", "tcp", "from", anySource(v6), "to", "any", "port", strconv.Itoa(p), "comment", UFWComment})
+				adds = append(adds, []string{"allow", "proto", pp.Proto, "from", anySource(v6), "to", "any", "port", strconv.Itoa(p), "comment", UFWComment})
 			}
 		}
 		for _, args := range adds {
@@ -369,8 +406,15 @@ func applyUFW(ctx context.Context, r system.Runner, f system.Files, s Spec) (Rep
 		return rep, err
 	}
 	rep.Ports = slices.DeleteFunc(rep.Ports, func(p int) bool {
-		if deniedFirst(rules, p, families) {
+		if deniedFirst(rules, PortProto{p, "tcp"}, families) {
 			rep.Denied = append(rep.Denied, p)
+			return true
+		}
+		return false
+	})
+	rep.UDPPorts = slices.DeleteFunc(rep.UDPPorts, func(p int) bool {
+		if deniedFirst(rules, PortProto{p, "udp"}, families) {
+			rep.DeniedUDP = append(rep.DeniedUDP, p)
 			return true
 		}
 		return false
@@ -395,12 +439,18 @@ func applyUFW(ctx context.Context, r system.Runner, f system.Files, s Spec) (Rep
 	return rep, nil
 }
 
-// userRulesOn returns the user rules that let traffic in on port,
+// userRulesOn returns the user rules that let traffic in on port, in tcp,
 // in this family.
 func userRulesOn(rules []ufwRule, port int, v6 bool) []ufwRule {
+	return userRulesOnPP(rules, PortProto{port, "tcp"}, v6)
+}
+
+// userRulesOnPP returns the user rules that let traffic in on the port,
+// in this family.
+func userRulesOnPP(rules []ufwRule, pp PortProto, v6 bool) []ufwRule {
 	var out []ufwRule
 	for _, u := range rules {
-		if u.v6 == v6 && u.userAllows(port) {
+		if u.v6 == v6 && u.userAllowsPP(pp) {
 			out = append(out, u)
 		}
 	}
@@ -462,7 +512,7 @@ func UFWPortClosed(ctx context.Context, r system.Runner, f system.Files, port in
 	if err != nil {
 		return PortBlock{}, err
 	}
-	if deniedFirst(rules, port, []bool{false}) {
+	if deniedFirst(rules, PortProto{port, "tcp"}, []bool{false}) {
 		return PortBlock{Closed: true, DeniedFirst: true}, nil
 	}
 	var limited *UserRule

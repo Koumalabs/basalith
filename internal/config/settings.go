@@ -78,7 +78,10 @@ type Settings struct {
 	CacheMaxClients         int
 	Modules                 modules.Set
 	TLSCertFile, TLSKeyFile string
-	ExtraPorts              []int
+	// ExtraPorts and ExtraUDPPorts: the TCP and UDP ports the firewall
+	// opens in addition (KeyExtraPorts: "443,8080,51820/udp").
+	ExtraPorts    []int
+	ExtraUDPPorts []int
 	// UpdatesHour: slot of the updates module (HH:MM). UpdatesNetwork: the
 	// update checks may go on the network.
 	UpdatesHour    string
@@ -242,17 +245,10 @@ func ParseSettings(vals map[string]string) (Settings, error) {
 		}
 	}
 
-	if v := strings.TrimSpace(vals[KeyExtraPorts]); v != "" {
-		for _, p := range splitList(v) {
-			n, err := strconv.Atoi(p)
-			if err != nil || n < 1 || n > 65535 {
-				add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
-				s.ExtraPorts = nil
-				break
-			}
-			s.ExtraPorts = append(s.ExtraPorts, n)
-		}
-		s.ExtraPorts = normalizePorts(s.ExtraPorts)
+	if tcp, udp, err := ParseExtraPorts(vals[KeyExtraPorts]); err != nil {
+		add(err.Error())
+	} else {
+		s.ExtraPorts, s.ExtraUDPPorts = tcp, udp
 	}
 
 	if err := s.Validate(); err != nil {
@@ -282,6 +278,57 @@ func joinProblems(problems []string) error {
 		return nil
 	}
 	return errors.New(strings.Join(uniq, "; "))
+}
+
+// extraPortsProblem: the message of an invalid KeyExtraPorts; it never
+// quotes the value.
+const extraPortsProblem = KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas (a UDP port ends with /udp)"
+
+// ParseExtraPorts reads a KeyExtraPorts value: "443,8080/tcp,51820/udp". A
+// bare port is TCP. Both lists come back sorted, without duplicates, nil
+// when empty.
+func ParseExtraPorts(v string) (tcp, udp []int, err error) {
+	for _, p := range splitList(strings.TrimSpace(v)) {
+		num, proto, hasProto := strings.Cut(p, "/")
+		if !hasProto {
+			proto = "tcp"
+		}
+		n, convErr := strconv.Atoi(num)
+		if convErr != nil || n < 1 || n > 65535 || !allDigits(num) {
+			return nil, nil, errors.New(extraPortsProblem)
+		}
+		switch strings.ToLower(proto) {
+		case "tcp":
+			tcp = append(tcp, n)
+		case "udp":
+			udp = append(udp, n)
+		default:
+			return nil, nil, errors.New(extraPortsProblem)
+		}
+	}
+	return normalizePorts(tcp), normalizePorts(udp), nil
+}
+
+// FormatExtraPorts writes the KeyExtraPorts value: TCP ports bare, then UDP
+// ports with "/udp" ("443,8080,51820/udp"); empty when both are.
+func FormatExtraPorts(tcp, udp []int) string {
+	var out []string
+	for _, p := range normalizePorts(tcp) {
+		out = append(out, strconv.Itoa(p))
+	}
+	for _, p := range normalizePorts(udp) {
+		out = append(out, strconv.Itoa(p)+"/udp")
+	}
+	return strings.Join(out, ",")
+}
+
+func allDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func normalizePorts(in []int) []int {
@@ -392,13 +439,19 @@ func (s Settings) Validate() error {
 	for _, p := range s.ExtraPorts {
 		switch {
 		case !valid(p):
-			add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
+			add(extraPortsProblem)
 		case p == s.PostgresPort:
 			add(fmt.Sprintf("%s contains %d, the Postgres port: Postgres is never opened to the Internet", KeyExtraPorts, p))
 		case cacheOn && p == s.CachePort:
 			add(fmt.Sprintf("%s contains %d, which is %s: the cache port is opened by the cache module itself", KeyExtraPorts, p, KeyCachePort))
 		case p == s.ConsolePort:
 			add(fmt.Sprintf("%s contains %d, the console port: the console is never opened to the Internet", KeyExtraPorts, p))
+		}
+	}
+	// Basalith listens only in TCP: no UDP port is reserved.
+	for _, p := range s.ExtraUDPPorts {
+		if !valid(p) {
+			add(extraPortsProblem)
 		}
 	}
 	return joinProblems(problems)
@@ -434,11 +487,12 @@ func (s Settings) Put(vals map[string]string) {
 	vals[KeyConsolePort] = strconv.Itoa(s.ConsolePort)
 	vals[KeyTLSCertFile] = s.TLSCertFile
 	vals[KeyTLSKeyFile] = s.TLSKeyFile
-	var extra []string
-	for _, p := range normalizePorts(s.ExtraPorts) {
-		extra = append(extra, strconv.Itoa(p))
+	// Written only when there is a port: an empty key is the default.
+	if extra := FormatExtraPorts(s.ExtraPorts, s.ExtraUDPPorts); extra != "" {
+		vals[KeyExtraPorts] = extra
+	} else {
+		delete(vals, KeyExtraPorts)
 	}
-	vals[KeyExtraPorts] = strings.Join(extra, ",")
 	for _, n := range modules.All() {
 		vals[n.Key()] = onOff(s.Modules.On(n))
 	}
@@ -472,6 +526,11 @@ func (s Settings) Put(vals map[string]string) {
 func (s Settings) Digest() string {
 	vals := map[string]string{}
 	s.Put(vals)
+	// Put no longer writes an empty KeyExtraPorts; the fingerprint keeps it,
+	// so that it does not change for a server installed before.
+	if _, ok := vals[KeyExtraPorts]; !ok {
+		vals[KeyExtraPorts] = ""
+	}
 	keys := make([]string, 0, len(vals))
 	for k := range vals {
 		keys = append(keys, k)

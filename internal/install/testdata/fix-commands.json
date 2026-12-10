@@ -312,6 +312,15 @@
   ]
  },
  {
+  "fix": "Run sudo ufw allow 51820/udp.",
+  "commands": [
+   "sudo ufw allow 51820/udp"
+  ],
+  "vars": [
+   "51820"
+  ]
+ },
+ {
   "fix": "Check UFW (sudo ufw status), then run sudo basalith doctor again.",
   "commands": [
    "sudo ufw status",

@@ -670,11 +670,10 @@ func mergeSettings(conf map[string]string, st State, in Inputs, tailscale bool) 
 	set(config.KeyTLSCertFile, in.CertFile)
 	set(config.KeyTLSKeyFile, in.KeyFile)
 	if in.ExtraPorts != nil {
-		var ps []string
-		for _, p := range in.ExtraPorts {
-			ps = append(ps, strconv.Itoa(p))
-		}
-		vals[config.KeyExtraPorts] = strings.Join(ps, ",")
+		// in.ExtraPorts replaces the TCP list; the UDP ports already in
+		// basalith.conf stay (an invalid value is refused just below).
+		_, udp, _ := config.ParseExtraPorts(vals[config.KeyExtraPorts])
+		vals[config.KeyExtraPorts] = config.FormatExtraPorts(in.ExtraPorts, udp)
 	}
 	s, err := parseSettings(vals)
 	if err != nil {

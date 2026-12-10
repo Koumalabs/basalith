@@ -1322,7 +1322,7 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 
 // --- firewall --------------------------------------------------------------
 
-var nftAccept = regexp.MustCompile(`tcp dport (?:\{([^}]*)\}|([\w-]+)) accept`)
+var nftAccept = regexp.MustCompile(`(tcp|udp) dport (?:\{([^}]*)\}|([\w-]+)) accept`)
 
 // expectedPorts: the ports the firewall must let in, other than SSH, with
 // what they are: the pooler, 80 with the certificate module, the cache with
@@ -1369,7 +1369,8 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 	}
 
 	ports, what := d.expectedPorts(set)
-	var open, restricted map[int]bool
+	udp := slices.Compact(slices.Sorted(slices.Values(d.Config.ExtraUDPPorts)))
+	var open, restricted, udpOpen, udpRestricted map[int]bool
 	var where, reload string
 	if mode == "ufw" {
 		where, reload = "UFW", "Run sudo ufw allow %d/tcp."
@@ -1378,6 +1379,7 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 			return bad(id, title, "UFW is not responding", "Check UFW (sudo ufw status), then run sudo basalith doctor again.")
 		}
 		open, restricted = ufwCoverage(string(res.Stdout), append(slices.Clone(ssh), ports...))
+		udpOpen, udpRestricted = ufwCoverageProto(string(res.Stdout), udp, "udp")
 	} else {
 		where, reload = "the inet basalith table", "Run sudo systemctl restart basalith-firewall.service, or run sudo basalith install again."
 		res, err := d.run(ctx, "nft", "-n", "list", "table", "inet", "basalith")
@@ -1386,6 +1388,7 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 				"Run sudo systemctl restart basalith-firewall.service, or run sudo basalith install again.")
 		}
 		open = nftPorts(string(res.Stdout))
+		udpOpen = nftUDPPorts(string(res.Stdout))
 	}
 
 	var probs []string
@@ -1406,10 +1409,25 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 			limited = append(limited, strconv.Itoa(p))
 		}
 	}
+	shown := firewall.JoinPorts(ports)
+	for _, p := range udp {
+		switch {
+		case !udpOpen[p]:
+			probs = append(probs, fmt.Sprintf("a UDP port from the list (%d/udp) is not open in %s", p, where))
+			if mode == "ufw" {
+				fixes = append(fixes, fmt.Sprintf("Run sudo ufw allow %d/udp.", p))
+			} else {
+				fixes = append(fixes, reload)
+			}
+		case udpRestricted[p]:
+			limited = append(limited, strconv.Itoa(p)+"/udp")
+		}
+		shown += fmt.Sprintf(", %d/udp", p)
+	}
 	if len(probs) > 0 {
 		return bad(id, title, strings.Join(probs, "; "), strings.Join(dedup(fixes), " "))
 	}
-	detail := where + " active, SSH and " + firewall.JoinPorts(ports) + " open"
+	detail := where + " active, SSH and " + shown + " open"
 	if len(limited) > 0 {
 		// A rule of yours, limited to a source: it counts, it is up to you to
 		// know whether it is enough.
@@ -1430,12 +1448,20 @@ func fixFor(mode, reload string, port int) string {
 var nftServices = map[string]int{"ssh": 22, "http": 80, "https": 443}
 
 // nftPorts reads the "tcp dport … accept" ports of an "nft list table".
-func nftPorts(out string) map[int]bool {
+func nftPorts(out string) map[int]bool { return nftProtoPorts(out, "tcp") }
+
+// nftUDPPorts reads the "udp dport … accept" ports of an "nft list table".
+func nftUDPPorts(out string) map[int]bool { return nftProtoPorts(out, "udp") }
+
+func nftProtoPorts(out, proto string) map[int]bool {
 	open := map[int]bool{}
 	for _, m := range nftAccept.FindAllStringSubmatch(out, -1) {
-		list := m[1]
+		if m[1] != proto {
+			continue
+		}
+		list := m[2]
 		if list == "" {
-			list = m[2]
+			list = m[3]
 		}
 		for _, tok := range strings.Split(list, ",") {
 			tok = strings.TrimSpace(tok)
@@ -1475,6 +1501,12 @@ func ufwPorts(out string) map[int]bool {
 // tailscale0") or to a destination address. A rule on all the ports
 // ("Anywhere on tailscale0") covers all the ports.
 func ufwCoverage(out string, each []int) (open, restricted map[int]bool) {
+	return ufwCoverageProto(out, each, "tcp")
+}
+
+// ufwCoverageProto is ufwCoverage for proto, "tcp" or "udp": "N/proto" and
+// "N" (both protocols) count; the SSH profiles only in tcp.
+func ufwCoverageProto(out string, each []int, proto string) (open, restricted map[int]bool) {
 	open, all := map[int]bool{}, map[int]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		to, iface, toAll, from, ok := ufwAllowIn(line)
@@ -1484,13 +1516,16 @@ func ufwCoverage(out string, each []int) (open, restricted map[int]bool) {
 		var ports []int
 		switch {
 		case to == "OpenSSH" || to == "SSH":
+			if proto != "tcp" {
+				continue
+			}
 			ports = []int{22}
 		case to == "Anywhere":
 			ports = each
 		default:
-			p, err := strconv.Atoi(strings.TrimSuffix(to, "/tcp"))
+			p, err := strconv.Atoi(strings.TrimSuffix(to, "/"+proto))
 			if err != nil {
-				continue // range, list, other profile or /udp
+				continue // range, list, other profile or other protocol
 			}
 			ports = []int{p}
 		}

@@ -235,7 +235,8 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 	_, _, tsPresent := hostcheck.Tailscale(ctx, r.i.Runner)
 	spec := firewall.Spec{SSHPorts: ports, SSHGuessed: !found, PoolerPort: r.in.PoolerPort, Tailscale: tsPresent,
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
-		ExtraPorts: r.in.ExtraPorts, CloseHTTP: !r.settings.Modules.On(modules.Certificate),
+		ExtraPorts: r.in.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
+		CloseHTTP: !r.settings.Modules.On(modules.Certificate),
 		CachePort: cachePort(r.settings)}
 	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(ports[0]))
 	if err != nil {
@@ -280,12 +281,12 @@ func firewallDetail(rep firewall.Report, ssh []int) string {
 	var parts []string
 	if rep.Mode == "ufw" {
 		open := "no open port"
-		if len(rep.Ports) > 0 {
-			open = "open ports: " + firewall.JoinPorts(rep.Ports)
+		if len(rep.Ports)+len(rep.UDPPorts) > 0 {
+			open = "open ports: " + joinWithUDP(rep.Ports, rep.UDPPorts)
 		}
 		parts = append(parts, "UFW, "+open+"; SSH stays with your UFW rules")
 	} else {
-		parts = append(parts, "open ports: "+firewall.JoinPorts(ssh)+" (SSH), "+firewall.JoinPorts(rep.Ports))
+		parts = append(parts, "open ports: "+firewall.JoinPorts(ssh)+" (SSH), "+joinWithUDP(rep.Ports, rep.UDPPorts))
 	}
 	for _, u := range rep.UserRules {
 		line := u.String()
@@ -299,10 +300,25 @@ func firewallDetail(rep firewall.Report, ssh []int) string {
 	for _, p := range rep.Denied {
 		parts = append(parts, strconv.Itoa(p)+": refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed")
 	}
+	for _, p := range rep.DeniedUDP {
+		parts = append(parts, strconv.Itoa(p)+"/udp: refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed")
+	}
 	if rep.StaleKept {
 		parts = append(parts, "SSH ports not found: the old Basalith UFW rules are kept, so as not to risk cutting SSH")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// joinWithUDP writes TCP ports bare, then UDP ports with "/udp" ("80, 6432, 51820/udp").
+func joinWithUDP(tcp, udp []int) string {
+	out := firewall.JoinPorts(tcp)
+	for _, p := range udp {
+		if out != "" {
+			out += ", "
+		}
+		out += strconv.Itoa(p) + "/udp"
+	}
+	return out
 }
 
 // withoutSSHRefusal removes from err the refusal of Remove for lack of known
