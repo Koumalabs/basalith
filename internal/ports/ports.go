@@ -178,6 +178,10 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 			add(tcp(80), OriginBasalith, "")
 		}
 	}
+	if s.Tailscale && !isUFW {
+		// The rules open Tailscale's UDP port when Tailscale runs.
+		add(firewall.PortProto{Port: firewall.TailscalePort, Proto: "udp"}, OriginBasalith, "")
+	}
 	for _, p := range s.ExtraPorts {
 		add(tcp(p), OriginKept, closeCommand(tcp(p)))
 	}
@@ -327,5 +331,10 @@ func CollectWith(ctx context.Context, h hostcheck.Host, r system.Runner, f syste
 			return View{}, err
 		}
 	}
-	return Build(ls, SpecOf(set, ssh), mode, sshNow, u), nil
+	s := SpecOf(set, ssh)
+	if mode == "nftables" {
+		// As the install does: Tailscale running, not the console setting.
+		_, _, s.Tailscale = hostcheck.Tailscale(ctx, r)
+	}
+	return Build(ls, s, mode, sshNow, u), nil
 }

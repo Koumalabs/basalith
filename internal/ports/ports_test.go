@@ -217,6 +217,7 @@ func TestCollect_Nftables(t *testing.T) {
 		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
 		On("systemctl", system.Result{}, fmt.Errorf("no")).
 		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
+		On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
 		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
 	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
 	require.NoError(t, err)
@@ -241,6 +242,7 @@ func TestCollect_SSHMovedBeforeRefresh(t *testing.T) {
 		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
 		On("systemctl", system.Result{}, fmt.Errorf("no")).
 		On("sshd -T", system.Result{Stdout: []byte("port 2222\n")}, nil).
+		On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
 		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
 	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
 	require.NoError(t, err)
@@ -343,7 +345,8 @@ func TestCollect_SSHGuessed(t *testing.T) {
 		return r.On("ss -ltnupH", system.Result{Stdout: []byte("tcp LISTEN 0 4096 0.0.0.0:3000 0.0.0.0:* users:((\"node\",pid=9,fd=3))\n")}, nil).
 			On("ss -ltnpH", system.Result{}, nil).
 			On("systemctl", system.Result{}, fmt.Errorf("no")).
-			On("sshd -T", system.Result{}, fmt.Errorf("no sshd"))
+			On("sshd -T", system.Result{}, fmt.Errorf("no sshd")).
+			On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
 	}
 	t.Run("nftables", func(t *testing.T) {
 		f := system.Files{Root: t.TempDir()}
@@ -381,4 +384,53 @@ func TestCollect_Off(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "off", v.Mode)
 	assert.Len(t, v.Open, 3)
+}
+
+// With Tailscale running, the rules open its UDP port (firewall.TailscalePort):
+// it is Basalith's, never "blocked". Without it, the port is not Basalith's.
+func TestBuild_TailscalePort(t *testing.T) {
+	ls := []hostcheck.Listener{tcp(22, "sshd"), udp(41641, "tailscaled")}
+	s := spec
+	s.Tailscale = true
+	v := ports.Build(ls, s, "nftables", []int{22}, ports.UFWState{})
+	assert.Contains(t, v.Open, ports.Entry{Port: 41641, Proto: "udp", Program: "tailscaled", Origin: ports.OriginBasalith})
+	assert.Empty(t, v.Blocked)
+
+	v = ports.Build(ls, spec, "nftables", []int{22}, ports.UFWState{})
+	for _, e := range v.Open {
+		assert.NotEqual(t, 41641, e.Port)
+	}
+	assert.Equal(t, []ports.Entry{{Port: 41641, Proto: "udp", Program: "tailscaled", Command: openCmd + "41641/udp"}}, v.Blocked)
+}
+
+// Collect knows Tailscale the way the install does: it is running, not the
+// console setting.
+func TestCollect_Tailscale(t *testing.T) {
+	ss := ssOut + "udp UNCONN 0 0 0.0.0.0:41641 0.0.0.0:* users:((\"tailscaled\",pid=7,fd=3))\n"
+	collect := func(ts system.Result, tsErr error, setting bool) ports.View {
+		f := system.Files{Root: t.TempDir()}
+		r := systemtest.New(t).
+			On("ss -ltnupH", system.Result{Stdout: []byte(ss)}, nil).
+			On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
+			On("systemctl", system.Result{}, fmt.Errorf("no")).
+			On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
+			On("tailscale status", ts, tsErr).
+			On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+		set := config.DefaultSettings()
+		set.Tailscale = setting
+		v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
+		require.NoError(t, err)
+		return v
+	}
+	running := system.Result{Stdout: []byte(`{"BackendState":"Running","Self":{"DNSName":"vps.ts.net.","TailscaleIPs":["100.64.0.10"]}}`)}
+	v := collect(running, nil, false)
+	assert.Contains(t, v.Open, ports.Entry{Port: 41641, Proto: "udp", Program: "tailscaled", Origin: ports.OriginBasalith})
+	for _, e := range v.Blocked {
+		assert.NotEqual(t, 41641, e.Port)
+	}
+
+	v = collect(system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound), true)
+	for _, e := range v.Open {
+		assert.NotEqual(t, 41641, e.Port, "the console setting is not Tailscale running")
+	}
 }

@@ -1478,8 +1478,15 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 
 	var probs []string
 	var fixes []string
+	// nftables: an SSH port missing from the table is the "ssh-rules" check
+	// (reported once, with refresh); with UFW, SSH stays checked here.
+	sshOpen := true
 	for _, p := range ssh {
-		if !open[p] {
+		if open[p] {
+			continue
+		}
+		sshOpen = false
+		if mode == "ufw" {
 			probs = append(probs, fmt.Sprintf("SSH port %d is not accepted by %s", p, where))
 			fixes = append(fixes, "Do not close your SSH session: add the rule first. "+fixFor(mode, reload, p))
 		}
@@ -1512,7 +1519,10 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 	if len(probs) > 0 {
 		return bad(id, title, strings.Join(probs, "; "), strings.Join(dedup(fixes), " "))
 	}
-	detail := where + " active, SSH and " + shown + " open"
+	detail := where + " active, " + shown + " open"
+	if sshOpen {
+		detail = where + " active, SSH and " + shown + " open"
+	}
 	if len(limited) > 0 {
 		// A rule of yours, limited to a source: it counts, it is up to you to
 		// know whether it is enough.

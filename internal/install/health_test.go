@@ -475,9 +475,9 @@ func TestHealth_ProblemsAreJoinedWithSemicolon(t *testing.T) {
 	t.Run("firewall", func(t *testing.T) {
 		fx := newHealthFix(t)
 		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "{ 80, 6432 }", "{ 80 }", 1)), nil)
-		fx.d.SSHPorts = func(context.Context) ([]int, error) { return []int{22, 2222}, nil }
+		fx.d.Config.ExtraPorts = []int{3000}
 		r := byID(t, Health(context.Background(), fx.d), "firewall")
-		assert.Contains(t, r.Detail, "SSH port 2222 is not accepted by the inet basalith table; ")
+		assert.Equal(t, "a port from the list (3000) is not open in the inet basalith table; the pooler port (6432) is not open in the inet basalith table", r.Detail)
 		assert.NotContains(t, r.Detail, " ; ")
 	})
 	t.Run("backups timer and unreadable folder", func(t *testing.T) {
@@ -825,13 +825,17 @@ func TestHealth_Firewall(t *testing.T) {
 		assert.Contains(t, r.Detail, "inet basalith")
 		assert.NotEmpty(t, r.Fix)
 	})
-	t.Run("SSH on another port, absent from the table", func(t *testing.T) {
+	t.Run("SSH on another port, absent from the table: reported once, by ssh-rules", func(t *testing.T) {
 		fx := newHealthFix(t)
 		fx.d.SSHPorts = func(context.Context) ([]int, error) { return []int{22, 2222}, nil }
-		r := byID(t, Health(context.Background(), fx.d), "firewall")
-		assert.Equal(t, hostcheck.Failed, r.Status)
-		assert.Contains(t, r.Detail, "SSH port 2222")
-		assert.NotContains(t, r.Detail, "SSH 22 ")
+		rs := Health(context.Background(), fx.d)
+		r := byID(t, rs, "firewall")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.NotContains(t, r.Detail, "SSH", "SSH is not said open while a port is missing")
+		s := byID(t, rs, "ssh-rules")
+		assert.Equal(t, hostcheck.Failed, s.Status)
+		assert.True(t, s.Blocking)
+		assert.Equal(t, "sshd listens on 2222, which the firewall does not let in", s.Detail)
 	})
 	t.Run("ensemble de ports", func(t *testing.T) {
 		fx := newHealthFix(t)

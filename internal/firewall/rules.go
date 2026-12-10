@@ -150,6 +150,9 @@ func (s Spec) Validate() error {
 // UDPPorts returns the UDP ports opened in addition, sorted, without duplicates.
 func (s Spec) UDPPorts() []int { return uniqueSorted(s.ExtraUDPPorts) }
 
+// TailscalePort is Tailscale's UDP port, opened when Tailscale runs (Spec.Tailscale).
+const TailscalePort = 41641
+
 // internalIfaces: VPN (WireGuard, Tailscale) and Docker networks (default
 // bridge, user networks). What comes in through them is accepted: a
 // service listening on a private or Docker address stays reachable from
@@ -237,7 +240,7 @@ func (s Spec) Nft() ([]byte, error) {
 	if s.Tailscale {
 		// The tailscale0 interface is in internalIfaces; its UDP port lets
 		// direct connections in.
-		b.WriteString("\t\tudp dport 41641 accept\n")
+		fmt.Fprintf(&b, "\t\tudp dport %d accept\n", TailscalePort)
 	}
 	b.WriteString("\t}\n}\n")
 	return b.Bytes(), nil
