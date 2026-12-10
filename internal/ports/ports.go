@@ -219,8 +219,10 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 		if e.Program == "" {
 			e.Program = "sshd"
 		}
-		if !isUFW {
-			e.Command = RefreshCommand
+		e.Command = RefreshCommand
+		if isUFW {
+			// The user runs it: Basalith never writes a user UFW rule.
+			e.Command = "sudo ufw allow " + k.String()
 		}
 		sshBlocked[k] = true
 		v.Blocked = append(v.Blocked, e)
@@ -284,14 +286,24 @@ func Collect(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Fi
 	if err != nil {
 		return View{}, err
 	}
-	sshNow, _, err := hostcheck.FindSSHPorts(ctx, r, f)
+	sshNow, found, err := hostcheck.FindSSHPorts(ctx, r, f)
 	if err != nil {
 		return View{}, err
 	}
 	ssh := sshNow
 	var saved firewall.Spec
+	hasSaved := false
 	if data, err := f.Read(firewall.SpecPath); err == nil && json.Unmarshal(data, &saved) == nil && len(saved.SSHPorts) > 0 {
-		ssh = saved.SSHPorts
+		ssh, hasSaved = saved.SSHPorts, true
+	}
+	if !found {
+		// A guess (22) is not a port sshd uses: never listed as a blocked
+		// SSH port. Nothing says sshd moved either: the saved SSH ports stay
+		// shown as in use.
+		if !hasSaved {
+			ssh = nil
+		}
+		sshNow = ssh
 	}
 	var u UFWState
 	if mode == "ufw" {

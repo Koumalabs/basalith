@@ -128,6 +128,29 @@ func TestApply_FailureRestoresSavedFiles(t *testing.T) {
 	}
 }
 
+// The saved rules cannot be put back: the error says so.
+func TestApply_RestoreFailureIsReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the permissions")
+	}
+	root := newRoot(t)
+	require.NoError(t, firewall.Apply(context.Background(), nftFake(t), system.Files{Root: root}, spec, okProbe))
+	dir := filepath.Join(root, "etc/basalith")
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	// The probe fails after the new files are written, and the folder
+	// becomes read-only: they cannot be put back.
+	probe := func(context.Context) error {
+		require.NoError(t, os.Chmod(dir, 0o500))
+		return errors.New("refused")
+	}
+	moved := firewall.Spec{SSHPorts: []int{2222}, PoolerPort: 6432}
+	err := firewall.Apply(context.Background(), nftFake(t), system.Files{Root: root}, moved, probe)
+	var fe *firewall.Error
+	require.ErrorAs(t, err, &fe)
+	assert.Contains(t, fe.Cause, "SSH no longer answered")
+	assert.Contains(t, fe.Cause, "could not be put back")
+}
+
 // A failed first load leaves no file: boot has nothing to load.
 func TestApply_FirstFailureLeavesNoFile(t *testing.T) {
 	root := newRoot(t)

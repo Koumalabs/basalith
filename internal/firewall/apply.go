@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,7 +89,16 @@ func ApplyReport(ctx context.Context, r system.Runner, f system.Files, s Spec, p
 	saved := snapshot(f, NftPath, SpecPath)
 	confirmed, err := applyNft(ctx, r, f, s, probe)
 	if err != nil && !confirmed {
-		saved.restore(f)
+		if rerr := saved.restore(f); rerr != nil {
+			msg := " The previous rules could not be put back in " + NftPath + " and " + SpecPath +
+				": they would be loaded at the next boot without a check. Run sudo basalith install again before any reboot."
+			var fe *Error
+			if errors.As(err, &fe) {
+				err = errors.Join(&Error{Cause: fe.Cause + msg, Fix: fe.Fix}, rerr)
+			} else {
+				err = errors.Join(err, fmt.Errorf("putting back the saved rules: %w", rerr))
+			}
+		}
 	}
 	return Report{Mode: mode, Ports: s.OpenPorts(), UDPPorts: s.UDPPorts()}, err
 }
@@ -111,15 +121,29 @@ func snapshot(f system.Files, paths ...string) savedFiles {
 	return s
 }
 
-// restore puts the files back as they were, or removes those that did not exist.
-func (s savedFiles) restore(f system.Files) {
+// restore puts the files back as they were, or removes those that did not
+// exist; a file already as it was is not touched. It returns every failure.
+func (s savedFiles) restore(f system.Files) error {
+	var errs []error
 	for p, data := range s {
+		cur, err := f.Read(p)
 		if data == nil {
-			_ = f.Remove(p)
-		} else {
-			_ = f.Write(p, data, 0o644, "root", "root")
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err := f.Remove(p); err != nil {
+				errs = append(errs, fmt.Errorf("removing %s: %w", p, err))
+			}
+			continue
+		}
+		if err == nil && bytes.Equal(cur, data) {
+			continue
+		}
+		if err := f.Write(p, data, 0o644, "root", "root"); err != nil {
+			errs = append(errs, fmt.Errorf("writing %s back: %w", p, err))
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // removeNft removes the "inet basalith" table if it exists, then

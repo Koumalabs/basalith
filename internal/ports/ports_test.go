@@ -96,14 +96,14 @@ func TestBuild_SSHNotInRulesYet(t *testing.T) {
 	assert.Equal(t, []ports.Entry{{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH, Command: ports.RefreshCommand}}, v.Blocked)
 }
 
-// UFW, default deny, no rule allows sshd's port: blocked, without a command
-// (SSH stays with the user's UFW rules).
+// UFW, default deny, no rule allows sshd's port: blocked, with the ufw
+// command the user runs (Basalith never writes a user UFW rule).
 func TestBuild_UFWSSHNotAllowed(t *testing.T) {
 	s := spec
 	s.SSHPorts = []int{2222}
 	u := ports.UFWState{DefaultIncoming: "deny", Allowed: []firewall.PortProto{pp(22, "tcp")}}
 	v := ports.Build([]hostcheck.Listener{tcp(2222, "sshd")}, s, "ufw", []int{2222}, u)
-	assert.Equal(t, []ports.Entry{{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH}}, v.Blocked)
+	assert.Equal(t, []ports.Entry{{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH, Command: "sudo ufw allow 2222/tcp"}}, v.Blocked)
 }
 
 func TestBuild_Docker(t *testing.T) {
@@ -333,6 +333,43 @@ func TestBuild_DockerNeverOpen(t *testing.T) {
 		assert.NotEqual(t, 8080, e.Port)
 	}
 	assert.Equal(t, []ports.Entry{{Port: 8080, Proto: "tcp", Program: "docker-proxy", Origin: ports.OriginDocker}}, v.Docker)
+}
+
+// SSH ports only guessed (sshd -T fails, ss finds no sshd): the guess 22 is
+// never listed as a blocked SSH port, and the saved SSH ports are not shown
+// as "no longer used" (nothing says sshd moved).
+func TestCollect_SSHGuessed(t *testing.T) {
+	guessed := func(t *testing.T, r *systemtest.Fake) *systemtest.Fake {
+		return r.On("ss -ltnupH", system.Result{Stdout: []byte("tcp LISTEN 0 4096 0.0.0.0:3000 0.0.0.0:* users:((\"node\",pid=9,fd=3))\n")}, nil).
+			On("ss -ltnpH", system.Result{}, nil).
+			On("systemctl", system.Result{}, fmt.Errorf("no")).
+			On("sshd -T", system.Result{}, fmt.Errorf("no sshd"))
+	}
+	t.Run("nftables", func(t *testing.T) {
+		f := system.Files{Root: t.TempDir()}
+		require.NoError(t, f.MkdirAll("/etc/basalith", 0o755, "", ""))
+		b, _ := json.Marshal(firewall.Spec{SSHPorts: []int{2222}, PoolerPort: 6432})
+		require.NoError(t, f.Write(firewall.SpecPath, b, 0o644, "", ""))
+		r := guessed(t, systemtest.New(t)).On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+		v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
+		require.NoError(t, err)
+		assert.Contains(t, v.Open, ports.Entry{Port: 2222, Proto: "tcp", Origin: ports.OriginSSH})
+		for _, e := range v.Blocked {
+			assert.NotEqual(t, 22, e.Port)
+		}
+	})
+	t.Run("ufw", func(t *testing.T) {
+		f := system.Files{Root: t.TempDir()}
+		r := guessed(t, systemtest.New(t)).
+			On("ufw status", system.Result{Stdout: []byte("Status: active\n")}, nil).
+			On("ufw status verbose", system.Result{Stdout: []byte("Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n")}, nil).
+			On("ufw status numbered", system.Result{Stdout: []byte("Status: active\n")}, nil)
+		v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
+		require.NoError(t, err)
+		for _, e := range v.Blocked {
+			assert.NotEqual(t, 22, e.Port)
+		}
+	})
 }
 
 func TestCollect_Off(t *testing.T) {

@@ -362,3 +362,42 @@ func TestSetFirewallPort_UFWStaleSSH(t *testing.T) {
 	assert.Contains(t, lines, "ufw --force delete 2")
 	assert.NotContains(t, lines, "ufw --force delete 1")
 }
+
+// UFW: an SSH port sshd uses is opened by the user's UFW rules, never by
+// Basalith. Allowed by a rule: already open; otherwise refused with the ufw
+// command to run.
+func TestSetFirewallPort_UFWSSHPort(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.fake.On("sshd -T", out("port 2222\n"), nil)
+	fx.ufwActive("22/tcp                     ALLOW IN    Anywhere",
+		"6432/tcp                   ALLOW IN    Anywhere                   # basalith",
+		"80/tcp                     ALLOW IN    Anywhere                   # basalith")
+	before := fx.snapshot()
+	err := fx.setPort("2222", true)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, "2222/tcp is an SSH port: in UFW mode, SSH stays with your UFW rules.", se.Cause)
+	assert.Equal(t, "Run sudo ufw allow 2222/tcp.", se.Fix)
+	assert.Equal(t, before, fx.snapshot())
+
+	fx.ufwActive("2222/tcp                   ALLOW IN    Anywhere",
+		"6432/tcp                   ALLOW IN    Anywhere                   # basalith",
+		"80/tcp                     ALLOW IN    Anywhere                   # basalith")
+	assert.ErrorIs(t, fx.setPort("2222", true), ErrPortAlreadyOpen)
+}
+
+// SSH ports only guessed: the guess 22 is not reloaded as an SSH port (the
+// answer stays "already open", like before) and close stays refused.
+func TestSetFirewallPort_SSHGuessed(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	require.NoError(t, os.WriteFile(filepath.Join(fx.root, firewall.SpecPath), []byte(`{"ssh_ports":[2222],"pooler_port":6432}`), 0o644))
+	fx.sshGuessed()
+	n := len(fx.fake.Lines())
+	assert.ErrorIs(t, fx.setPort("22", true), ErrPortAlreadyOpen)
+	assert.NotContains(t, fx.since(n), fwLoad)
+	var se *StepError
+	require.ErrorAs(t, fx.setPort("22", false), &se)
+	assert.Contains(t, se.Cause, "SSH port in use")
+}

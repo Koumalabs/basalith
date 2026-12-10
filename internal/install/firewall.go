@@ -90,9 +90,9 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 		return &StepError{Cause: firewall.SpecPath + " is unreadable: its SSH ports would be lost.",
 			Fix: "Run sudo basalith install again: it writes the file again. Then run this command again."}
 	}
-	var ufwOurs []firewall.PortProto
+	var ufwAllowed, ufwOurs []firewall.PortProto
 	if mode == "ufw" {
-		if _, ufwOurs, err = firewall.UFWAllowed(ctx, i.Runner); err != nil {
+		if ufwAllowed, ufwOurs, err = firewall.UFWAllowed(ctx, i.Runner); err != nil {
 			return err
 		}
 	}
@@ -106,15 +106,27 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 	// saved: the SSH ports the loaded rules open (nftables mode only).
 	inSaved := tcp && slices.Contains(saved, p.Port)
 	changed := false
+	// sshPort: a port sshd uses now. A guess (22, found false) is not one.
+	sshPort := found && tcp && slices.Contains(sshNow, p.Port)
 	if open {
-		// nftables: an SSH port sshd uses is open only once it is in the
-		// rules (refresh not run yet: the reload below adds it). UFW: SSH
-		// stays with the user's rules, Basalith never opens it.
-		sshOpen := inSaved || (mode == "ufw" && slices.Contains(sshNow, p.Port))
-		if listed || (tcp && (sshOpen || basalithPort(d, p.Port))) {
+		switch {
+		case !found && tcp && slices.Contains(sshNow, p.Port):
+			// The guess is in every reload already: nothing to change.
+			return ErrPortAlreadyOpen
+		case sshPort && mode == "ufw":
+			// SSH stays with the user's UFW rules: Basalith never opens it.
+			if slices.Contains(ufwAllowed, p) {
+				return ErrPortAlreadyOpen
+			}
+			return &StepError{Cause: p.String() + " is an SSH port: in UFW mode, SSH stays with your UFW rules.",
+				Fix: "Run sudo ufw allow " + p.String() + "."}
+		case listed || (tcp && (inSaved || basalithPort(d, p.Port))):
 			return ErrPortAlreadyOpen
 		}
-		if !(tcp && slices.Contains(sshNow, p.Port)) {
+		// nftables: an SSH port sshd uses but the rules do not open yet
+		// (refresh not run) is added by the reload below (ssh = sshNow ∪
+		// saved), without being listed in basalith.conf.
+		if !sshPort {
 			*list = append(slices.Clone(*list), p.Port)
 			slices.Sort(*list)
 			changed = true
