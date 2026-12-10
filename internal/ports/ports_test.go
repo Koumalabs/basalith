@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
+	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/system/systemtest"
@@ -179,25 +181,37 @@ udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*
 func TestCollect_Nftables(t *testing.T) {
 	f := system.Files{Root: t.TempDir()}
 	require.NoError(t, f.MkdirAll("/etc/basalith", 0o755, "", ""))
-	b, _ := json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, ExtraUDPPorts: []int{51820}})
+	// The saved spec is stale: only its SSH ports count, the rest comes
+	// from basalith.conf.
+	b, _ := json.Marshal(firewall.Spec{SSHPorts: []int{22, 2222}, PoolerPort: 6432, ExtraPorts: []int{9999}})
 	require.NoError(t, f.Write(firewall.SpecPath, b, 0o644, "", ""))
+	set := config.DefaultSettings()
+	set.ExtraUDPPorts = []int{51820}
 	r := systemtest.New(t).
 		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil).
 		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
 		On("systemctl", system.Result{}, fmt.Errorf("no")).
 		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
 		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
-	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, true)
+	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
 	require.NoError(t, err)
 	assert.Equal(t, "nftables", v.Mode)
 	assert.Contains(t, v.Open, ports.Entry{Port: 51820, Proto: "udp", Origin: ports.OriginKept, Command: closeCmd + "51820/udp"})
+	assert.Contains(t, v.Open, ports.Entry{Port: 2222, Proto: "tcp", Origin: ports.OriginSSHOld, Command: closeCmd + "2222/tcp"})
+	for _, e := range v.Open {
+		assert.NotEqual(t, 9999, e.Port, "extra ports come from basalith.conf, not firewall.json")
+	}
 	assert.Equal(t, []ports.Entry{{Port: 3000, Proto: "tcp", Program: "node", Command: openCmd + "3000/tcp"}}, v.Blocked)
 }
 
 func TestCollect_UFW(t *testing.T) {
 	f := system.Files{Root: t.TempDir()}
+	set := config.DefaultSettings()
+	set.ExtraPorts = []int{443}
+	set.ExtraUDPPorts = []int{51820}
+	set.PostgresPort = 15432
 	r := systemtest.New(t).
-		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut + "tcp LISTEN 0 4096 0.0.0.0:15432 0.0.0.0:* users:((\"postgres\",pid=11,fd=3))\n")}, nil).
 		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
 		On("systemctl", system.Result{}, fmt.Errorf("no")).
 		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
@@ -210,24 +224,77 @@ func TestCollect_UFW(t *testing.T) {
 [ 1] 22/tcp                     ALLOW IN    Anywhere
 [ 2] 6432/tcp                   ALLOW IN    Anywhere                   # basalith
 [ 3] 3000                       ALLOW IN    203.0.113.4
-[ 4] 22/tcp (v6)                ALLOW IN    Anywhere (v6)
+[ 4] 443/tcp                    ALLOW IN    Anywhere                   # basalith
+[ 5] 51820/udp                  ALLOW IN    Anywhere                   # basalith
+[ 6] 80/tcp                     ALLOW IN    Anywhere                   # basalith
+[ 7] 22/tcp (v6)                ALLOW IN    Anywhere (v6)
 `)}, nil)
-	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, true)
+	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
 	require.NoError(t, err)
 	assert.Equal(t, "ufw", v.Mode)
 	assert.Equal(t, []ports.Entry{
 		{Port: 22, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH},
+		{Port: 80, Proto: "tcp", Origin: ports.OriginBasalith},
+		{Port: 443, Proto: "tcp", Origin: ports.OriginKept, Command: closeCmd + "443/tcp"},
 		{Port: 3000, Proto: "tcp", Program: "node", Origin: ports.OriginUFWUser},
 		{Port: 3000, Proto: "udp", Origin: ports.OriginUFWUser},
 		{Port: 6432, Proto: "tcp", Origin: ports.OriginBasalith},
+		{Port: 51820, Proto: "udp", Origin: ports.OriginKept, Command: closeCmd + "51820/udp"},
 	}, v.Open)
-	assert.Equal(t, []ports.Entry{{Port: 51820, Proto: "udp", Command: openCmd + "51820/udp"}}, v.Blocked)
+	// A custom Postgres port listening publicly is never offered.
+	assert.Equal(t, []ports.Entry{{Port: 15432, Proto: "tcp", Program: "postgres"}}, v.Blocked)
+}
+
+func TestCollect_UFWDefaultUnreadable(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	r := systemtest.New(t).
+		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("systemctl", system.Result{}, fmt.Errorf("no")).
+		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
+		On("ufw status", system.Result{Stdout: []byte("Status: active\n")}, nil).
+		On("ufw status verbose", system.Result{}, fmt.Errorf("ufw failed"))
+	_, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
+	require.Error(t, err)
+}
+
+func TestBuild_UFWDefaultUnknown(t *testing.T) {
+	u := ports.UFWState{Allowed: []firewall.PortProto{pp(22, "tcp")}}
+	v := ports.Build([]hostcheck.Listener{tcp(4000, "api")}, spec, "ufw", []int{22}, u)
+	assert.Empty(t, v.Blocked)
+	assert.Equal(t, "Could not read UFW's default policy.", v.Note)
+}
+
+// DHCP client sockets are not services: they are in no list.
+func TestBuild_DHCPClientLeftOut(t *testing.T) {
+	ls := []hostcheck.Listener{udp(68, "dhclient"), udp(546, "systemd-networkd"), udp(5353, "avahi-daemon")}
+	for _, mode := range []string{"nftables", "off"} {
+		v := ports.Build(ls, spec, mode, []int{22}, ports.UFWState{})
+		all := append(append(append([]ports.Entry{}, v.Open...), v.Docker...), v.Blocked...)
+		for _, e := range all {
+			assert.NotContains(t, []int{68, 546}, e.Port, mode)
+		}
+		assert.Contains(t, all, ports.Entry{Port: 5353, Proto: "udp", Program: "avahi-daemon", Command: map[string]string{"nftables": openCmd + "5353/udp", "off": ""}[mode]}, mode)
+	}
+}
+
+// A port published by Docker is never in Open, even when a rule opens it.
+func TestBuild_DockerNeverOpen(t *testing.T) {
+	s := spec
+	s.ExtraPorts = []int{8080}
+	v := ports.Build([]hostcheck.Listener{tcp(8080, "docker-proxy")}, s, "nftables", []int{22}, ports.UFWState{})
+	for _, e := range v.Open {
+		assert.NotEqual(t, 8080, e.Port)
+	}
+	assert.Equal(t, []ports.Entry{{Port: 8080, Proto: "tcp", Program: "docker-proxy", Origin: ports.OriginDocker}}, v.Docker)
 }
 
 func TestCollect_Off(t *testing.T) {
 	f := system.Files{Root: t.TempDir()}
 	r := systemtest.New(t).On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil)
-	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, false)
+	set := config.DefaultSettings()
+	set.Modules[modules.Firewall] = false
+	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
 	require.NoError(t, err)
 	assert.Equal(t, "off", v.Mode)
 	assert.Len(t, v.Open, 3)

@@ -12,6 +12,7 @@ import (
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
+	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/system"
 )
 
@@ -57,10 +58,15 @@ type UFWState struct {
 }
 
 const (
-	noteUFWAllow = "UFW lets every port in by default: nothing is blocked."
-	noteOff      = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it: sudo basalith module enable firewall"
-	dockerProxy  = "docker-proxy"
+	noteUFWAllow   = "UFW lets every port in by default: nothing is blocked."
+	noteUFWUnknown = "Could not read UFW's default policy."
+	noteOff        = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it: sudo basalith module enable firewall"
+	dockerProxy    = "docker-proxy"
 )
+
+// dhcpClient are the DHCP client sockets (68/udp, 546/udp for DHCPv6):
+// they are not services, they are in no list.
+var dhcpClient = []firewall.PortProto{{Port: 68, Proto: "udp"}, {Port: 546, Proto: "udp"}}
 
 func openCommand(k firewall.PortProto) string  { return "sudo basalith firewall open " + k.String() }
 func closeCommand(k firewall.PortProto) string { return "sudo basalith firewall close " + k.String() }
@@ -77,6 +83,9 @@ func merge(ls []hostcheck.Listener) (map[firewall.PortProto]*listening, []firewa
 	var order []firewall.PortProto
 	for _, l := range ls {
 		k := firewall.PortProto{Port: l.Port, Proto: l.Proto}
+		if slices.Contains(dhcpClient, k) {
+			continue
+		}
 		e := m[k]
 		if e == nil {
 			e = &listening{}
@@ -128,7 +137,8 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 	isUFW := mode == "ufw"
 	open := map[firewall.PortProto]bool{}
 	add := func(k firewall.PortProto, origin Origin, cmd string) {
-		if open[k] || k.Port == 0 {
+		// A port published by Docker is only in the Docker list.
+		if open[k] || k.Port == 0 || (listen[k] != nil && listen[k].docker) {
 			return
 		}
 		if isUFW {
@@ -154,8 +164,6 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 			add(k, OriginSSHOld, closeCommand(k))
 		}
 	}
-	// A saved spec always has the pooler: without it (UFW, no saved spec),
-	// only the rules say what Basalith opens.
 	if s.PoolerPort != 0 {
 		add(tcp(s.PoolerPort), OriginBasalith, "")
 		add(tcp(s.CachePort), OriginBasalith, "")
@@ -175,10 +183,17 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 			add(k, OriginBasalith, "")
 		}
 		for _, k := range ufw.Allowed {
-			add(k, OriginUFWUser, "")
+			if !slices.Contains(dhcpClient, k) {
+				add(k, OriginUFWUser, "")
+			}
 		}
-		if d := ufw.DefaultIncoming; d != "deny" && d != "reject" {
+		switch ufw.DefaultIncoming {
+		case "deny", "reject":
+		default:
 			v.Note = noteUFWAllow
+			if ufw.DefaultIncoming != "allow" {
+				v.Note = noteUFWUnknown
+			}
 			sortEntries(v.Open, v.Docker)
 			return v
 		}
@@ -212,40 +227,53 @@ func sortEntries(lists ...[]Entry) {
 	}
 }
 
-// Collect reads the machine, then calls Build. moduleOn false: the firewall
-// module is disabled, mode "off". Read-only.
-func Collect(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, moduleOn bool) (View, error) {
+// SpecOf is what Basalith opens according to basalith.conf (the source of
+// truth), with these SSH ports: the same Spec install builds.
+func SpecOf(set config.Settings, ssh []int) firewall.Spec {
+	d := set.WithDefaultPorts()
+	s := firewall.Spec{SSHPorts: ssh, PoolerPort: d.PoolerPort, Tailscale: d.Tailscale,
+		PostgresPort: d.PostgresPort, ConsolePort: d.ConsolePort,
+		ExtraPorts: d.ExtraPorts, ExtraUDPPorts: d.ExtraUDPPorts,
+		CloseHTTP: !d.Modules.On(modules.Certificate)}
+	if d.Modules.On(modules.Cache) {
+		s.CachePort = d.CachePort
+	}
+	return s
+}
+
+// Collect reads the machine, then calls Build. set is basalith.conf: the
+// firewall module (off: mode "off"), the kept ports, Postgres and the
+// console. The saved firewall.json only gives the SSH ports Basalith
+// opened (UFW mode keeps none: the SSH ports of now). Read-only.
+func Collect(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, set config.Settings) (View, error) {
 	ls, err := h.Listeners(ctx)
 	if err != nil {
 		return View{}, err
 	}
-	if !moduleOn {
-		return Build(ls, firewall.Spec{}, "off", nil, UFWState{}), nil
+	if !set.Modules.On(modules.Firewall) {
+		return Build(ls, SpecOf(set, nil), "off", nil, UFWState{}), nil
 	}
 	mode, err := firewall.Mode(ctx, r)
 	if err != nil {
 		return View{}, err
 	}
-	// Missing or unreadable (UFW mode keeps none): an empty spec.
-	var s firewall.Spec
-	if data, err := f.Read(firewall.SpecPath); err == nil {
-		if json.Unmarshal(data, &s) != nil {
-			s = firewall.Spec{}
-		}
-	}
 	sshNow, _, err := hostcheck.FindSSHPorts(ctx, r, f)
 	if err != nil {
 		return View{}, err
 	}
-	if len(s.SSHPorts) == 0 {
-		s.SSHPorts = sshNow
+	ssh := sshNow
+	var saved firewall.Spec
+	if data, err := f.Read(firewall.SpecPath); err == nil && json.Unmarshal(data, &saved) == nil && len(saved.SSHPorts) > 0 {
+		ssh = saved.SSHPorts
 	}
 	var u UFWState
 	if mode == "ufw" {
-		u.DefaultIncoming = firewall.UFWDefaultIncoming(ctx, r)
+		if u.DefaultIncoming, err = firewall.UFWDefaultIncoming(ctx, r); err != nil {
+			return View{}, err
+		}
 		if u.Allowed, u.Basalith, err = firewall.UFWAllowed(ctx, r); err != nil {
 			return View{}, err
 		}
 	}
-	return Build(ls, s, mode, sshNow, u), nil
+	return Build(ls, SpecOf(set, ssh), mode, sshNow, u), nil
 }

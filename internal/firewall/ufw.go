@@ -676,14 +676,16 @@ func ufwAllowed(rules []ufwRule) (allowed, basalith []PortProto) {
 }
 
 // UFWDefaultIncoming reads the inbound policy in "ufw status verbose":
-// "allow", "deny" or "reject"; empty if unknown.
-func UFWDefaultIncoming(ctx context.Context, r system.Runner) string {
+// "allow", "deny" or "reject"; empty if the output does not say. The
+// error is the runner's.
+func UFWDefaultIncoming(ctx context.Context, r system.Runner) (string, error) {
 	res, err := r.Run(ctx, system.Cmd{Name: "ufw", Args: []string{"status", "verbose"}, Env: cLocale})
 	if err != nil {
-		return ""
+		return "", fail("Could not read UFW's default policy.",
+			"Check UFW with \"sudo ufw status verbose\".")
 	}
 	if m := ufwDefault.FindSubmatch(res.Stdout); m != nil {
-		return strings.ToLower(string(m[1]))
+		return strings.ToLower(string(m[1])), nil
 	}
-	return ""
+	return "", nil
 }
