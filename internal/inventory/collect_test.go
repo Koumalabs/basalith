@@ -488,6 +488,14 @@ func TestCollect_FirewallUnitsWithUFW(t *testing.T) {
 		assert.Equal(t, "", sv.Error, u)
 		assert.Equal(t, inventory.NoteUFW, sv.Note, u)
 	}
+	// UFW is read once for the four units, not once per unit.
+	var ufw int
+	for _, l := range h.Calls() {
+		if strings.HasPrefix(l, "ufw ") {
+			ufw++
+		}
+	}
+	assert.Equal(t, 1, ufw)
 }
 
 func TestCollect_FirewallUnitMissingWithNftables(t *testing.T) {

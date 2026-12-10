@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/basalith/basalith/internal/cachesetup"
@@ -132,6 +133,9 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 		query = append(query, nftablesService)
 	}
 	props, err := showUnits(ctx, d.Runner, query)
+	// UFW is read at most once per collection, and only when a firewall
+	// unit is missing.
+	ufw := sync.OnceValue(func() bool { return usesUFW(ctx, d.Runner) })
 
 	out := make([]Service, 0, len(all))
 	for _, u := range all {
@@ -153,7 +157,7 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 		case err != nil:
 			s.Error = ErrSystemdUnreadable
 		case p == nil || p["LoadState"] == "not-found":
-			if slices.Contains(firewall.UnitNames(), u) && usesUFW(ctx, d.Runner) {
+			if slices.Contains(firewall.UnitNames(), u) && ufw() {
 				s.Note = NoteUFW
 			} else {
 				s.Error = ErrAbsent
