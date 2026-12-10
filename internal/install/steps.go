@@ -235,7 +235,7 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 	_, _, tsPresent := hostcheck.Tailscale(ctx, r.i.Runner)
 	spec := firewall.Spec{SSHPorts: ports, SSHGuessed: !found, PoolerPort: r.in.PoolerPort, Tailscale: tsPresent,
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
-		ExtraPorts: r.in.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
+		ExtraPorts: r.settings.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
 		CloseHTTP: !r.settings.Modules.On(modules.Certificate),
 		CachePort: cachePort(r.settings)}
 	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(ports[0]))

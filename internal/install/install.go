@@ -463,8 +463,7 @@ func (i *Installer) Preview(in Inputs) (Preview, error) {
 // Put does not write at their default value (updates module, slot,
 // network, pool settings): a move from off to the default value is a change.
 func settingValues(s config.Settings) map[string]string {
-	vals := map[string]string{}
-	s.Put(vals)
+	vals := s.Values()
 	if _, ok := vals[modules.Updates.Key()]; !ok {
 		vals[modules.Updates.Key()] = onOff(s.Modules.On(modules.Updates))
 	}
@@ -671,7 +670,8 @@ func mergeSettings(conf map[string]string, st State, in Inputs, tailscale bool) 
 	set(config.KeyTLSKeyFile, in.KeyFile)
 	if in.ExtraPorts != nil {
 		// in.ExtraPorts replaces the TCP list; the UDP ports already in
-		// basalith.conf stay (an invalid value is refused just below).
+		// basalith.conf stay. An unreadable old value is replaced whole,
+		// UDP ports included (as before, the flag overwrote the key).
 		_, udp, _ := config.ParseExtraPorts(vals[config.KeyExtraPorts])
 		vals[config.KeyExtraPorts] = config.FormatExtraPorts(in.ExtraPorts, udp)
 	}

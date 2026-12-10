@@ -209,7 +209,6 @@ func (s Spec) Nft() ([]byte, error) {
 	b.WriteString("\t\tiif lo accept\n")
 	b.WriteString("\t\tct state established,related accept\n")
 	b.WriteString("\t\tct state invalid drop\n")
-	b.WriteString("\t\t" + internalIfaces + "\n")
 	b.WriteString("\t\tmeta l4proto { icmp, ipv6-icmp } accept\n")
 	// DHCPv6 replies (router link-local address): without them, the IPv6
 	// lease is not renewed.
@@ -224,6 +223,9 @@ func (s Spec) Nft() ([]byte, error) {
 		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache4 { ip saddr timeout 60s %s } drop\n", s.CachePort, cacheLimit)
 		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache6 { ip6 saddr and ffff:ffff:ffff:ffff:: timeout 60s %s } drop\n", s.CachePort, cacheLimit)
 	}
+	// After the cache meters: they limit every source, VPN and container
+	// networks included.
+	b.WriteString("\t\t" + internalIfaces + "\n")
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.OpenPorts()))
 	if udp := s.UDPPorts(); len(udp) > 0 {
 		fmt.Fprintf(&b, "\t\tudp dport { %s } accept\n", JoinPorts(udp))

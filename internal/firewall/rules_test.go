@@ -216,6 +216,11 @@ func TestNft_CachePortLimited(t *testing.T) {
 	require.Contains(t, s, accept)
 	assert.Less(t, strings.Index(s, limit4), strings.Index(s, accept))
 	assert.Less(t, strings.Index(s, limit6), strings.Index(s, accept))
+	// The meters apply to every source, VPN and container networks included.
+	ifaces := strings.Index(s, `iifname { "wg*"`)
+	require.GreaterOrEqual(t, ifaces, 0)
+	assert.Less(t, strings.Index(s, limit4), ifaces)
+	assert.Less(t, strings.Index(s, limit6), ifaces)
 	assert.Equal(t, []int{80, 6380, 6432}, firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432, CachePort: 6380}.OpenPorts())
 
 	got, err = firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432}.Nft()
@@ -259,7 +264,7 @@ func TestNft_InternalInterfaces(t *testing.T) {
 		require.NoError(t, err)
 		s := string(got)
 		require.Contains(t, s, ifaces)
-		assert.Less(t, strings.Index(s, "ct state invalid drop"), strings.Index(s, ifaces))
+		assert.Less(t, strings.Index(s, "tcp dport { 22 } accept"), strings.Index(s, ifaces))
 		assert.NotContains(t, s, `iifname "tailscale0" accept`)
 		assert.Equal(t, ts, strings.Contains(s, "udp dport 41641 accept"))
 	}

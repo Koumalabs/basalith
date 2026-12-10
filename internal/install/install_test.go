@@ -815,6 +815,40 @@ func TestPreview_FlagOverridesConfAndSaysSo(t *testing.T) {
 	assert.Empty(t, fx.fake.Calls())
 }
 
+// Emptying the list is a change: Put no longer writes the empty key, the
+// preview must still show it.
+func TestPreview_ClearedExtraPortsListed(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.ExtraPorts = []int{443}
+	fx.writeConf(confWith(s, nil))
+	fx.markDone(1, 2, 3, 4, 5)
+	in := fx.inputs()
+	in.ExtraPorts = []int{}
+	p, err := fx.inst.Preview(in)
+	require.NoError(t, err)
+	assert.Equal(t, []SettingChange{{config.KeyExtraPorts, "443", ""}}, p.Changes)
+
+	// UDP ports kept by --open-ports: only the TCP part changes.
+	s.ExtraUDPPorts = []int{51820}
+	fx.writeConf(confWith(s, nil))
+	p, err = fx.inst.Preview(in)
+	require.NoError(t, err)
+	assert.Equal(t, []SettingChange{{config.KeyExtraPorts, "443,51820/udp", "51820/udp"}}, p.Changes)
+}
+
+// The last UDP port removed: the key goes from "443,51820/udp" to "443", and
+// from "51820/udp" to empty, both seen as changes.
+func TestSettingValues_ExtraPortsAlwaysPresent(t *testing.T) {
+	s := config.DefaultSettings()
+	assert.Equal(t, "", settingValues(s)[config.KeyExtraPorts])
+	assert.Contains(t, settingValues(s), config.KeyExtraPorts)
+	s.ExtraUDPPorts = []int{51820}
+	assert.Equal(t, "51820/udp", settingValues(s)[config.KeyExtraPorts])
+	s.ExtraPorts = []int{443}
+	assert.Equal(t, "443,51820/udp", settingValues(s)[config.KeyExtraPorts])
+}
+
 func TestPreview_PostgresPortWarning(t *testing.T) {
 	fx := newFixture(t)
 	fx.writeConf(confWith(fx.settings(), nil))

@@ -521,16 +521,22 @@ func (s Settings) Put(vals map[string]string) {
 	}
 }
 
-// Digest is the fingerprint of the settings: it changes when a setting changes,
-// never when a secret changes.
-func (s Settings) Digest() string {
+// Values returns the keys that Put writes, plus KeyExtraPorts even when
+// empty: Put leaves it out, but the fingerprint keeps it (it does not change
+// for a server installed before) and an emptied list is a change to show.
+func (s Settings) Values() map[string]string {
 	vals := map[string]string{}
 	s.Put(vals)
-	// Put no longer writes an empty KeyExtraPorts; the fingerprint keeps it,
-	// so that it does not change for a server installed before.
 	if _, ok := vals[KeyExtraPorts]; !ok {
 		vals[KeyExtraPorts] = ""
 	}
+	return vals
+}
+
+// Digest is the fingerprint of the settings: it changes when a setting changes,
+// never when a secret changes.
+func (s Settings) Digest() string {
+	vals := s.Values()
 	keys := make([]string, 0, len(vals))
 	for k := range vals {
 		keys = append(keys, k)
