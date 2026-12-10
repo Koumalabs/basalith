@@ -27,6 +27,7 @@ import (
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolsettings"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/system/systemtest"
 	"github.com/basalith/basalith/internal/units"
@@ -1990,4 +1991,21 @@ func TestHealth_SSHRules(t *testing.T) {
 		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
 		assert.Contains(t, r.Detail, "not checked")
 	})
+}
+
+// The inventory reuses the lists the "ports" check read: one reading.
+func TestHealth_OtherPorts_SharesTheView(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=812,fd=6))`+"\n"), nil)
+	calls := 0
+	var got ports.View
+	fx.d.OnPorts = func(v ports.View, err error) {
+		calls++
+		got = v
+		assert.NoError(t, err)
+	}
+	Health(context.Background(), fx.d)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, "nftables", got.Mode)
+	assert.Contains(t, got.Blocked, ports.Entry{Port: 3000, Proto: "tcp", Program: "node", Command: "sudo basalith firewall open 3000/tcp"})
 }

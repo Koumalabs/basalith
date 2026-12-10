@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Archive, ArrowDownToLine, ArrowLeft, Bell, Boxes, Cable, Database, DatabaseZap, Globe, HeartPulse, House, LayoutGrid, ListOrdered, Network, PanelLeft, Plug, Plus, Puzzle, ServerCog, Settings, Shapes, SlidersHorizontal, SquareFunction, SquareTerminal, Table2, Users, Zap } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowLeft, Bell, Boxes, Cable, Database, DatabaseZap, EthernetPort, Globe, HeartPulse, House, LayoutGrid, ListOrdered, Network, PanelLeft, Plug, Plus, Puzzle, ServerCog, Settings, Shapes, SlidersHorizontal, SquareFunction, SquareTerminal, Table2, Users, Zap } from "lucide-react";
 import { NavLink, useMatch } from "react-router";
 import { useConnect } from "../connect/ConnectContext";
 import { useNewDatabase } from "../pages/NewDatabaseContext";
@@ -78,6 +78,7 @@ export const serverGroup: Group = {
     { label: "Server health", to: "/server", icon: HeartPulse, end: true },
     { label: "Modules", to: "/server/modules", icon: Boxes, end: true },
     { label: "Services", to: "/server/services", icon: ServerCog, end: true },
+    { label: "Ports", to: "/server/ports", icon: EthernetPort, end: true },
     { label: "Updates", to: "/server/updates", icon: ArrowDownToLine, end: true },
     { label: "Alerts", to: "/server/alerts", icon: Bell, end: true },
     { label: "Configuration", hint: "Server configuration", to: "/server/configuration", icon: SlidersHorizontal, end: true },

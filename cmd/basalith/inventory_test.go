@@ -139,3 +139,13 @@ func TestPGSettings_Integration(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, names)
 }
+
+// The Ports page takes the lists doctor's "ports" check read during Health:
+// never a second reading of the machine. Before Health, nothing.
+func TestInventoryDeps_PortsFromHealth(t *testing.T) {
+	d, closeDeps := inventoryDeps(context.Background(), config.Config{}, system.Files{Root: t.TempDir()})
+	defer closeDeps()
+	require.NotNil(t, d.Ports)
+	_, err := d.Ports(context.Background())
+	assert.Error(t, err, "not read yet")
+}

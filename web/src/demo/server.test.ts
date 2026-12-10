@@ -70,6 +70,20 @@ test("GET inventory: modules, services, checks and config; a log per present ser
   expect(await get("/api/v1/server/inventory/logs/nope.service")).toEqual({ status: 404, body: err("not_found", "No log for this service.") });
 });
 
+test("GET inventory: plausible ports, one kept nginx, one Docker 8080, one blocked node 3000", async () => {
+  const { body } = await get<InventoryResponse>("/api/v1/server/inventory");
+  const p = body.ports!;
+  expect(p.mode).toBe("nftables");
+  expect(p.note).toBe("");
+  expect(p.open.find((e) => e.port === 443)).toEqual({ port: 443, proto: "tcp", program: "nginx", origin: "kept open", command: "sudo basalith firewall close 443/tcp" });
+  expect(p.open.find((e) => e.port === 22)).toMatchObject({ origin: "SSH", command: "" });
+  expect(p.open.find((e) => e.port === 6432)).toMatchObject({ program: "pgbouncer", origin: "Basalith" });
+  expect(p.docker).toEqual([{ port: 8080, proto: "tcp", program: "docker-proxy", origin: "published by Docker", command: "" }]);
+  expect(p.blocked).toEqual([{ port: 3000, proto: "tcp", program: "node", origin: "", command: "sudo basalith firewall open 3000/tcp" }]);
+  const ports = p.open.map((e) => e.port);
+  expect(ports).toEqual([...ports].sort((a, b) => a - b));
+});
+
 test("GET updates: v0.4.2 installed, v0.4.3 available, automatic updates on", async () => {
   const { body } = await get<UpdatesResponse>("/api/v1/server/updates");
   expect(body.state!.basalith).toMatchObject({ status: "ok", installed: "v0.4.2", latest: "v0.4.3", security: false });

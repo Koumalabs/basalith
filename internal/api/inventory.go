@@ -21,6 +21,7 @@ type inventoryBody struct {
 	Modules    []inventory.Module  `json:"modules"`
 	Services   []inventory.Service `json:"services"`
 	Config     []inventory.Group   `json:"config"`
+	Ports      *inventory.Ports    `json:"ports"`
 	AgeSeconds int64               `json:"ageSeconds"`
 }
 
@@ -89,7 +90,7 @@ func (s *server) getInventory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, inventoryBody{
 		At: snap.At, Version: snap.Version, DurationMs: snap.DurationMs,
 		Checks: snap.Checks, Modules: snap.Modules, Services: snap.Services,
-		Config: snap.Config, AgeSeconds: age,
+		Config: snap.Config, Ports: snap.Ports, AgeSeconds: age,
 	})
 }
 

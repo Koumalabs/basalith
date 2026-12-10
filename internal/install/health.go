@@ -102,6 +102,10 @@ type HealthDeps struct {
 	// CacheSafe runs cache.CheckSafe through the Valkey admin socket (cache
 	// module only); nil: dial Config.ValkeySocket as basalith-admin.
 	CacheSafe func(ctx context.Context) error
+	// OnPorts receives the port lists the "ports" check read (or the error
+	// of that reading): the inventory shows them on the Ports page without
+	// reading the machine a second time. nil: nothing.
+	OnPorts func(v ports.View, err error)
 }
 
 // ServiceStability: a long-running service is healthy only if it keeps the
@@ -1325,6 +1329,9 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 	host := d.Host
 	host.Runner, host.Files = cLocaleRunner{d.Runner}, d.Files
 	v, err := ports.CollectWith(ctx, host, host.Runner, d.Files, settings, d.findSSHPorts)
+	if d.OnPorts != nil {
+		d.OnPorts(v, err)
+	}
 	if err != nil {
 		return good(id, title, "not checked: "+shortErr(err))
 	}

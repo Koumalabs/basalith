@@ -10,6 +10,8 @@ import type {
   DomainView,
   InventoryCheck,
   InventoryGroup,
+  InventoryPorts,
+  PortEntry,
   InventoryLog,
   InventoryModule,
   InventoryResponse,
@@ -358,7 +360,7 @@ function config(): InventoryGroup[] {
     },
     {
       id: "firewall", title: "Firewall", rows: [
-        mono("Open ports", state.modules.firewall ? ports : "managed outside Basalith"), mono("Extra ports", "none"),
+        mono("Open ports", state.modules.firewall ? ports : "managed outside Basalith"), mono("Extra ports", "443"),
         plain("SSH rules found", `the inet basalith table active, SSH and ${ports} open`),
       ],
     },
@@ -371,6 +373,28 @@ function config(): InventoryGroup[] {
   ];
 }
 
+// Ports page, as ports.Build gives it: a kept nginx on 443, a container
+// published on 8080, a node app on 3000 the firewall blocks. With the
+// firewall module off, everything listening on a public address is open.
+const OFF_NOTE = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it: sudo basalith module enable firewall";
+
+function portLists(): InventoryPorts {
+  const e = (port: number, program: string, origin: string, command = "", proto: PortEntry["proto"] = "tcp"): PortEntry => ({ port, proto, program, origin, command });
+  const docker = [e(8080, "docker-proxy", "published by Docker")];
+  if (!state.modules.firewall) {
+    const open = [e(22, "sshd", ""), e(443, "nginx", ""), e(3000, "node", ""), e(SERVER.poolerPort, "pgbouncer", "")];
+    return { mode: "off", open, docker, blocked: [], note: OFF_NOTE };
+  }
+  const open = [
+    e(22, "sshd", "SSH"),
+    ...(state.modules.certificate ? [e(80, "", "Basalith")] : []),
+    e(443, "nginx", "kept open", "sudo basalith firewall close 443/tcp"),
+    e(SERVER.poolerPort, "pgbouncer", "Basalith"),
+    e(41641, "tailscaled", "Basalith", "", "udp"),
+  ];
+  return { mode: "nftables", open, docker, blocked: [e(3000, "node", "", "sudo basalith firewall open 3000/tcp")], note: "" };
+}
+
 // The inventory is taken every minute (at second 6, for about 2.3 s).
 function inventoryAt(now: number): number {
   return Math.floor((now - 6_000) / MINUTE) * MINUTE + 6_000;
@@ -381,7 +405,7 @@ export function inventory(now = Date.now()): InventoryResponse {
   return {
     at: iso(at), version: SERVER.version, durationMs: 2300 + Math.floor(noise("inv", at / MINUTE) * 900),
     ageSeconds: Math.max(0, Math.floor((now - at) / 1000)),
-    checks: checks(at), modules: modules(), services: services(at), config: config(),
+    checks: checks(at), modules: modules(), services: services(at), config: config(), ports: portLists(),
   };
 }
 

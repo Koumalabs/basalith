@@ -21,6 +21,7 @@ import (
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/inventory"
 	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/tlsprobe"
@@ -76,6 +77,19 @@ func inventoryDeps(ctx context.Context, cfg config.Config, files system.Files) (
 	if set == nil {
 		set = modules.Defaults()
 	}
+	// The port lists of the Ports page are the reading of doctor's "ports"
+	// check (Collect calls Health first): the machine is read once.
+	var lists struct {
+		mu   sync.Mutex
+		read bool
+		view ports.View
+		err  error
+	}
+	hd.OnPorts = func(v ports.View, err error) {
+		lists.mu.Lock()
+		defer lists.mu.Unlock()
+		lists.read, lists.view, lists.err = true, v, err
+	}
 	d := inventory.Deps{
 		// The one from healthDeps: it logs neither the commands nor their
 		// error output (raw log lines).
@@ -88,6 +102,14 @@ func inventoryDeps(ctx context.Context, cfg config.Config, files system.Files) (
 				h.Databases = names
 			}
 			return install.Health(ctx, h)
+		},
+		Ports: func(context.Context) (ports.View, error) {
+			lists.mu.Lock()
+			defer lists.mu.Unlock()
+			if !lists.read {
+				return ports.View{}, errPortsNotRead
+			}
+			return lists.view, lists.err
 		},
 		Config:    cfg,
 		ModuleSet: set,
@@ -107,6 +129,9 @@ func inventoryDeps(ctx context.Context, cfg config.Config, files system.Files) (
 	}
 	return d, pg.close
 }
+
+// errPortsNotRead: Health did not run the "ports" check.
+var errPortsNotRead = errors.New("ports not read")
 
 // superuser is doctor's superuser connection (BASALITH_ADMIN_DSN), on
 // the Basalith database, where pg_stat_statements is installed. It is opened

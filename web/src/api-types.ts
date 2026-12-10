@@ -458,9 +458,20 @@ export type InventoryService = {
 };
 export type InventoryRow = { label: string; value: string; mono: boolean; secret: boolean };
 export type InventoryGroup = { id: string; title: string; rows: InventoryRow[]; error?: string };
+// Ports page: the three lists the firewall sees, read only (the console
+// never opens nor closes a port). origin and command are already the texts
+// to show; command empty: nothing to do. mode "off": the firewall module is
+// disabled.
+export type PortEntry = { port: number; proto: "tcp" | "udp"; program: string; origin: string; command: string };
+export type InventoryPorts = {
+  mode: "nftables" | "ufw" | "off"; open: PortEntry[]; docker: PortEntry[]; blocked: PortEntry[]; note: string;
+};
 export type InventoryResponse = {
   at: string; version: string; durationMs: number; ageSeconds: number;
   checks: InventoryCheck[]; modules: InventoryModule[]; services: InventoryService[]; config: InventoryGroup[];
+  // null: the ports could not be read; absent from an inventory taken by an
+  // older binary.
+  ports?: InventoryPorts | null;
 };
 // filtered: detail lines removed (Postgres and pooler).
 export type InventoryLog = {
