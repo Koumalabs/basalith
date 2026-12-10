@@ -1132,3 +1132,50 @@ udp   UNCONN 0      0              [::1]:323          [::]:*    users:(("chronyd
 		t.Fatalf("Listeners:\n got %+v\nwant %+v", ls, want)
 	}
 }
+
+// CandidateSSHPorts (refresh): socket host, systemd still reports 22 (not
+// reloaded yet), sshd_config already says 2222: 2222 is a candidate.
+func TestCandidateSSHPorts_SocketHostConfigAhead(t *testing.T) {
+	f := sshBase(t, "", "")
+	socketActive(f, "Listen=[::]:22 (Stream)\n")
+	f.On("sshd -T", out("port 2222\n"), nil)
+	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, procs(t, nil))
+	if err != nil || !reflect.DeepEqual(got, []int{22, 2222}) {
+		t.Errorf("got %v %v", got, err)
+	}
+}
+
+// The ListenStream= lines of the ssh.socket drop-ins (admin and generator)
+// count before any daemon-reload; an empty ListenStream= (reset), a path and
+// a file that is not .conf add nothing.
+func TestCandidateSSHPorts_SocketDropIns(t *testing.T) {
+	f := sshBase(t, "", "")
+	socketActive(f, "Listen=[::]:22 (Stream)\n")
+	files := procs(t, nil)
+	for p, body := range map[string]string{
+		"/etc/systemd/system/ssh.socket.d/port.conf":         "[Socket]\nListenStream=\nListenStream=0.0.0.0:2223\nListenStream = [::]:2224\nListenStream=/run/x.sock\n",
+		"/etc/systemd/system/ssh.socket.d/notes.txt":         "ListenStream=9999\n",
+		"/run/systemd/generator/ssh.socket.d/addresses.conf": "[Socket]\nListenStream=\nListenStream=2225\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(files.Root, filepath.Dir(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := files.Write(p, []byte(body), 0o644, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, files)
+	if err != nil || !reflect.DeepEqual(got, []int{22, 2223, 2224, 2225}) {
+		t.Errorf("got %v %v", got, err)
+	}
+}
+
+// Nothing found anywhere: no candidate (the guess 22 adds nothing).
+func TestCandidateSSHPorts_GuessIsNothing(t *testing.T) {
+	f := sshBase(t, "", "")
+	f.On("ss -ltnpH", system.Result{}, errExit)
+	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, procs(t, nil))
+	if err != nil || len(got) != 0 {
+		t.Errorf("got %v %v", got, err)
+	}
+}

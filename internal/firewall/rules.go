@@ -245,12 +245,14 @@ func (s Spec) Nft() ([]byte, error) {
 
 // Unit returns basalith-firewall.service, which reloads the table at startup
 // ("basalith firewall boot"). Firewall order according to systemd.special(7):
-// before network-pre.target, without default dependencies.
+// before network-pre.target, without default dependencies. After
+// nftables.service (ordering only, no cycle: both come before network-pre):
+// its "flush ruleset" at boot comes first and does not remove the table.
 func Unit() []byte {
 	return []byte(`[Unit]
 Description=Basalith firewall
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target nftables.service
 Before=network-pre.target shutdown.target
 Wants=network-pre.target
 Conflicts=shutdown.target
@@ -319,7 +321,9 @@ WantedBy=nftables.service
 
 // SSHPathUnit returns basalith-firewall-ssh.path: a change to the sshd
 // configuration or to a drop-in of ssh.socket starts SSHServiceUnit, before
-// sshd restarts on a new port.
+// sshd restarts on a new port. The generator folder is rewritten at each
+// daemon-reload (Ubuntu's sshd-socket-generator): refresh runs again then.
+// A spurious start is harmless: refresh only adds new ports.
 func SSHPathUnit() []byte {
 	return []byte(`[Unit]
 Description=Basalith firewall: watch the SSH configuration
@@ -328,6 +332,7 @@ Description=Basalith firewall: watch the SSH configuration
 PathChanged=/etc/ssh/sshd_config
 PathChanged=/etc/ssh/sshd_config.d
 PathChanged=/etc/systemd/system/ssh.socket.d
+PathChanged=/run/systemd/generator/ssh.socket.d
 Unit=` + SSHServiceName + `
 
 [Install]

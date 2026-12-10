@@ -213,15 +213,17 @@ func basalithPort(d config.Settings, port int) bool {
 
 // RefreshFirewall adds the SSH ports sshd uses now to the saved rules and
 // loads them without probe ("basalith firewall refresh"); it never removes
-// one. Ports that are only a guess add nothing. Only in nftables mode: with
+// one. Ports that are only a guess add nothing (hostcheck.CandidateSSHPorts). Only in nftables mode: with
 // UFW, SSH stays with the user's rules. It returns the ports added.
 func (i *Installer) RefreshFirewall(ctx context.Context) ([]int, error) {
 	mode, err := firewall.Mode(ctx, i.Runner)
 	if err != nil || mode != "nftables" {
 		return nil, err
 	}
-	found, ok, err := hostcheck.FindSSHPorts(ctx, i.Runner, i.Files)
-	if err != nil || !ok {
+	// Every source (sshd -T, the ssh.socket drop-ins): the path unit fires
+	// before sshd or systemd takes the new port.
+	found, err := hostcheck.CandidateSSHPorts(ctx, i.Runner, i.Files)
+	if err != nil || len(found) == 0 {
 		return nil, err
 	}
 	added, err := firewall.Refresh(ctx, i.Runner, i.Files, found)

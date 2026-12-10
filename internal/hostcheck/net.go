@@ -452,3 +452,82 @@ func Tailscale(ctx context.Context, r system.Runner) (ip4 string, dnsName string
 	}
 	return ip4, strings.TrimSuffix(st.Self.DNSName, "."), true
 }
+
+// sshSocketDropIns: the ssh.socket drop-in folders, written by the admin and
+// by sshd-socket-generator (Ubuntu, from sshd_config, at daemon-reload).
+var sshSocketDropIns = []string{"/etc/systemd/system/ssh.socket.d", "/run/systemd/generator/ssh.socket.d"}
+
+// CandidateSSHPorts is for "basalith firewall refresh", which only adds
+// ports: the union of every source, read before sshd or ssh.socket restarts.
+// That is FindSSHPorts when it really found ports (never the guess 22), plus
+// "sshd -T" even when ssh.socket gives ports (it reads sshd_config, ahead of
+// a systemd not yet reloaded), plus the ListenStream= lines of the .conf
+// drop-ins of ssh.socket. An empty ListenStream= (reset) and a non-port
+// value (a path) add nothing. FindSSHPorts itself is unchanged: its other
+// callers (install, close, uninstall) keep its choice of sources.
+func CandidateSSHPorts(ctx context.Context, r system.Runner, files system.Files) ([]int, error) {
+	found, ok, err := FindSSHPorts(ctx, r, files)
+	if err != nil {
+		return nil, err
+	}
+	set := map[int]bool{}
+	if ok {
+		for _, p := range found {
+			set[p] = true
+		}
+	}
+	if res, err := run(ctx, r, "sshd", "-T"); err == nil {
+		for _, m := range sshdPortLine.FindAllStringSubmatch(string(res.Stdout), -1) {
+			if p, err := strconv.Atoi(m[1]); err == nil && p > 0 && p < 65536 {
+				set[p] = true
+			}
+		}
+	}
+	for _, dir := range sshSocketDropIns {
+		names, err := files.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, n := range names {
+			if !strings.HasSuffix(n, ".conf") {
+				continue
+			}
+			data, err := files.Read(dir + "/" + n)
+			if err != nil {
+				continue
+			}
+			for _, p := range listenStreamPorts(string(data)) {
+				set[p] = true
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ports := make([]int, 0, len(set))
+	for p := range set {
+		ports = append(ports, p)
+	}
+	sort.Ints(ports)
+	return ports, nil
+}
+
+// listenStreamPorts reads the ports of the ListenStream= lines: "2222",
+// "0.0.0.0:2222", "[::]:2222". An empty value (reset) or a path is skipped.
+func listenStreamPorts(conf string) []int {
+	var ports []int
+	for _, l := range strings.Split(conf, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
+		if !ok || strings.TrimSpace(k) != "ListenStream" {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if i := strings.LastIndex(v, ":"); i >= 0 {
+			v = v[i+1:]
+		}
+		if p, err := strconv.Atoi(v); err == nil && p > 0 && p < 65536 {
+			ports = append(ports, p)
+		}
+	}
+	return ports
+}

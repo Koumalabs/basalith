@@ -78,7 +78,7 @@ func TestUnit(t *testing.T) {
 	want := `[Unit]
 Description=Basalith firewall
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target nftables.service
 Before=network-pre.target shutdown.target
 Wants=network-pre.target
 Conflicts=shutdown.target
@@ -305,6 +305,7 @@ Description=Basalith firewall: watch the SSH configuration
 PathChanged=/etc/ssh/sshd_config
 PathChanged=/etc/ssh/sshd_config.d
 PathChanged=/etc/systemd/system/ssh.socket.d
+PathChanged=/run/systemd/generator/ssh.socket.d
 Unit=basalith-firewall-ssh.service
 
 [Install]
@@ -352,9 +353,11 @@ WantedBy=nftables.service
 `
 	assert.Equal(t, "basalith-firewall-nftables.service", firewall.NftablesUnitName)
 	assert.Equal(t, want, string(firewall.NftablesUnit()))
-	// The boot unit does not follow nftables: once active (RemainAfterExit),
-	// it would not run again on "systemctl start nftables".
-	assert.NotContains(t, string(firewall.Unit()), "nftables")
+	// The boot unit is only ordered after nftables (its flush at boot comes
+	// first); it does not follow it: once active (RemainAfterExit), it would
+	// not run again on "systemctl start nftables".
+	assert.NotContains(t, string(firewall.Unit()), "PartOf")
+	assert.NotContains(t, string(firewall.Unit()), "WantedBy=nftables")
 }
 
 func TestUnitNames(t *testing.T) {

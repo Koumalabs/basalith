@@ -254,6 +254,21 @@ func TestSetFirewallPort_UFWDenied(t *testing.T) {
 	fx.digestInLine()
 }
 
+// ssh.socket host: systemd has not been reloaded yet and still reports 22,
+// sshd_config already says 2222. refresh adds 2222 (path unit fired by the
+// config write, before daemon-reload).
+func TestRefreshFirewall_SocketHost(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.fake.On("systemctl is-active ssh.socket", out("active\n"), nil)
+	fx.fake.On("systemctl show ssh.socket", out("Listen=[::]:22 (Stream)\n"), nil)
+	fx.fake.On("sshd -T", out("port 2222\n"), nil)
+	added, err := fx.inst.RefreshFirewall(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int{2222}, added)
+	assert.Equal(t, []int{22, 2222}, fx.savedFirewall().SSHPorts)
+}
+
 // UFW mode: refresh does nothing (SSH stays with the user's UFW rules).
 func TestRefreshFirewall_UFW(t *testing.T) {
 	fx := newFixture(t)
