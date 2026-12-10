@@ -1380,11 +1380,14 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 
 // knownPorts: the ports Basalith knows with the firewall module off: SSH,
 // the pooler, 80 with the certificate module, the cache, the kept ports,
-// Postgres and the console (the "sockets" check).
+// Postgres and, with its module, the console (the "sockets" check).
 func (d HealthDeps) knownPorts(ctx context.Context, set modules.Set) map[firewall.PortProto]bool {
 	tcp := func(p int) firewall.PortProto { return firewall.PortProto{Port: p, Proto: "tcp"} }
 	portPostgres, portConsole := d.closedPorts()
-	known := map[firewall.PortProto]bool{tcp(d.Config.PoolerPort): true, tcp(portPostgres): true, tcp(portConsole): true}
+	known := map[firewall.PortProto]bool{tcp(d.Config.PoolerPort): true, tcp(portPostgres): true}
+	if set.On(modules.Console) {
+		known[tcp(portConsole)] = true
+	}
 	if set.On(modules.Certificate) {
 		known[tcp(httpPort)] = true
 	}
@@ -1406,8 +1409,6 @@ func (d HealthDeps) knownPorts(ctx context.Context, set modules.Set) map[firewal
 }
 
 // --- firewall --------------------------------------------------------------
-
-var nftAccept = regexp.MustCompile(`(tcp|udp) dport (?:\{([^}]*)\}|([\w-]+)) accept`)
 
 // expectedPorts: the ports the firewall must let in, other than SSH, with
 // what they are: the pooler, 80 with the certificate module, the cache with
@@ -1578,50 +1579,11 @@ func fixFor(mode, reload string, port int) string {
 	return reload
 }
 
-// nftServices: "nft -n" writes numbers; these names are only used if a
-// version writes services after all.
-var nftServices = map[string]int{"ssh": 22, "http": 80, "https": 443}
-
 // nftPorts reads the "tcp dport … accept" ports of an "nft list table".
-func nftPorts(out string) map[int]bool { return nftProtoPorts(out, "tcp") }
+func nftPorts(out string) map[int]bool { return firewall.AcceptPorts(out, "tcp") }
 
 // nftUDPPorts reads the "udp dport … accept" ports of an "nft list table".
-func nftUDPPorts(out string) map[int]bool { return nftProtoPorts(out, "udp") }
-
-func nftProtoPorts(out, proto string) map[int]bool {
-	open := map[int]bool{}
-	for _, m := range nftAccept.FindAllStringSubmatch(out, -1) {
-		if m[1] != proto {
-			continue
-		}
-		list := m[2]
-		if list == "" {
-			list = m[3]
-		}
-		for _, tok := range strings.Split(list, ",") {
-			tok = strings.TrimSpace(tok)
-			if p, named := nftServices[tok]; named {
-				open[p] = true
-				continue
-			}
-			lo, hi, isRange := strings.Cut(tok, "-")
-			a, err := strconv.Atoi(lo)
-			if err != nil {
-				continue
-			}
-			b := a
-			if isRange {
-				if b, err = strconv.Atoi(hi); err != nil || b < a || b-a > 65535 {
-					continue
-				}
-			}
-			for p := a; p <= b; p++ {
-				open[p] = true
-			}
-		}
-	}
-	return open
-}
+func nftUDPPorts(out string) map[int]bool { return firewall.AcceptPorts(out, "udp") }
 
 // ufwPorts reads "ufw status" (in the C locale): the ports that an ALLOW
 // or LIMIT rule covers, commented "basalith" or not (an identical rule of

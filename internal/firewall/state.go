@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/basalith/basalith/internal/system"
 )
@@ -31,4 +34,47 @@ func Filtering(ctx context.Context, r system.Runner) (bool, error) {
 func Saved(f system.Files) bool {
 	_, err := f.Read(SpecPath)
 	return err == nil || !errors.Is(err, fs.ErrNotExist)
+}
+
+var nftAccept = regexp.MustCompile(`(tcp|udp) dport (?:\{([^}]*)\}|([\w-]+)) accept`)
+
+// nftServices: "nft -n" writes numbers; these names are only used if a
+// version writes services after all.
+var nftServices = map[string]int{"ssh": 22, "http": 80, "https": 443}
+
+// AcceptPorts reads the "<proto> dport … accept" ports of an "nft -n list
+// table" output (single ports, sets and ranges).
+func AcceptPorts(out, proto string) map[int]bool {
+	open := map[int]bool{}
+	for _, m := range nftAccept.FindAllStringSubmatch(out, -1) {
+		if m[1] != proto {
+			continue
+		}
+		list := m[2]
+		if list == "" {
+			list = m[3]
+		}
+		for _, tok := range strings.Split(list, ",") {
+			tok = strings.TrimSpace(tok)
+			if p, named := nftServices[tok]; named {
+				open[p] = true
+				continue
+			}
+			lo, hi, isRange := strings.Cut(tok, "-")
+			a, err := strconv.Atoi(lo)
+			if err != nil {
+				continue
+			}
+			b := a
+			if isRange {
+				if b, err = strconv.Atoi(hi); err != nil || b < a || b-a > 65535 {
+					continue
+				}
+			}
+			for p := a; p <= b; p++ {
+				open[p] = true
+			}
+		}
+	}
+	return open
 }

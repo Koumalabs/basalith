@@ -12,13 +12,15 @@ import (
 
 // Refresh adds to the saved rules the SSH ports of found that are not there
 // yet ("basalith firewall refresh", started when the sshd configuration
-// changes), and loads them. It never removes an SSH port. Like Boot, it
+// changes), and loads them. With nothing new, it still reloads the saved
+// rules when the loaded table lacks one of their SSH ports, or is not loaded
+// at all (as boot does). It never removes an SSH port. Like Boot, it
 // loads without probe nor rollback timer: it only adds an opening, and sshd
 // often listens on the new port only after its restart.
 //
 // No firewall.json (UFW mode, module disabled): nothing to do. A port that
-// is the Postgres or console port is never added. Nothing new: nothing is
-// loaded nor written. If nft refuses the new rules, the old table stays
+// is the Postgres or console port is never added. Nothing new and every
+// saved SSH port loaded: nothing is loaded nor written. If nft refuses the new rules, the old table stays
 // loaded (nft -f is atomic), the old firewall.nft is put back and
 // firewall.json is not changed. It returns the ports added.
 func Refresh(ctx context.Context, r system.Runner, f system.Files, found []int) ([]int, error) {
@@ -43,7 +45,12 @@ func Refresh(ctx context.Context, r system.Runner, f system.Files, found []int) 
 		added = append(added, p)
 	}
 	if len(added) == 0 {
-		return nil, nil
+		// Nothing new to save, but the loaded table may lack a saved SSH
+		// port (edited, stale) or be gone (flushed): reload the saved rules.
+		reload, err := sshMissingFromTable(ctx, r, s.SSHPorts)
+		if err != nil || !reload {
+			return nil, err
+		}
 	}
 	s.SSHPorts = uniqueSorted(append(slices.Clone(s.SSHPorts), added...))
 	if err := s.Validate(); err != nil {
@@ -66,13 +73,41 @@ func Refresh(ctx context.Context, r system.Runner, f system.Files, found []int) 
 		if oldErr == nil {
 			_ = f.Write(NftPath, old, 0o644, "root", "root")
 		}
+		if len(added) == 0 {
+			return nil, fail("nftables refused the saved rules: the loaded ones stay in place, without every SSH port.",
+				"Run sudo basalith install again: it rebuilds the rules.")
+		}
 		return nil, fail("nftables refused the new rules: the old ones stay in place, without SSH "+sshWord(added)+".",
 			"Run sudo basalith install again: it rebuilds the rules.")
+	}
+	if len(added) == 0 {
+		return nil, nil
 	}
 	if err := f.Write(SpecPath, append(specJSON, '\n'), 0o644, "root", "root"); err != nil {
 		return added, fail("SSH "+sshWord(added)+" is open, but "+SpecPath+" could not be written: it will not be reloaded at reboot until sudo basalith install has run.", diskFix)
 	}
 	return added, nil
+}
+
+// sshMissingFromTable says whether the loaded inet basalith table lacks one
+// of the SSH ports, or is not loaded at all.
+func sshMissingFromTable(ctx context.Context, r system.Runner, ssh []int) (bool, error) {
+	res, err := r.Run(ctx, system.Cmd{Name: "nft", Args: []string{"-n", "list", "table", "inet", "basalith"}})
+	switch {
+	case err == nil:
+	case tableAbsent(err):
+		return true, nil
+	default:
+		return false, fail("Could not read the loaded firewall rules: no SSH port was added.",
+			"Run sudo basalith install again: it rebuilds the rules.")
+	}
+	open := AcceptPorts(string(res.Stdout), "tcp")
+	for _, p := range ssh {
+		if !open[p] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // sshWord writes "port 2222" or "ports 2222, 2223".

@@ -1911,6 +1911,13 @@ func TestHealth_OtherPorts_ModuleOff(t *testing.T) {
 	assert.Equal(t, "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.", r.Fix)
 	assert.NotContains(t, r.Detail, "6432", "the pooler is Basalith's")
 	assert.NotContains(t, r.Detail, "22/tcp", "SSH is known")
+
+	// The console port is Basalith's only with the console module.
+	fx.fake.On("ss -ltnpH", out(healthyListeners+"LISTEN 0 511 0.0.0.0:7400 0.0.0.0:*\n"), nil)
+	fx.units.udp = ""
+	assert.Equal(t, hostcheck.OK, byID(t, Health(context.Background(), fx.d), "ports").Status)
+	fx.off(modules.Firewall, modules.Console)
+	assert.Equal(t, "7400/tcp: not filtered by Basalith", byID(t, Health(context.Background(), fx.d), "ports").Detail)
 }
 
 // --- ssh-rules -------------------------------------------------------------
@@ -1953,6 +1960,24 @@ func TestHealth_SSHRules(t *testing.T) {
 		for _, l := range fx.fake.Lines() {
 			assert.NotContains(t, l, "nft")
 		}
+	})
+	t.Run("mode unreadable: not checked", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("ufw status", system.Result{}, exitErr(1, "ERROR: problem running ufw"))
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Equal(t, "not checked: the firewall mode could not be read (see Firewall)", r.Detail)
+	})
+	t.Run("table not loaded: not checked, the firewall check says it", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("nft -n list table", system.Result{}, exitErr(1, "Error: No such file or directory"))
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		rs := Health(context.Background(), fx.d)
+		r := byID(t, rs, "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Equal(t, "not checked: the inet basalith table is not loaded (see Firewall)", r.Detail)
+		assert.Equal(t, hostcheck.Failed, byID(t, rs, "firewall").Status)
 	})
 	t.Run("UFW active: skipped", func(t *testing.T) {
 		fx := newHealthFix(t)
