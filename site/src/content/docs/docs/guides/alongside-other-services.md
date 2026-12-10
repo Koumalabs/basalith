@@ -159,7 +159,7 @@ The console shows the same three groups on its **Ports** page, read only. See [T
 
 ### When you change the SSH port
 
-If you change the port in sshd's configuration, Basalith adds the new port to the firewall within a few seconds, before you restart sshd. A path unit watches the configuration and runs an internal refresh command. On servers where `ssh.socket` listens (Ubuntu), the drop-in files and the generated socket files are read too. So `sed … && systemctl restart ssh` in one go is safe: your open sessions survive, and the new port follows within about 3 seconds.
+If you change the port in sshd's configuration, Basalith adds the new port to the firewall within a few seconds, before you restart sshd. A path unit watches the configuration and runs `sudo basalith firewall refresh`. On servers where `ssh.socket` listens (Ubuntu), the drop-in files and the generated socket files are read too. So `sed … && systemctl restart ssh` in one go is safe: your open sessions survive, and the new port follows within about 3 seconds.
 
 The old port is **never removed automatically**. It stays open and is listed as `SSH, no longer used by sshd`, with the command to close it (`sudo basalith firewall close 22`). Closing a port sshd still uses is refused.
 

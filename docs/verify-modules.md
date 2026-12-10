@@ -149,7 +149,7 @@ enable` (install of steps 1 and 2, `firewall` disabled, `certificate` disabled).
 |---|---|---|
 | `sudo basalith module enable firewall --yes` right after the manual edit | none | intended refusal: "basalith.conf was modified since the last installation. First run sudo basalith install again to apply it, then run this command again." |
 | `sudo basalith install --yes` | success | **FAILED then fixed**: refusal `a program is listening on 5432, wanted by Postgres; … 6432 … ; … 7400 …` on Basalith's own ports (defect D1), fixed in `8efff1c`; OK afterwards ("no other Postgres; 5432, 6432, 7400 free or already Basalith's") |
-| `modules.sh listen 8443`, `listen 9000`, `module enable firewall --yes` | none | `These ports stay open: 9000/tcp (a program)`: with `--yes`, every listening port is kept open and added to the list (intended since the flexible firewall; see the firewall section of `alongside-other-services`). To test a port outside the list, 9000 was started **after** the activation (next lines) |
+| `modules.sh listen 8443`, `listen 9000`, `module enable firewall --yes` | none | `a program is listening on 9000: this port will be closed. Add it to the list? Yes (--yes): added to BASALITH_FIREWALL_EXTRA_PORTS, it stays open.`: with `--yes`, a listening port is added to the list (intended, see `docs/troubleshooting.md`). To test a port outside the list, 9000 was started **after** the activation (next lines) |
 | `listen 9000` stopped, list reset to `8443`, `install --yes`, `module enable firewall --yes`, then `listen 9000` | none | OK "UFW, open ports: 6432, 8443; SSH stays with your UFW rules" |
 | from the client: `nc -vz -w 3 203-0-113-10.nip.io 8443`, `9000` | 8443 reachable, 9000 not | OK `8443 open`; `9000 Operation timed out` (and a local `curl` on 9000 answers: the service is running) |
 | `ufw status numbered` | user's rules intact, Basalith's rules commented | OK see (a) below |
@@ -327,7 +327,7 @@ whole run (`while :; do date +%T; sleep 1; done`). Install with `certificate`
 |---|---|
 | 0. before the install | `22/tcp`, `80/tcp`, `5000/tcp # mon-app` |
 | 1. after `install --yes` | the same, plus `6432/tcp # basalith`. No `80/tcp # basalith`: the user's `80/tcp` rule already covers port 80, Basalith neither duplicated nor modified it |
-| 2. `BASALITH_POOLER_PORT="6433"`, `install --yes` | **FAILED then fixed** (old question, since replaced by the keep-open list): `pgbouncer is listening on 6432` offered to the list, which gave `BASALITH_FIREWALL_EXTRA_PORTS="6432"` and rules `6432/tcp # basalith` **and** `6433/tcp # basalith` (defect D5), fixed in `8c69ee2`. After the fix (list reset to empty, port changed to 6434): `22/tcp`, `80/tcp`, `5000/tcp # mon-app`, `6434/tcp # basalith`; no question; 6433 closed, 6434 reachable from the client. Binary built from an uncommitted tree, before `8c69ee2`. **To redo** with `e8bb62b` (port read from `ss`, no longer from `pgbouncer.ini`), including after an interrupted step 5 |
+| 2. `BASALITH_POOLER_PORT="6433"`, `install --yes` | **FAILED then fixed**: `pgbouncer is listening on 6432: this port will be closed. Add it to the list? Yes (--yes): added to BASALITH_FIREWALL_EXTRA_PORTS, it stays open.`, which gave `BASALITH_FIREWALL_EXTRA_PORTS="6432"` and rules `6432/tcp # basalith` **and** `6433/tcp # basalith` (defect D5), fixed in `8c69ee2`. After the fix (list reset to empty, port changed to 6434): `22/tcp`, `80/tcp`, `5000/tcp # mon-app`, `6434/tcp # basalith`; no question; 6433 closed, 6434 reachable from the client. Binary built from an uncommitted tree, before `8c69ee2`. **To redo** with `e8bb62b` (port read from `ss`, no longer from `pgbouncer.ini`), including after an interrupted step 5 |
 | 3. `module disable firewall --yes` | `22/tcp`, `80/tcp`, `5000/tcp # mon-app`: same as step 0 (empty `diff`) |
 | 4. `uninstall --delete-data --yes` | same as step 0 (empty `diff`) |
 
@@ -456,7 +456,7 @@ Then `(umask 077; sudo basalith project create e2eapp > ~/e2eapp.env)` and
 ### 1. I-6: pooler port, in nftables mode
 
 Done in nftables mode (UFW disabled, `module enable firewall --yes`, 6379 service
-stopped): since C-1, the "keep these ports open" list no longer exists under
+stopped): since C-1, the "this port will be closed" question no longer exists under
 UFW, so D5 can only happen with nftables.
 
 | Command | Expected | Obtained |

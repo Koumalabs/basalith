@@ -26,18 +26,18 @@ func TestFirewallBootCommand(t *testing.T) {
 	assert.True(t, called)
 }
 
-// The group is visible; boot and refresh are run by systemd, not people.
+// The group is visible; boot is run by systemd, not people.
 func TestFirewallCommand_Visibility(t *testing.T) {
 	root := NewRootCommand(Deps{})
 	fw, _, err := root.Find([]string{"firewall"})
 	require.NoError(t, err)
 	assert.False(t, fw.Hidden)
-	for _, sub := range []string{"boot", "refresh"} {
+	for _, sub := range []string{"boot"} {
 		c, _, err := root.Find([]string{"firewall", sub})
 		require.NoError(t, err)
 		assert.True(t, c.Hidden, sub)
 	}
-	for _, sub := range []string{"open", "close"} {
+	for _, sub := range []string{"open", "close", "refresh"} {
 		c, _, err := root.Find([]string{"firewall", sub})
 		require.NoError(t, err)
 		assert.False(t, c.Hidden, sub)

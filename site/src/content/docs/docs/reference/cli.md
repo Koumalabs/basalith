@@ -212,6 +212,7 @@ basalith firewall
 
 - [`basalith firewall close`](#basalith-firewall-close): Close a port kept open
 - [`basalith firewall open`](#basalith-firewall-open): Open a port to the outside
+- [`basalith firewall refresh`](#basalith-firewall-refresh): Add the SSH ports sshd now uses to the firewall
 
 ### basalith firewall close
 
@@ -229,6 +230,14 @@ The rules are reloaded with the usual safety net: if SSH no longer answers, they
 
 ```sh
 basalith firewall open <port>[/tcp|/udp]
+```
+
+### basalith firewall refresh
+
+Add the SSH ports sshd now uses to the firewall.
+
+```sh
+basalith firewall refresh
 ```
 
 ## basalith install

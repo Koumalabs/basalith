@@ -32,14 +32,14 @@ and the project follows [semantic versioning](https://semver.org/).
   VPN peers reach every port. The limit on new connections to the cache port
   still applies. Not the case with UFW.
 - **SSH port watch**: a new SSH port is added to the firewall within a few
-  seconds of changing sshd's configuration (a path unit runs an internal
-  refresh command; on `ssh.socket` servers the drop-ins and
+  seconds of changing sshd's configuration (a path unit runs
+  `sudo basalith firewall refresh`; on `ssh.socket` servers the drop-ins and
   generated files are read too). An old SSH port is never removed
   automatically: it is shown as "SSH, no longer used by sshd" with a close
   command.
 - **nftables restart**: after `systemctl restart|reload nftables`, Basalith's
   table is loaded back right away, and at boot after nftables.
-- **doctor**: new check "SSH in the firewall" (its fix is the refresh command);
+- **doctor**: new check "SSH in the firewall" (fix: `sudo basalith firewall refresh`);
   blocked ports are reported with the command that opens them.
 
 ### Fixed

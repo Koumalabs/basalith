@@ -164,12 +164,12 @@ Action: Find the program (sudo ss -ltnup) and stop it if it is useless, or filte
 
 ```text
 doctor: SSH in the firewall · sshd listens on 2222, which the firewall does not let in
-Action: Run the refresh command that doctor prints (the firewall refresh).
+Action: Run sudo basalith firewall refresh.
 ```
 
 **Why.** sshd listens on a port that Basalith's table does not open, for example after a change of the SSH port while the watch was not running. A new connection on that port would be refused.
 
-**What to do.** Run the command that the action prints (it is an internal command, so it is not listed in the [CLI reference](/docs/reference/cli/)). It prints `SSH port 2222 added to the firewall.` An old SSH port that sshd no longer uses is not removed: close it with `sudo basalith firewall close <port>` once you are sure.
+**What to do.** Run `sudo basalith firewall refresh`. It prints `SSH port 2222 added to the firewall.` An old SSH port that sshd no longer uses is not removed: close it with `sudo basalith firewall close <port>` once you are sure.
 
 ### Cache
 

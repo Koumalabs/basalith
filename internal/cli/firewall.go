@@ -82,10 +82,9 @@ func newFirewallCommand(deps Deps) *cobra.Command {
 	}
 	cmd.AddCommand(newFirewallSetCommand(deps, open, true), newFirewallSetCommand(deps, open, false))
 	cmd.AddCommand(&cobra.Command{
-		Use:    "refresh",
-		Short:  "Add the SSH ports sshd uses now to the firewall (path unit)",
-		Hidden: true,
-		Args:   cobra.NoArgs,
+		Use:   "refresh",
+		Short: "Add the SSH ports sshd now uses to the firewall",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runFirewallRefresh(cmd, deps, open)
 		},
