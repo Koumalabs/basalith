@@ -125,6 +125,52 @@ The console shows this message (code `pooler_unavailable`, status 503).
 
 **What to do.** Try again once `install` is finished. If it lasts, `sudo basalith doctor` tells you why (`sudo docker ps`).
 
+### Other ports and SSH in the firewall
+
+`sudo basalith doctor` has an `Other ports` line and an `SSH in the firewall` line. `Other ports` never blocks an update; `SSH in the firewall` does.
+
+#### A port is blocked by the firewall
+
+```text
+doctor: Other ports · 8080/tcp (node): blocked by the firewall
+Action: To let it in from outside, run sudo basalith firewall open 8080/tcp.
+```
+
+**Why.** A program listens on this port, but Basalith's firewall (or UFW) does not let it in from the Internet. It may be what you want.
+
+**What to do.** If it must be reachable, run the command from the action. Otherwise nothing: the port stays closed. `sudo basalith firewall` lists every blocked port.
+
+#### A port is published by Docker
+
+```text
+doctor: Other ports · 5432/tcp (docker-proxy): published by Docker, reachable from outside, not filtered by Basalith
+Action: A port Docker publishes is reachable from outside: publish it on 127.0.0.1 if it must stay local.
+```
+
+**Why.** Docker opens its published ports itself, ahead of Basalith's table. Basalith does not filter them, and neither does UFW.
+
+**What to do.** Publish the container's port on `127.0.0.1` (`-p 127.0.0.1:5432:5432`) if it must stay local.
+
+#### With the firewall module off
+
+```text
+doctor: Other ports · 9000/tcp (node): not filtered by Basalith
+Action: Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.
+```
+
+**Why.** The `firewall` module is off: Basalith filters nothing and tells you about listening ports it does not know.
+
+#### SSH is not let in
+
+```text
+doctor: SSH in the firewall · sshd listens on 2222, which the firewall does not let in
+Action: Run the refresh command that doctor prints (the firewall refresh).
+```
+
+**Why.** sshd listens on a port that Basalith's table does not open, for example after a change of the SSH port while the watch was not running. A new connection on that port would be refused.
+
+**What to do.** Run the command that the action prints (it is an internal command, so it is not listed in the [CLI reference](/docs/reference/cli/)). It prints `SSH port 2222 added to the firewall.` An old SSH port that sshd no longer uses is not removed: close it with `sudo basalith firewall close <port>` once you are sure.
+
 ### Cache
 
 With the `cache` module on, `sudo basalith doctor` has a `Cache` line. It makes a TLS handshake with Valkey on the public address, like an app would, looks for a Valkey that listens without TLS, and asks Valkey through its admin socket whether it is safe (the `default` user off, `basalith-admin` present, memory limited). When everything is right, it reads for example `Valkey 9 on port 6380 · default user off, memory limited, no port in clear`.

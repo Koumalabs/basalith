@@ -320,6 +320,38 @@ UFW is active: your other ports stay managed by your UFW rules.
 
 **What to do.** Nothing.
 
+### These ports stay open
+
+```text
+These ports stay open: 443/tcp (nginx), 5000/tcp (app), 51820/udp
+Type the ports to close (for example 8080/tcp 51820/udp), or press Enter to keep them all:
+```
+
+**Why.** An information line and a question, not an error. When Basalith's firewall starts filtering for the first time, every port already listening on a non-loopback address (TCP and UDP) stays open, so your services keep working. In the interface it is a checklist; with `--yes` all are kept. An update never adds a port.
+
+**What to do.** Press Enter to keep them all, or type the ports to close. You can change it later with `sudo basalith firewall close <port>/<tcp|udp>`.
+
+### Cannot list the ports to keep open
+
+```text
+Cannot list the ports to keep open: …
+Action: Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run again.
+```
+
+**Why.** Basalith could not read the listening ports or the firewall state. Nothing was changed.
+
+**What to do.** Run the two commands from the action to see the error, then run the installation again.
+
+### A port is reserved
+
+```text
+node is listening on 7400: this port will be closed (port reserved for the Basalith console).
+```
+
+**Why.** An information line. A program listens on the Postgres port or the console port, which Basalith never opens to the Internet. The firewall closes it.
+
+**What to do.** Move that program to another port if it must be reachable.
+
 ### Port published by a Docker container
 
 ```text

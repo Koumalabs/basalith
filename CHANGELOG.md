@@ -5,6 +5,53 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Ports page** in the console (Server group, after Services), read only: the
+  ports open to the outside, those published by Docker and those that listen
+  but are blocked by the firewall, with the command to copy. The console never
+  opens or closes a port.
+- **`basalith firewall`** lists the same three groups, and
+  `sudo basalith firewall open|close <port>[/tcp|/udp]` changes one, with the
+  usual safety net (rules removed if SSH stops answering within 2 minutes).
+  Postgres and the console are never opened, and an SSH port sshd uses cannot
+  be closed. With UFW, the commands add or remove only Basalith's own rule.
+- **UDP ports** in `BASALITH_FIREWALL_EXTRA_PORTS` (`443,8080,51820/udp`).
+
+### Changed
+
+- **The install keeps open ports.** When Basalith's table starts filtering for
+  the first time (first or resumed install, `module enable firewall`, module
+  off then on, UFW turned off), every TCP and UDP port already listening on a
+  non-loopback address stays open. You can close some (a text prompt, or a
+  checklist in the interface); `--yes` keeps them all. This replaces the
+  "will be closed, add it to the list?" question. An update never opens a
+  port: if the table was only flushed, the saved lists are loaded back.
+- **VPN and Docker networks**: traffic from `wg*`, `tailscale0`, `docker0` and
+  `br-*` is always accepted by Basalith's nftables table, so containers and
+  VPN peers reach every port. The limit on new connections to the cache port
+  still applies. Not the case with UFW.
+- **SSH port watch**: a new SSH port is added to the firewall within a few
+  seconds of changing sshd's configuration (a path unit runs an internal
+  refresh command; on `ssh.socket` servers the drop-ins and
+  generated files are read too). An old SSH port is never removed
+  automatically: it is shown as "SSH, no longer used by sshd" with a close
+  command.
+- **nftables restart**: after `systemctl restart|reload nftables`, Basalith's
+  table is loaded back right away, and at boot after nftables.
+- **doctor**: new check "SSH in the firewall" (its fix is the refresh command);
+  blocked ports are reported with the command that opens them.
+
+### Fixed
+
+- doctor says that a port published by Docker is reachable from outside and not
+  filtered by Basalith, instead of listing it as closed.
+
+### Good to know
+
+- A v0.2.0 binary refuses a `/udp` entry in `BASALITH_FIREWALL_EXTRA_PORTS`.
+  If you roll back to v0.2.0 with a UDP port saved, remove that entry first.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

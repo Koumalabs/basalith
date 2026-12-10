@@ -93,7 +93,7 @@ Basalith adds its rules to UFW instead of setting up its own nftables table. **E
 sudo ufw status numbered
 ```
 
-With UFW, Basalith only adds its own openings and closes nothing: your other ports stay as your UFW rules say. No question is asked about listening ports, and nothing is added by default. The installer and `module enable firewall` say so in one line:
+With UFW, Basalith only adds its own openings and closes nothing: your other ports stay as your UFW rules say. No question is asked about listening ports, and nothing is kept open for you. The installer and `module enable firewall` say so in one line:
 
 ```text
 UFW is active: your other ports stay managed by your UFW rules.
@@ -103,21 +103,69 @@ A `DENY` or `REJECT` rule of yours placed before Basalith's wins: the firewall s
 
 ### When UFW is not active (nftables)
 
-With nftables and the `firewall` module on, everything that is not open is closed, **including your Nginx**. Declare the ports to keep open in `BASALITH_FIREWALL_EXTRA_PORTS` (ports separated by commas), or with `--open-ports` at installation:
+With nftables and the `firewall` module on, everything that is not open is closed. So that this does not cut your running services, **Basalith keeps open every port that is already listening** when its table starts filtering for the first time. That covers a first installation, an installation that was interrupted and resumed, `module enable firewall`, a module turned off then on again, and UFW turned off since the installation. Both TCP and UDP ports count, on any address that is not `127.0.0.1`: public, wildcard or private. The ports Basalith already opens (SSH, pooler, cache, port 80 with the `certificate` module), the DHCP client ports and the ports published by Docker are left out; Postgres and the console are never opened.
 
-```sh
-sudo basalith install --open-ports 443,8080
-```
-
-The Postgres and console ports are refused in this list: they are never opened to the Internet.
-
-To help you, the installer (and `module enable firewall`) lists the programs that listen publicly on a port the firewall would close, and asks about each one:
+The installer shows what it keeps and lets you close some:
 
 ```text
-nginx is listening on 443: this port will be closed. Add it to the list?
+These ports stay open: 443/tcp (nginx), 5000/tcp (app), 51820/udp
+Type the ports to close (for example 8080/tcp 51820/udp), or press Enter to keep them all:
 ```
 
-**Enter means yes.** Without a terminal, the same question is asked, and the end of standard input also means yes (see the [Quickstart](/docs/getting-started/quickstart/) for installing without the interface). A port published by one of your Docker containers (`docker-proxy`) is not offered: its traffic does not go through Basalith's table, which does not close it, and a line says so.
+In the installation interface, the same list is a checklist: uncheck a port to close it. `--yes` keeps them all. The kept ports are written to `BASALITH_FIREWALL_EXTRA_PORTS` (TCP) and the same list with `/udp` for UDP:
+
+```sh
+BASALITH_FIREWALL_EXTRA_PORTS=443,8080,51820/udp
+```
+
+You can also write it yourself, or pass `--open-ports 443,8080`. `/tcp` is accepted and not written back. The Postgres and console ports are refused in this list.
+
+**An update never opens a port.** When Basalith was already filtering and its table was only flushed (for example by another tool), it loads back the lists it saved and adds nothing.
+
+:::caution[Rolling back to v0.2.0]
+A v0.2.0 binary does not know UDP: it refuses a `/udp` entry in `BASALITH_FIREWALL_EXTRA_PORTS`. If a UDP port is saved and you put v0.2.0 back, the check fails until you remove that entry from the file.
+:::
+
+#### Containers and VPN peers
+
+Traffic that comes in through `wg*` (WireGuard), `tailscale0`, `docker0` and `br-*` (Docker networks) is always accepted. Your containers and your VPN peers reach every port of the server, including a service that listens only on a private address. The limit on new connections to the cache port still applies to them. This does not apply with UFW: Basalith then only adds its own `basalith` rules.
+
+A port published by one of your Docker containers is not filtered by Basalith's table, in either direction: it stays reachable from outside as Docker set it up. To keep it local, publish it on `127.0.0.1`.
+
+### See, open and close ports
+
+```sh
+sudo basalith firewall
+```
+
+lists three groups: the ports open to the outside (with who opened them: SSH, Basalith, kept open, your UFW rule), the ports published by Docker, and the ports that listen but are blocked by the firewall. Under each port is the command that changes it. To change one:
+
+```sh
+sudo basalith firewall open 8080/tcp
+sudo basalith firewall close 51820/udp
+```
+
+Without `/tcp` or `/udp`, TCP is meant. The rules are reloaded with a safety net: if SSH no longer answers within 2 minutes, they go back to what they were. The commands refuse in these cases:
+
+- the Postgres port or the console port (`open`): `… is the Postgres port: Postgres is never opened to the Internet.` and `… is the console port: the console is never opened to the Internet.`
+- an SSH port sshd uses now (`close`): `… is an SSH port in use: closing it would cut your access.`
+- a port Basalith itself uses (`close`): `Basalith uses ….`
+- the `firewall` module is off: `The firewall is managed outside Basalith. To let Basalith manage it: sudo basalith module enable firewall`
+- the table is not loaded: `The Basalith firewall is not loaded: loading it now would close the services already running.` Run `sudo basalith install` first, it keeps every open port.
+
+With UFW active, `open` and `close` add or remove Basalith's own UFW rule (commented `basalith`) and nothing else. An SSH port that UFW blocks is not opened by Basalith: the command says `… is an SSH port: in UFW mode, SSH stays with your UFW rules.` and gives `sudo ufw allow <port>/tcp`. If one of your own `DENY` or `REJECT` rules comes first, it wins: Basalith records the port and tells you it stays closed.
+
+The console shows the same three groups on its **Ports** page, read only. See [The console](/docs/guides/console/#the-ports-page).
+
+### When you change the SSH port
+
+If you change the port in sshd's configuration, Basalith adds the new port to the firewall within a few seconds, before you restart sshd. A path unit watches the configuration and runs an internal refresh command. On servers where `ssh.socket` listens (Ubuntu), the drop-in files and the generated socket files are read too. So `sed … && systemctl restart ssh` in one go is safe: your open sessions survive, and the new port follows within about 3 seconds.
+
+The old port is **never removed automatically**. It stays open and is listed as `SSH, no longer used by sshd`, with the command to close it (`sudo basalith firewall close 22`). Closing a port sshd still uses is refused.
+
+### When nftables restarts
+
+`systemctl restart nftables`, `reload`, or a stop then start empties every rule, Basalith's table included. A unit (`basalith-firewall-nftables.service`) loads Basalith's table back right after, and at boot after nftables.
 
 ## Changing state or port after installation
 
