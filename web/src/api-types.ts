@@ -454,6 +454,7 @@ export type InventoryService = {
   active: string; sub: string; since: string | null; restarts: number;
   lastRun: string | null; lastResult: string; nextRun: string | null; error?: string;
   // note "ufw": basalith-firewall.service absent because the firewall goes through UFW.
+  // note "nftables": basalith-firewall-nftables.service inactive because nftables.service is.
   note?: string;
 };
 export type InventoryRow = { label: string; value: string; mono: boolean; secret: boolean };

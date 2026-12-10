@@ -11,6 +11,7 @@ import type {
 import { dispatch } from "./router";
 import { ALERTS_DELAY_MS, POOL_PICKUP_MS, POOL_RELOAD_MS, POOL_RESTART_MS, SELF_SIGNED_PEM, budgetOf, normalizeValues } from "./server";
 import { resetState, state } from "./state";
+import { toneLabel } from "../pages/server/services";
 
 const call = async <T,>(method: string, url: string, body?: unknown) => {
   const res = await dispatch(method, url, body === undefined ? undefined : JSON.stringify(body));
@@ -68,6 +69,16 @@ test("GET inventory: modules, services, checks and config; a log per present ser
     expect(log.body.id).toBe(s.id);
   }
   expect(await get("/api/v1/server/inventory/logs/nope.service")).toEqual({ status: 404, body: err("not_found", "No log for this service.") });
+});
+
+test("GET inventory: the firewall units, none of them Stopped", async () => {
+  const { body } = await get<InventoryResponse>("/api/v1/server/inventory");
+  const fw = body.services.filter((s) => s.module === "firewall");
+  expect(fw.map((s) => s.id)).toEqual([
+    "basalith-firewall.service", "basalith-firewall-nftables.service", "basalith-firewall-ssh.path", "basalith-firewall-ssh.service",
+  ]);
+  expect(fw.map((s) => toneLabel(s, body.services))).toEqual(["Active", "Waiting for nftables", "Active", "Waiting"]);
+  expect(body.modules.find((m) => m.name === "firewall")!.units).toEqual(fw.map((s) => s.id));
 });
 
 test("GET inventory: plausible ports, one kept nginx, one Docker 8080, one blocked node 3000", async () => {

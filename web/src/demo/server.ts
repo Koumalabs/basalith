@@ -139,7 +139,7 @@ const MODULE_TEXT: Record<ModuleName, { title: string; whenOn: string; whenOff: 
   },
   firewall: {
     title: "Firewall", whenOn: "Basalith rules: SSH, the pooler, Tailscale, and the ports of the list", whenOff: "Basalith does not touch any firewall rule",
-    userMustDo: "open the pooler port and SSH yourself in your firewall or your hosting provider's", units: ["basalith-firewall.service"],
+    userMustDo: "open the pooler port and SSH yourself in your firewall or your hosting provider's", units: ["basalith-firewall.service", "basalith-firewall-nftables.service", "basalith-firewall-ssh.path", "basalith-firewall-ssh.service"],
   },
   protection: {
     title: "Protection", whenOn: "fail2ban on the pooler", whenOff: "the pooler is not protected against repeated password attempts",
@@ -185,6 +185,9 @@ const UNITS: Unit[] = [
   { id: "basalith-log-trim.service", label: "Log cleanup", module: "" },
   { id: "basalith-log-trim.timer", label: "Log cleanup", module: "" },
   { id: "basalith-firewall.service", label: "Firewall", module: "firewall" },
+  { id: "basalith-firewall-nftables.service", label: "Firewall reload after nftables", module: "firewall" },
+  { id: "basalith-firewall-ssh.path", label: "Firewall: new SSH port", module: "firewall" },
+  { id: "basalith-firewall-ssh.service", label: "Firewall: new SSH port", module: "firewall" },
   { id: "basalith-alerts.service", label: "Alert check", module: "alerts" },
   { id: "basalith-alerts.timer", label: "Alert check", module: "alerts" },
   { id: "basalith-inventory.service", label: "Server inventory", module: "" },
@@ -274,6 +277,12 @@ function services(at: number): InventoryService[] {
       Object.assign(s, { active: "active", sub: "waiting", since: iso(boot + 30_000) });
     } else if (u.id === "basalith-firewall.service") {
       Object.assign(s, { active: "active", sub: "exited", since: iso(boot + 9_000) });
+    } else if (u.id === "basalith-firewall-nftables.service") {
+      // nftables.service is inactive by default on Ubuntu: this unit waits.
+      Object.assign(s, { active: "inactive", sub: "dead", note: "nftables" });
+    } else if (u.id === "basalith-firewall-ssh.service") {
+      // Started by its .path unit when the SSH configuration changes: never yet.
+      Object.assign(s, { active: "inactive", sub: "dead" });
     } else if (u.id.endsWith("-request.service")) {
       const ran = requestRun(u.id);
       Object.assign(s, { active: "inactive", sub: "dead", lastRun: ran !== null && ran <= at ? iso(ran) : null, lastResult: ran !== null && ran <= at ? "success" : "" });
@@ -461,6 +470,9 @@ function logLines(id: string, at: number): { at: string; text: string }[] | null
     case id === "basalith-firewall.service":
       add(SERVER.bootedAt + 8_000, "Starting basalith-firewall.service - Basalith firewall rules...");
       add(SERVER.bootedAt + 9_000, "Finished basalith-firewall.service - Basalith firewall rules.");
+      return lines;
+    case id === "basalith-firewall-nftables.service" || id === "basalith-firewall-ssh.service":
+      // Never run: nftables.service is inactive, the SSH configuration has not changed.
       return lines;
     case id.endsWith(".path"):
       add(SERVER.bootedAt + 30_000, `Started ${id} - ${UNITS.find((u) => u.id === id)?.label ?? id}.`);

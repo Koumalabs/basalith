@@ -512,3 +512,43 @@ func TestErrorCodes_English(t *testing.T) {
 	assert.Equal(t, "modules_unreadable", inventory.ErrModulesUnreadable)
 	assert.Equal(t, "certificate_unreadable", inventory.ErrCertUnreadable)
 }
+
+// nftables.service is inactive by default on Ubuntu and Debian: the unit that
+// reloads Basalith's table after it then never runs. Waiting, not stopped.
+func TestCollect_NftablesUnitWaitsForNftables(t *testing.T) {
+	h := newHost(t)
+	h.units[firewall.NftablesUnitName] = map[string]string{"ActiveState": "inactive", "SubState": "dead"}
+	h.units["nftables.service"] = map[string]string{"ActiveState": "inactive", "SubState": "dead"}
+
+	s := inventory.Collect(context.Background(), baseDeps(h))
+
+	sv := service(t, s, firewall.NftablesUnitName)
+	assert.True(t, sv.Present)
+	assert.Equal(t, "", sv.Error)
+	assert.Equal(t, inventory.NoteNftables, sv.Note)
+	for _, o := range s.Services {
+		assert.NotEqual(t, "nftables.service", o.ID, "nftables.service is read, not listed")
+	}
+}
+
+// nftables.service running: an inactive reload unit is a real stop, no note.
+func TestCollect_NftablesUnitStoppedWithNftablesRunning(t *testing.T) {
+	h := newHost(t)
+	h.units[firewall.NftablesUnitName] = map[string]string{"ActiveState": "inactive", "SubState": "dead"}
+	h.units["nftables.service"] = map[string]string{"ActiveState": "active", "SubState": "exited"}
+
+	s := inventory.Collect(context.Background(), baseDeps(h))
+
+	assert.Equal(t, "", service(t, s, firewall.NftablesUnitName).Note)
+}
+
+// nftables not installed at all: the same wait.
+func TestCollect_NftablesUnitWaitsWithoutNftables(t *testing.T) {
+	h := newHost(t)
+	h.units[firewall.NftablesUnitName] = map[string]string{"ActiveState": "inactive", "SubState": "dead"}
+	h.units["nftables.service"] = map[string]string{"LoadState": "not-found", "ActiveState": "inactive", "SubState": "dead"}
+
+	s := inventory.Collect(context.Background(), baseDeps(h))
+
+	assert.Equal(t, inventory.NoteNftables, service(t, s, firewall.NftablesUnitName).Note)
+}

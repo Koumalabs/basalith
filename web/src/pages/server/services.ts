@@ -32,6 +32,7 @@ function seen(s: InventoryService): InventoryService {
 export function tone(s: InventoryService, all: InventoryService[]): Tone {
   s = seen(s);
   if (!s.present) return s.error ? "err" : "mute";
+  if (s.note === "nftables" && s.active === "inactive") return "mute";
   if (s.error) return "err";
   if (s.kind === "container") return s.active === "running" ? "ok" : "err";
   if (s.active === "failed") return "err";
@@ -45,7 +46,11 @@ export function tone(s: InventoryService, all: InventoryService[]): Tone {
 export function toneLabel(s: InventoryService, all: InventoryService[]): string {
   s = seen(s);
   const t = tone(s, all);
-  if (t === "mute") return s.note === "ufw" ? "Not needed" : "Disabled";
+  if (t === "mute") {
+    if (s.note === "ufw") return "Not needed";
+    if (s.note === "nftables") return "Waiting for nftables";
+    return "Disabled";
+  }
   if (!s.present) return s.error === "missing" ? "Missing" : "Unknown";
   if (t === "err") {
     if (s.active === "failed" || lastFailed(s)) return "Failed";
@@ -86,6 +91,7 @@ export function stateText(s: InventoryService, all: InventoryService[], now: num
     if (s.note === "ufw") return "not needed: the firewall goes through UFW";
     return `disabled with the ${s.module} module`;
   }
+  if (s.note === "nftables" && s.active === "inactive") return "waiting for nftables.service, which is not running";
   const parts: string[] = [];
   const running = s.kind === "container" ? s.active === "running" : s.active === "active";
   if (s.kind === "timer") {
@@ -123,10 +129,11 @@ export function grouped(services: InventoryService[], mods: InventoryModule[]): 
   return out.filter((g) => g.items.length > 0);
 }
 
-// One line for a module card: the timer is enough for a service it starts
-// ("basalith-backup.timer · next at 03:00").
+// One line for a module card: the timer or the path unit is enough for a
+// service it starts ("basalith-backup.timer · next at 03:00").
 export function moduleLine(m: InventoryModule, services: InventoryService[], now: number): string {
-  const units = m.units.filter((u) => !(u.endsWith(".service") && m.units.includes(u.replace(/\.service$/, ".timer"))));
+  const startedBy = (u: string) => [".timer", ".path"].some((ext) => m.units.includes(u.replace(/\.service$/, ext)));
+  const units = m.units.filter((u) => !(u.endsWith(".service") && startedBy(u)));
   return units
     .map((u) => {
       const s = services.find((o) => o.id === u);

@@ -126,6 +126,11 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 			query = append(query, u)
 		}
 	}
+	// nftables.service is read, not listed: it tells whether the unit that
+	// runs after it is waiting or stopped.
+	if slices.Contains(query, firewall.NftablesUnitName) {
+		query = append(query, nftablesService)
+	}
 	props, err := showUnits(ctx, d.Runner, query)
 
 	out := make([]Service, 0, len(all))
@@ -155,11 +160,30 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 			}
 		default:
 			fillUnit(&s, p, props)
+			if u == firewall.NftablesUnitName && s.Active == "inactive" && !running(props[nftablesService]) {
+				s.Note = NoteNftables
+			}
 			logs[u] = unitLog(ctx, d.Runner, m, u)
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// nftablesService: the host's nftables unit, after which
+// basalith-firewall-nftables.service runs.
+const nftablesService = "nftables.service"
+
+// running: the unit is loaded and active (or starting).
+func running(p map[string]string) bool {
+	if p == nil || p["LoadState"] != "loaded" {
+		return false
+	}
+	switch p["ActiveState"] {
+	case "active", "activating", "reloading":
+		return true
+	}
+	return false
 }
 
 func fillUnit(s *Service, p map[string]string, props map[string]map[string]string) {

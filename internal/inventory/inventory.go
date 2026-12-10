@@ -83,13 +83,19 @@ type Service struct {
 	LastResult string     `json:"lastResult"`
 	NextRun    *time.Time `json:"nextRun"`
 	Error      string     `json:"error,omitempty"`
-	// Note: missing without being an error (NoteUFW).
+	// Note: missing or inactive without being an error (NoteUFW,
+	// NoteNftables).
 	Note string `json:"note,omitempty"`
 }
 
 // NoteUFW: basalith-firewall.service does not exist because the firewall
 // goes through UFW; the installation then removes it (install/steps.go).
 const NoteUFW = "ufw"
+
+// NoteNftables: basalith-firewall-nftables.service is inactive because
+// nftables.service is inactive or absent (the default on Ubuntu and Debian):
+// it only runs after nftables, so it is waiting, not stopped.
+const NoteNftables = "nftables"
 
 // Ports are the three lists of the Ports page (ports.View), read only: the
 // console shows them and never opens nor closes a port. Mode is nftables,
