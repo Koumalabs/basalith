@@ -244,7 +244,7 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
 		ExtraPorts: r.settings.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
 		CloseHTTP: !r.settings.Modules.On(modules.Certificate),
-		CachePort: cachePort(r.settings)}
+		CachePort: cachePort(r.settings), ProbePort: probePort}
 	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(probePort))
 	if err != nil {
 		return "", err

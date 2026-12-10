@@ -274,8 +274,8 @@ func TestFirewallRefresh_Failure(t *testing.T) {
 	assert.Equal(t, "Error: nftables refused the new rules: the old ones stay in place.\n", errOut)
 }
 
-// Several saves in a row: refresh waits, then reads once. The wait stops with
-// the command.
+// Several saves in a row: started by the path unit, refresh waits, then reads
+// once. The wait stops with the command.
 func TestFirewallRefresh_DelayCanceled(t *testing.T) {
 	old := firewallRefreshDelay
 	firewallRefreshDelay = time.Hour
@@ -284,9 +284,33 @@ func TestFirewallRefresh_DelayCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	root := NewRootCommand(Deps{Out: io.Discard, Err: io.Discard, IsRoot: func() bool { return true },
-		Firewall: func() (FirewallService, func(), error) { return svc, func() {}, nil }})
+		FromTimer: func() bool { return true },
+		Firewall:  func() (FirewallService, func(), error) { return svc, func() {}, nil }})
 	root.SetArgs([]string{"firewall", "refresh"})
 	code := Run(ctx, root)
 	assert.Equal(t, 130, code)
 	assert.Zero(t, svc.refreshed)
+}
+
+// Typed by a person (not started by systemd): no wait.
+func TestFirewallRefresh_NoDelayByHand(t *testing.T) {
+	old := firewallRefreshDelay
+	firewallRefreshDelay = time.Hour
+	t.Cleanup(func() { firewallRefreshDelay = old })
+	svc := &fakeFirewall{}
+	done := make(chan int, 1)
+	go func() {
+		root := NewRootCommand(Deps{Out: io.Discard, Err: io.Discard, IsRoot: func() bool { return true },
+			FromTimer: func() bool { return false },
+			Firewall:  func() (FirewallService, func(), error) { return svc, func() {}, nil }})
+		root.SetArgs([]string{"firewall", "refresh"})
+		done <- Run(context.Background(), root)
+	}()
+	select {
+	case code := <-done:
+		assert.Equal(t, 0, code)
+		assert.Equal(t, 1, svc.refreshed)
+	case <-time.After(10 * time.Second):
+		t.Fatal("refresh waited without being started by systemd")
+	}
 }

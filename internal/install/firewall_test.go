@@ -138,9 +138,11 @@ func TestSetFirewallPort_NoChange(t *testing.T) {
 	assert.ErrorIs(t, fx.setPort("443", false), ErrPortNotOpen)
 	assert.ErrorIs(t, fx.setPort("22/udp", false), ErrPortNotOpen)
 	assert.ErrorIs(t, fx.setPort("5432", false), ErrPortNotOpen)
-	// UDP is never reserved: 5432/udp can be opened.
 	assert.Equal(t, before, fx.snapshot())
 	assert.NotContains(t, fx.since(n), fwLoad)
+	// UDP is never reserved: 5432/udp can be opened.
+	require.NoError(t, fx.setPort("5432/udp", true))
+	assert.Equal(t, "5432/udp", fx.conf()[config.KeyExtraPorts])
 }
 
 func TestSetFirewallPort_ModuleOff(t *testing.T) {
@@ -179,22 +181,92 @@ func TestSetFirewallPort_NotFiltering(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// The SSH probe fails: the rules are removed (the usual safety net) and
-// basalith.conf keeps the old list.
+// The SSH probe fails: the rules are removed (the usual safety net),
+// basalith.conf keeps the old list, and firewall.nft and firewall.json keep
+// the last good rules (boot and refresh load them without a probe). The
+// message names the probed port: one sshd uses now.
 func TestSetFirewallPort_ProbeFails(t *testing.T) {
 	fx := newFixture(t)
 	fx.installed()
+	fx.fake.On("sshd -T", out("port 2222\n"), nil)
+	nftBefore, err := os.ReadFile(filepath.Join(fx.root, firewall.NftPath))
+	require.NoError(t, err)
+	jsonBefore, err := os.ReadFile(filepath.Join(fx.root, firewall.SpecPath))
+	require.NoError(t, err)
 	fx.inst.hooks.sshProbe = func(int) func(context.Context) error {
 		return func(context.Context) error { return errors.New("refused") }
 	}
-	err := fx.setPort("443", true)
-	var se *StepError
-	require.ErrorAs(t, err, &se)
-	assert.Contains(t, se.Cause, "SSH no longer answered")
-	assert.Contains(t, se.Fix, "sudo basalith firewall open 443/tcp")
+	for _, c := range []struct {
+		port string
+		open bool
+	}{{"443", true}, {"22", false}} {
+		err := fx.setPort(c.port, c.open)
+		var se *StepError
+		require.ErrorAs(t, err, &se, c.port)
+		assert.Contains(t, se.Cause, "SSH no longer answered on port 2222", c.port)
+		assert.Contains(t, se.Fix, "sudo basalith firewall", c.port)
+		b, _ := os.ReadFile(filepath.Join(fx.root, firewall.NftPath))
+		assert.Equal(t, string(nftBefore), string(b), c.port)
+		b, _ = os.ReadFile(filepath.Join(fx.root, firewall.SpecPath))
+		assert.Equal(t, string(jsonBefore), string(b), c.port)
+	}
 	_, ok := fx.conf()[config.KeyExtraPorts]
 	assert.False(t, ok)
 	fx.digestInLine()
+}
+
+// sshd moved to 2222, refresh not run: 2222 is not in the rules, so it is not
+// "already open"; open loads rules with it, without listing it in
+// basalith.conf (it is an SSH port).
+func TestSetFirewallPort_OpenSSHNotInRules(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.fake.On("sshd -T", out("port 2222\n"), nil)
+	n := len(fx.fake.Lines())
+	require.NoError(t, fx.setPort("2222/tcp", true))
+	assert.Equal(t, []int{22, 2222}, fx.savedFirewall().SSHPorts)
+	assert.Contains(t, fx.since(n), fwLoad)
+	b, err := os.ReadFile(filepath.Join(fx.root, firewall.NftPath))
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "2222")
+	_, ok := fx.conf()[config.KeyExtraPorts]
+	assert.False(t, ok)
+	assert.ErrorIs(t, fx.setPort("2222/tcp", true), ErrPortAlreadyOpen)
+}
+
+// UFW: a user DENY rule placed before Basalith's refuses the port. The port
+// is recorded, but the command says it stays closed.
+func TestSetFirewallPort_UFWDenied(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.ufwActive("443/tcp                    DENY IN     Anywhere",
+		"22/tcp                     ALLOW IN    Anywhere",
+		"6432/tcp                   ALLOW IN    Anywhere                   # basalith",
+		"80/tcp                     ALLOW IN    Anywhere                   # basalith",
+		"443/tcp                    ALLOW IN    Anywhere                   # basalith")
+	err := fx.setPort("443", true)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "443/tcp stays closed")
+	assert.Contains(t, se.Cause, "DENY")
+	assert.Contains(t, se.Fix, "sudo ufw status numbered")
+	assert.Equal(t, "443", fx.conf()[config.KeyExtraPorts])
+	fx.digestInLine()
+}
+
+// UFW mode: refresh does nothing (SSH stays with the user's UFW rules).
+func TestRefreshFirewall_UFW(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.fake.On("sshd -T", out("port 2222\n"), nil)
+	fx.ufwActive("22/tcp                     ALLOW IN    Anywhere")
+	before := fx.snapshot()
+	n := len(fx.fake.Lines())
+	added, err := fx.inst.RefreshFirewall(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, added)
+	assert.NotContains(t, fx.since(n), fwLoad)
+	assert.Equal(t, before, fx.snapshot())
 }
 
 // Review Focus 2: sshd moves from 22 to 2222. refresh adds 2222 (22 stays);

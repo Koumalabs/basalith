@@ -46,7 +46,11 @@ func (i *Installer) FirewallPorts(ctx context.Context) (ports.View, error) {
 // Refused: the firewall module off, a basalith.conf edited and not applied,
 // Postgres and the console (open), an SSH port sshd uses now and the ports
 // of Basalith (close). Closing an SSH port sshd no longer uses removes it
-// from the saved SSH ports: it is the only way one goes away.
+// from the saved SSH ports: it is the only way one goes away. Opening an SSH
+// port sshd uses but the rules do not open yet reloads them with it, without
+// listing it in basalith.conf. With UFW, a user DENY or REJECT rule placed
+// before Basalith's keeps an opened port closed: the port is recorded, and
+// an error says so.
 func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, open bool) error {
 	b, cur, err := i.moduleBase()
 	if err != nil {
@@ -99,18 +103,28 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 		list = &next.ExtraUDPPorts
 	}
 	listed := slices.Contains(*list, p.Port)
-	staleSSH := tcp && slices.Contains(saved, p.Port)
+	// saved: the SSH ports the loaded rules open (nftables mode only).
+	inSaved := tcp && slices.Contains(saved, p.Port)
+	changed := false
 	if open {
-		if listed || (tcp && (slices.Contains(sshNow, p.Port) || staleSSH || basalithPort(d, p.Port))) {
+		// nftables: an SSH port sshd uses is open only once it is in the
+		// rules (refresh not run yet: the reload below adds it). UFW: SSH
+		// stays with the user's rules, Basalith never opens it.
+		sshOpen := inSaved || (mode == "ufw" && slices.Contains(sshNow, p.Port))
+		if listed || (tcp && (sshOpen || basalithPort(d, p.Port))) {
 			return ErrPortAlreadyOpen
 		}
-		*list = append(slices.Clone(*list), p.Port)
-		slices.Sort(*list)
+		if !(tcp && slices.Contains(sshNow, p.Port)) {
+			*list = append(slices.Clone(*list), p.Port)
+			slices.Sort(*list)
+			changed = true
+		}
 	} else {
-		if !listed && !staleSSH && !slices.Contains(ufwOurs, p) {
+		if !listed && !inSaved && !slices.Contains(ufwOurs, p) {
 			return ErrPortNotOpen
 		}
 		*list = slices.DeleteFunc(slices.Clone(*list), func(n int) bool { return n == p.Port })
+		changed = listed
 		if tcp {
 			saved = slices.DeleteFunc(saved, func(n int) bool { return n == p.Port })
 		}
@@ -137,6 +151,7 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 	slices.Sort(ssh)
 	spec := ports.SpecOf(next, slices.Compact(ssh))
 	spec.SSHGuessed = !found
+	spec.ProbePort = sshNow[0]
 	_, _, spec.Tailscale = hostcheck.Tailscale(ctx, i.Runner)
 	h := i.hooks.withDefaults()
 	rep, err := firewall.ApplyReport(ctx, i.Runner, i.Files, spec, h.sshProbe(sshNow[0]))
@@ -150,9 +165,9 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 		return &StepError{Cause: "The SSH ports were not found: the Basalith UFW rule of " + p.String() + " is kept, so as not to risk cutting SSH.",
 			Fix: "Remove it yourself: sudo ufw status numbered, then sudo ufw delete <number>."}
 	}
-	if !open && !listed {
-		// Only the saved SSH ports changed (closing an old SSH port, or
-		// its UFW rule): basalith.conf stays as it is.
+	if !changed {
+		// Only the SSH ports of the rules changed (an old SSH port closed,
+		// a new one opened, or a UFW rule): basalith.conf stays as it is.
 		i.logf("   done")
 		return nil
 	}
@@ -162,6 +177,15 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 	} else if stateErr != nil {
 		return &StepError{Cause: "The firewall rules are loaded and basalith.conf is written, but the install state could not be saved (" + stateErr.Error() + ").",
 			Fix: "Run sudo basalith install: it applies the new list."}
+	}
+	denied := rep.Denied
+	if !tcp {
+		denied = rep.DeniedUDP
+	}
+	if open && slices.Contains(denied, p.Port) {
+		i.logf("   refused by a UFW DENY or REJECT rule")
+		return &StepError{Cause: p.String() + " is recorded, but your UFW rule (DENY or REJECT), placed before Basalith's, refuses it: " + p.String() + " stays closed.",
+			Fix: "See your rules with sudo ufw status numbered, and delete that rule if the port must be open."}
 	}
 	i.logf("   done")
 	return nil
@@ -177,8 +201,13 @@ func basalithPort(d config.Settings, port int) bool {
 
 // RefreshFirewall adds the SSH ports sshd uses now to the saved rules and
 // loads them without probe ("basalith firewall refresh"); it never removes
-// one. Ports that are only a guess add nothing. It returns the ports added.
+// one. Ports that are only a guess add nothing. Only in nftables mode: with
+// UFW, SSH stays with the user's rules. It returns the ports added.
 func (i *Installer) RefreshFirewall(ctx context.Context) ([]int, error) {
+	mode, err := firewall.Mode(ctx, i.Runner)
+	if err != nil || mode != "nftables" {
+		return nil, err
+	}
 	found, ok, err := hostcheck.FindSSHPorts(ctx, i.Runner, i.Files)
 	if err != nil || !ok {
 		return nil, err

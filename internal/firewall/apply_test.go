@@ -99,6 +99,54 @@ func TestApply_ProbeFailureRemovesRules(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr))
 }
 
+// A refused load leaves the files of the last good rules: boot and refresh
+// load them without a probe, so they must never hold rejected rules.
+func TestApply_FailureRestoresSavedFiles(t *testing.T) {
+	root := newRoot(t)
+	fk := nftFake(t)
+	require.NoError(t, firewall.Apply(context.Background(), fk, system.Files{Root: root}, spec, okProbe))
+	nftBefore, err := os.ReadFile(filepath.Join(root, "etc/basalith/firewall.nft"))
+	require.NoError(t, err)
+	jsonBefore, err := os.ReadFile(filepath.Join(root, "etc/basalith/firewall.json"))
+	require.NoError(t, err)
+
+	moved := firewall.Spec{SSHPorts: []int{2222}, PoolerPort: 6432}
+	for name, run := range map[string]struct {
+		fk    *systemtest.Fake
+		probe func(context.Context) error
+	}{
+		"probe":  {nftFake(t), failProbe},
+		"nft -f": {nftFake(t).On(load, system.Result{}, &system.ExitError{Code: 1}), okProbe},
+		"arm":    {nftFake(t).On("systemd-run", system.Result{}, &system.ExitError{Code: 1}), okProbe},
+		"disarm": {nftFake(t).On(stopTimer, system.Result{}, &system.ExitError{Code: 1}), okProbe},
+	} {
+		require.Error(t, firewall.Apply(context.Background(), run.fk, system.Files{Root: root}, moved, run.probe), name)
+		b, _ := os.ReadFile(filepath.Join(root, "etc/basalith/firewall.nft"))
+		assert.Equal(t, string(nftBefore), string(b), name)
+		b, _ = os.ReadFile(filepath.Join(root, "etc/basalith/firewall.json"))
+		assert.Equal(t, string(jsonBefore), string(b), name)
+	}
+}
+
+// A failed first load leaves no file: boot has nothing to load.
+func TestApply_FirstFailureLeavesNoFile(t *testing.T) {
+	root := newRoot(t)
+	require.Error(t, firewall.Apply(context.Background(), nftFake(t), system.Files{Root: root}, spec, failProbe))
+	for _, p := range []string{"etc/basalith/firewall.nft", "etc/basalith/firewall.json"} {
+		_, err := os.Stat(filepath.Join(root, p))
+		assert.True(t, os.IsNotExist(err), p)
+	}
+}
+
+// The probe failure names the port that was probed, not the first saved one.
+func TestApply_ProbeFailureNamesProbePort(t *testing.T) {
+	s := firewall.Spec{SSHPorts: []int{22, 2222}, ProbePort: 2222, PoolerPort: 6432}
+	err := firewall.Apply(context.Background(), nftFake(t), system.Files{Root: newRoot(t)}, s, failProbe)
+	var fe *firewall.Error
+	require.ErrorAs(t, err, &fe)
+	assert.Contains(t, fe.Cause, "on port 2222")
+}
+
 func TestApply_ProbeFailureAndDeleteFailure(t *testing.T) {
 	fk := nftFake(t).On(del, system.Result{}, errors.New("boom"))
 	err := firewall.Apply(context.Background(), fk, system.Files{Root: t.TempDir()}, spec, failProbe)

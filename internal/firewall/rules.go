@@ -54,6 +54,9 @@ type Spec struct {
 	// found nothing). With UFW, no rule is then deleted: it
 	// could be the one of the real SSH port. Never saved.
 	SSHGuessed bool `json:"-"`
+	// ProbePort is the SSH port the probe checks (one sshd uses now), named
+	// when the probe fails; zero: the first of SSHPorts. Never saved.
+	ProbePort int `json:"-"`
 }
 
 // portHTTP serves the Let's Encrypt HTTP-01 challenge.

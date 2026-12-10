@@ -32,7 +32,8 @@ type FirewallService interface {
 
 // firewallRefreshDelay groups the changes of the sshd configuration: an
 // editor or a script often writes several files in a row, the path unit
-// fires for each; refresh waits, then reads once. The tests shorten it.
+// fires for each; refresh started by systemd waits, then reads once. The
+// tests shorten it.
 var firewallRefreshDelay = 3 * time.Second
 
 // firewallRefreshWait bounds the lock wait of refresh: started by systemd,
@@ -159,7 +160,9 @@ func runFirewallRefresh(cmd *cobra.Command, deps Deps, open func(string) (Firewa
 	}
 	defer cleanup()
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
-	if firewallRefreshDelay > 0 {
+	// Only when started by the path unit (systemd sets INVOCATION_ID, see
+	// Deps.FromTimer): typed by hand, there is nothing to group.
+	if firewallRefreshDelay > 0 && deps.FromTimer != nil && deps.FromTimer() {
 		t := time.NewTimer(firewallRefreshDelay)
 		select {
 		case <-ctx.Done():

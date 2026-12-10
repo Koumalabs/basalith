@@ -72,6 +72,9 @@ var dhcpClient = []firewall.PortProto{{Port: 68, Proto: "udp"}, {Port: 546, Prot
 // not a service, never listed nor kept open.
 func IsDHCPClient(k firewall.PortProto) bool { return slices.Contains(dhcpClient, k) }
 
+// RefreshCommand adds the SSH ports sshd uses now to the rules.
+const RefreshCommand = "sudo basalith firewall refresh"
+
 func openCommand(k firewall.PortProto) string  { return "sudo basalith firewall open " + k.String() }
 func closeCommand(k firewall.PortProto) string { return "sudo basalith firewall close " + k.String() }
 
@@ -203,10 +206,30 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 		}
 	}
 
+	// An SSH port sshd uses that no rule opens (sshd moved, refresh not run
+	// yet; in UFW, no rule allows it) is blocked: it must not look open.
+	// In nftables mode, refresh adds it; in UFW mode, SSH is the user's rule.
+	sshBlocked := map[firewall.PortProto]bool{}
+	for _, p := range sshNow {
+		k := tcp(p)
+		if open[k] || sshBlocked[k] || (listen[k] != nil && listen[k].docker) {
+			continue
+		}
+		e := Entry{Port: p, Proto: "tcp", Program: program(k), Origin: OriginSSH}
+		if e.Program == "" {
+			e.Program = "sshd"
+		}
+		if !isUFW {
+			e.Command = RefreshCommand
+		}
+		sshBlocked[k] = true
+		v.Blocked = append(v.Blocked, e)
+	}
+
 	d := config.Settings{PostgresPort: s.PostgresPort, ConsolePort: s.ConsolePort}.WithDefaultPorts()
 	for _, k := range order {
 		l := listen[k]
-		if !l.public || l.docker || open[k] {
+		if !l.public || l.docker || open[k] || sshBlocked[k] {
 			continue
 		}
 		e := Entry{Port: k.Port, Proto: k.Proto, Program: l.program}

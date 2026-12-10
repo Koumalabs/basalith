@@ -81,6 +81,31 @@ func TestBuild_SSHNoLongerUsed(t *testing.T) {
 	assert.Contains(t, v.Open, ports.Entry{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH})
 }
 
+// sshd moved to 2222, refresh not run yet: the rules still open only 22, so
+// 2222 is blocked, with the refresh command (never "open").
+func TestBuild_SSHNotInRulesYet(t *testing.T) {
+	ls := []hostcheck.Listener{tcp(2222, "sshd")}
+	v := ports.Build(ls, spec, "nftables", []int{2222}, ports.UFWState{})
+	assert.Contains(t, v.Open, ports.Entry{Port: 22, Proto: "tcp", Origin: ports.OriginSSHOld, Command: closeCmd + "22/tcp"})
+	assert.Equal(t, []ports.Entry{{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH, Command: ports.RefreshCommand}}, v.Blocked)
+	for _, e := range v.Open {
+		assert.NotEqual(t, 2222, e.Port)
+	}
+	// Not listening yet (sshd not restarted): still listed, program sshd.
+	v = ports.Build(nil, spec, "nftables", []int{2222}, ports.UFWState{})
+	assert.Equal(t, []ports.Entry{{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH, Command: ports.RefreshCommand}}, v.Blocked)
+}
+
+// UFW, default deny, no rule allows sshd's port: blocked, without a command
+// (SSH stays with the user's UFW rules).
+func TestBuild_UFWSSHNotAllowed(t *testing.T) {
+	s := spec
+	s.SSHPorts = []int{2222}
+	u := ports.UFWState{DefaultIncoming: "deny", Allowed: []firewall.PortProto{pp(22, "tcp")}}
+	v := ports.Build([]hostcheck.Listener{tcp(2222, "sshd")}, s, "ufw", []int{2222}, u)
+	assert.Equal(t, []ports.Entry{{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH}}, v.Blocked)
+}
+
 func TestBuild_Docker(t *testing.T) {
 	ls := []hostcheck.Listener{tcp(8080, "docker-proxy"), local(tcp(9000, "docker-proxy"))}
 	v := ports.Build(ls, spec, "nftables", []int{22}, ports.UFWState{})
@@ -202,6 +227,27 @@ func TestCollect_Nftables(t *testing.T) {
 		assert.NotEqual(t, 9999, e.Port, "extra ports come from basalith.conf, not firewall.json")
 	}
 	assert.Equal(t, []ports.Entry{{Port: 3000, Proto: "tcp", Program: "node", Command: openCmd + "3000/tcp"}}, v.Blocked)
+}
+
+// sshd -T gives 2222, firewall.json still [22], no refresh yet: 2222 is
+// blocked with the refresh command.
+func TestCollect_SSHMovedBeforeRefresh(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	require.NoError(t, f.MkdirAll("/etc/basalith", 0o755, "", ""))
+	b, _ := json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432})
+	require.NoError(t, f.Write(firewall.SpecPath, b, 0o644, "", ""))
+	r := systemtest.New(t).
+		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("systemctl", system.Result{}, fmt.Errorf("no")).
+		On("sshd -T", system.Result{Stdout: []byte("port 2222\n")}, nil).
+		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
+	require.NoError(t, err)
+	assert.Contains(t, v.Blocked, ports.Entry{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH, Command: ports.RefreshCommand})
+	for _, e := range v.Open {
+		assert.NotEqual(t, 2222, e.Port)
+	}
 }
 
 func TestCollect_UFW(t *testing.T) {

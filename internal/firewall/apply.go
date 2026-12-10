@@ -83,7 +83,43 @@ func ApplyReport(ctx context.Context, r system.Runner, f system.Files, s Spec, p
 	if mode == "ufw" {
 		return applyUFW(ctx, r, f, s)
 	}
-	return Report{Mode: mode, Ports: s.OpenPorts(), UDPPorts: s.UDPPorts()}, applyNft(ctx, r, f, s, probe)
+	// Boot and refresh load firewall.nft and firewall.json without a probe:
+	// rules that were not confirmed must not stay in them.
+	saved := snapshot(f, NftPath, SpecPath)
+	confirmed, err := applyNft(ctx, r, f, s, probe)
+	if err != nil && !confirmed {
+		saved.restore(f)
+	}
+	return Report{Mode: mode, Ports: s.OpenPorts(), UDPPorts: s.UDPPorts()}, err
+}
+
+// savedFiles is the content of files before a load; nil: the file did not
+// exist. A file that could not be read is left out: it is not touched.
+type savedFiles map[string][]byte
+
+func snapshot(f system.Files, paths ...string) savedFiles {
+	s := savedFiles{}
+	for _, p := range paths {
+		data, err := f.Read(p)
+		switch {
+		case err == nil:
+			s[p] = data
+		case errors.Is(err, fs.ErrNotExist):
+			s[p] = nil
+		}
+	}
+	return s
+}
+
+// restore puts the files back as they were, or removes those that did not exist.
+func (s savedFiles) restore(f system.Files) {
+	for p, data := range s {
+		if data == nil {
+			_ = f.Remove(p)
+		} else {
+			_ = f.Write(p, data, 0o644, "root", "root")
+		}
+	}
 }
 
 // removeNft removes the "inet basalith" table if it exists, then
@@ -143,26 +179,29 @@ func deleteTable(ctx context.Context, r system.Runner) error {
 	return err
 }
 
-func applyNft(ctx context.Context, r system.Runner, f system.Files, s Spec, probe func(ctx context.Context) error) error {
+// applyNft loads the rules behind the rollback timer. confirmed: the probe
+// passed and the rollback was cancelled, the new rules stay loaded (a later
+// error is about the boot unit only).
+func applyNft(ctx context.Context, r system.Runner, f system.Files, s Spec, probe func(ctx context.Context) error) (confirmed bool, err error) {
 	rules, err := s.Nft()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := ensureNft(ctx, r); err != nil {
-		return err
+		return false, err
 	}
 	specJSON, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := f.MkdirAll(confDir, 0o755, "root", "root"); err != nil {
-		return fileErr(confDir, err)
+		return false, fileErr(confDir, err)
 	}
 	if err := f.Write(NftPath, rules, 0o644, "root", "root"); err != nil {
-		return fileErr(NftPath, err)
+		return false, fileErr(NftPath, err)
 	}
 	if err := f.Write(SpecPath, append(specJSON, '\n'), 0o644, "root", "root"); err != nil {
-		return fileErr(SpecPath, err)
+		return false, fileErr(SpecPath, err)
 	}
 
 	// A timer left over from an interrupted run would make systemd-run fail;
@@ -178,18 +217,21 @@ func applyNft(ctx context.Context, r system.Runner, f system.Files, s Spec, prob
 		// An unconfirmed table from a killed run has no rollback
 		// left: we remove it (missing, the error does not matter).
 		_ = deleteTable(ctx, r)
-		return fail("The automatic firewall rollback could not be scheduled: the Basalith rules were removed and the server is not filtered until sudo basalith install has succeeded.",
+		return false, fail("The automatic firewall rollback could not be scheduled: the Basalith rules were removed and the server is not filtered until sudo basalith install has succeeded.",
 			"Check that systemd works (systemctl status), then run sudo basalith install again.")
 	}
 
 	if _, err := r.Run(ctx, system.Cmd{Name: "nft", Args: []string{"-f", NftPath}}); err != nil {
 		// nft -f is atomic: nothing is loaded. We disarm.
 		_, _ = r.Run(ctx, system.Cmd{Name: "systemctl", Args: []string{"stop", revertTimer}})
-		return fail("nftables refused the firewall rules: nothing was applied.",
+		return false, fail("nftables refused the firewall rules: nothing was applied.",
 			"Look at the log for the nft message (/var/log/basalith/install.log), then run sudo basalith install again.")
 	}
 
 	port := s.SSHPorts[0]
+	if s.ProbePort != 0 {
+		port = s.ProbePort
+	}
 	if probe != nil {
 		err = probe(ctx)
 	}
@@ -198,7 +240,7 @@ func applyNft(ctx context.Context, r system.Runner, f system.Files, s Spec, prob
 		if deleteTable(ctx, r) != nil {
 			cause = fmt.Sprintf("After the firewall was enabled, SSH no longer answered on port %d, and the automatic removal failed: it will happen in 2 minutes.", port)
 		}
-		return fail(cause, sshFix)
+		return false, fail(cause, sshFix)
 	}
 
 	if _, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: []string{"stop", revertTimer}}); err != nil {
@@ -206,24 +248,24 @@ func applyNft(ctx context.Context, r system.Runner, f system.Files, s Spec, prob
 		// would disappear in 2 minutes without the state knowing: we
 		// remove them right away.
 		if deleteTable(ctx, r) != nil {
-			return fail("The firewall rollback could not be canceled, and removing the rules failed: they will be removed automatically in 2 minutes.",
+			return false, fail("The firewall rollback could not be canceled, and removing the rules failed: they will be removed automatically in 2 minutes.",
 				"Run sudo basalith install again once the removal has gone through (sudo nft list tables).")
 		}
-		return fail("The firewall rollback could not be canceled: the rules were removed as a precaution.",
+		return false, fail("The firewall rollback could not be canceled: the rules were removed as a precaution.",
 			"Run sudo basalith install again.")
 	}
 
 	if err := f.Write(UnitPath, Unit(), 0o644, "root", "root"); err != nil {
-		return fail("The firewall is active, but will not be reloaded at reboot: writing "+UnitPath+" failed.", diskFix)
+		return true, fail("The firewall is active, but will not be reloaded at reboot: writing "+UnitPath+" failed.", diskFix)
 	}
 	// The rules are already loaded: enable without --now.
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "basalith-firewall.service"}} {
 		if _, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: args}); err != nil {
-			return fail("The firewall is active, but will not be reloaded at reboot: enabling basalith-firewall.service failed.",
+			return true, fail("The firewall is active, but will not be reloaded at reboot: enabling basalith-firewall.service failed.",
 				"Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.")
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // Boot reloads the firewall at startup ("basalith firewall boot"). It reads
