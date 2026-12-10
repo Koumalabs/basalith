@@ -275,6 +275,19 @@ func SpecOf(set config.Settings, ssh []int) firewall.Spec {
 // console. The saved firewall.json only gives the SSH ports Basalith
 // opened (UFW mode keeps none: the SSH ports of now). Read-only.
 func Collect(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, set config.Settings) (View, error) {
+	return CollectWith(ctx, h, r, f, set, nil)
+}
+
+// FindSSH reads the SSH ports sshd uses, and whether they were really found
+// (false: only the guess 22), like hostcheck.FindSSHPorts.
+type FindSSH func(ctx context.Context) (ports []int, found bool, err error)
+
+// CollectWith is Collect with the SSH ports read by findSSH (nil:
+// hostcheck.FindSSHPorts): doctor passes the reading it already made.
+func CollectWith(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, set config.Settings, findSSH FindSSH) (View, error) {
+	if findSSH == nil {
+		findSSH = func(ctx context.Context) ([]int, bool, error) { return hostcheck.FindSSHPorts(ctx, r, f) }
+	}
 	ls, err := h.Listeners(ctx)
 	if err != nil {
 		return View{}, err
@@ -286,7 +299,7 @@ func Collect(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Fi
 	if err != nil {
 		return View{}, err
 	}
-	sshNow, found, err := hostcheck.FindSSHPorts(ctx, r, f)
+	sshNow, found, err := findSSH(ctx)
 	if err != nil {
 		return View{}, err
 	}

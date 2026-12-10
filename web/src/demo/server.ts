@@ -311,6 +311,7 @@ function checks(at: number): InventoryCheck[] {
     c("sockets", "Listening ports", `Postgres and console local only, pooler open on port ${SERVER.poolerPort}`),
     c("ports", "Other ports", "no other port open to everyone"),
     c("firewall", "Firewall", m.firewall ? `the inet basalith table active, SSH and ${ports} open` : "disabled: managed outside Basalith"),
+    c("ssh-rules", "SSH in the firewall", m.firewall ? "the firewall lets in every port sshd listens on (22)" : "not checked: the firewall is managed outside Basalith"),
     c("fail2ban", "fail2ban", m.protection ? `the basalith-pgbouncer jail watches port ${SERVER.poolerPort}` : "disabled"),
     c("backups", "Backups", `${latest.length} database(s), the oldest backup is ${formatAge(oldest)} old`),
     c("disk", "Disk", `${Math.round(100 - diskAt(at))}% free on /var/lib`),

@@ -277,15 +277,35 @@
   ]
  },
  {
-  "fix": "Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active.",
+  "fix": "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.",
   "commands": [
-   "sudo ss -ltnp"
+   "sudo ss -ltnup"
   ]
  },
  {
-  "fix": "Find the program (sudo ss -ltnp) and stop it if it is useless, or filter them in your firewall.",
+  "fix": "To let it in from outside, run sudo basalith firewall open 8080/tcp.",
   "commands": [
-   "sudo ss -ltnp"
+   "sudo basalith firewall open 8080/tcp"
+  ],
+  "vars": [
+   "sudo basalith firewall open 8080/tcp"
+  ]
+ },
+ {
+  "fix": "To let them in from outside, run sudo basalith firewall open 3000/tcp and sudo basalith firewall open 51820/udp.",
+  "commands": [
+   "sudo basalith firewall open 3000/tcp",
+   "sudo basalith firewall open 51820/udp"
+  ],
+  "vars": [
+   "sudo basalith firewall open 3000/tcp",
+   "sudo basalith firewall open 51820/udp"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith firewall refresh.",
+  "commands": [
+   "sudo basalith firewall refresh"
   ]
  },
  {

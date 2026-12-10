@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -30,6 +31,7 @@ import (
 	"github.com/basalith/basalith/internal/pgsetup"
 	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/poolsettings"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/tlsprobe"
 	"github.com/basalith/basalith/internal/units"
@@ -83,6 +85,9 @@ type HealthDeps struct {
 	RootCAs *x509.CertPool
 	// SSHPorts is hostcheck.SSHPorts.
 	SSHPorts func(ctx context.Context) ([]int, error)
+	// FindSSHPorts is hostcheck.FindSSHPorts: found is false when the ports
+	// are only the guess 22. nil with SSHPorts set: SSHPorts, as found.
+	FindSSHPorts func(ctx context.Context) (ports []int, found bool, err error)
 	// FreePercent returns the free share (0 to 100) of the disk holding path;
 	// by default, gopsutil.
 	FreePercent func(path string) (float64, error)
@@ -138,7 +143,44 @@ func (d HealthDeps) sshPorts(ctx context.Context) ([]int, error) {
 	if d.SSHPorts != nil {
 		return d.SSHPorts(ctx)
 	}
-	return hostcheck.SSHPorts(ctx, d.Runner, d.Files)
+	ports, _, err := d.findSSHPorts(ctx)
+	return ports, err
+}
+
+func (d HealthDeps) findSSHPorts(ctx context.Context) ([]int, bool, error) {
+	switch {
+	case d.FindSSHPorts != nil:
+		return d.FindSSHPorts(ctx)
+	case d.SSHPorts != nil:
+		ports, err := d.SSHPorts(ctx)
+		return ports, err == nil, err
+	}
+	return hostcheck.FindSSHPorts(ctx, d.Runner, d.Files)
+}
+
+// onceSSH reads the SSH ports once for all the checks of one review.
+func (d HealthDeps) onceSSH() HealthDeps {
+	find := d.findSSHPorts
+	var once sync.Once
+	var ports []int
+	var found bool
+	var err error
+	d.FindSSHPorts = func(ctx context.Context) ([]int, bool, error) {
+		once.Do(func() { ports, found, err = find(ctx) })
+		return slices.Clone(ports), found, err
+	}
+	return d
+}
+
+// cLocaleRunner runs the commands that set no environment in the C locale,
+// like run: ports.CollectWith reads ss and ufw through it.
+type cLocaleRunner struct{ system.Runner }
+
+func (c cLocaleRunner) Run(ctx context.Context, cmd system.Cmd) (system.Result, error) {
+	if len(cmd.Env) == 0 {
+		cmd.Env = []string{"LC_ALL=C", "LANG=C", "LANGUAGE=C"}
+	}
+	return c.Runner.Run(ctx, cmd)
 }
 
 func (d HealthDeps) freePercent(path string) (float64, error) {
@@ -176,12 +218,14 @@ func Health(ctx context.Context, d HealthDeps) []hostcheck.Result {
 // HealthWith reviews a running installation and returns one line per
 // check, in this order: modules, containers, core services,
 // console, certificate, TLS handshake, cache (its module only), listening
-// sockets, other open ports (non blocking), firewall, fail2ban, backups, disk, DNS,
+// sockets, other open ports (non blocking), firewall, SSH in the firewall,
+// fail2ban, backups, disk, DNS,
 // automatic updates, updates (non blocking). What
 // belongs to a disabled module is neither read nor reported, except the
 // backups (non blocking remark). Nothing is modified on the machine,
 // and no result contains a secret.
 func HealthWith(ctx context.Context, d HealthDeps, t Thresholds) []hostcheck.Result {
+	d = d.onceSSH()
 	set := d.modules()
 	st := d.checkStable(ctx, set)
 	tlsRes, served := d.checkTLS(ctx)
@@ -206,6 +250,7 @@ func HealthWith(ctx context.Context, d HealthDeps, t Thresholds) []hostcheck.Res
 		d.checkSockets(ctx, set),
 		d.checkOtherPorts(ctx, set),
 		d.checkFirewall(ctx, set),
+		d.checkSSHRules(ctx, set),
 		d.checkFail2ban(ctx, set),
 	)
 	rs = append(rs, d.checkBackups(set, st, t)...)
@@ -1267,57 +1312,97 @@ func (d HealthDeps) checkSockets(ctx context.Context, set modules.Set) hostcheck
 	return good(id, title, fmt.Sprintf("Postgres and console local only, pooler open on port %d", pooler))
 }
 
-// checkOtherPorts reports, without blocking, the non-SSH ports open to
-// everyone that Basalith does not know: it is the "Docker does not bypass
-// the firewall" test (spec § 7). The ports of the list (ExtraPorts) are known.
+// checkOtherPorts reports, without blocking, the ports of the Ports page
+// (ports.Build) the owner may want to know about: those Docker publishes
+// (Basalith's firewall does not filter them), those the firewall blocks,
+// with the command that opens each one, and, with the firewall module off,
+// the ports Basalith does not know (not filtered by Basalith). SSH is the
+// "firewall" and "ssh-rules" checks; Postgres and the console, "sockets".
 func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostcheck.Result {
 	const id, title = "ports", "Other ports"
-	ls, err := d.listeners(ctx)
+	settings := d.Config.Settings
+	settings.Modules = set
+	host := d.Host
+	host.Runner, host.Files = cLocaleRunner{d.Runner}, d.Files
+	v, err := ports.CollectWith(ctx, host, host.Runner, d.Files, settings, d.findSSHPorts)
 	if err != nil {
-		return good(id, title, "not checked (ss unavailable)")
+		return good(id, title, "not checked: "+shortErr(err))
 	}
+	name := func(e ports.Entry) string {
+		s := strconv.Itoa(e.Port) + "/" + e.Proto
+		if e.Program != "" {
+			s += " (" + e.Program + ")"
+		}
+		return s
+	}
+	var items, cmds []string
+	if v.Mode == "off" {
+		known := d.knownPorts(ctx, set)
+		for _, e := range v.Open {
+			if !known[firewall.PortProto{Port: e.Port, Proto: e.Proto}] {
+				items = append(items, name(e)+": not filtered by Basalith")
+			}
+		}
+	} else {
+		for _, e := range v.Blocked {
+			// SSH: "firewall" and "ssh-rules"; no command: Postgres and the
+			// console, which are never opened ("sockets").
+			if e.Origin == ports.OriginSSH || e.Command == "" {
+				continue
+			}
+			items = append(items, name(e)+": blocked by the firewall")
+			cmds = append(cmds, e.Command)
+		}
+	}
+	docker := len(v.Docker) > 0
+	for _, e := range v.Docker {
+		items = append(items, name(e)+": published by Docker, reachable from outside, not filtered by Basalith")
+	}
+	if len(items) == 0 {
+		return good(id, title, "no other port open to everyone")
+	}
+	var fixes []string
+	switch {
+	case v.Mode == "off" && len(items) > len(v.Docker):
+		fixes = append(fixes, "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.")
+	case len(cmds) == 1:
+		fixes = append(fixes, "To let it in from outside, run "+cmds[0]+".")
+	case len(cmds) > 1:
+		fixes = append(fixes, "To let them in from outside, run "+strings.Join(cmds, " and ")+".")
+	}
+	if docker {
+		fixes = append(fixes, "A port Docker publishes is reachable from outside: publish it on 127.0.0.1 if it must stay local.")
+	}
+	r := bad(id, title, strings.Join(items, "; "), strings.Join(fixes, " "))
+	r.Blocking = false
+	return r
+}
+
+// knownPorts: the ports Basalith knows with the firewall module off: SSH,
+// the pooler, 80 with the certificate module, the cache, the kept ports,
+// Postgres and the console (the "sockets" check).
+func (d HealthDeps) knownPorts(ctx context.Context, set modules.Set) map[firewall.PortProto]bool {
+	tcp := func(p int) firewall.PortProto { return firewall.PortProto{Port: p, Proto: "tcp"} }
 	portPostgres, portConsole := d.closedPorts()
-	known := map[int]bool{d.Config.PoolerPort: true, portPostgres: true}
-	if set.On(modules.Console) {
-		known[portConsole] = true
-	}
+	known := map[firewall.PortProto]bool{tcp(d.Config.PoolerPort): true, tcp(portPostgres): true, tcp(portConsole): true}
 	if set.On(modules.Certificate) {
-		known[httpPort] = true
+		known[tcp(httpPort)] = true
 	}
 	if p := d.cachePort(set); p != 0 {
-		known[p] = true
+		known[tcp(p)] = true
 	}
 	for _, p := range d.Config.ExtraPorts {
-		known[p] = true
+		known[tcp(p)] = true
+	}
+	for _, p := range d.Config.ExtraUDPPorts {
+		known[firewall.PortProto{Port: p, Proto: "udp"}] = true
 	}
 	if ssh, err := d.sshPorts(ctx); err == nil {
 		for _, p := range ssh {
-			known[p] = true
+			known[tcp(p)] = true
 		}
 	}
-	seen := map[int]bool{}
-	var extra []int
-	for _, l := range ls {
-		if !known[l.port] && l.publicAddr() && !seen[l.port] {
-			seen[l.port] = true
-			extra = append(extra, l.port)
-		}
-	}
-	if len(extra) == 0 {
-		return good(id, title, "no other port open to everyone")
-	}
-	sort.Ints(extra)
-	strs := make([]string, len(extra))
-	for i, p := range extra {
-		strs[i] = strconv.Itoa(p)
-	}
-	fix := "Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active."
-	if !set.On(modules.Firewall) {
-		fix = "Find the program (sudo ss -ltnp) and stop it if it is useless, or filter them in your firewall."
-	}
-	r := bad(id, title, "ports open to everyone, unknown to Basalith: "+strings.Join(strs, ", "), fix)
-	r.Blocking = false
-	return r
+	return known
 }
 
 // --- firewall --------------------------------------------------------------
@@ -1434,6 +1519,46 @@ func (d HealthDeps) checkFirewall(ctx context.Context, set modules.Set) hostchec
 		detail += "; " + strings.Join(limited, ", ") + " limited by your rule (source, interface or destination)"
 	}
 	return good(id, title, detail)
+}
+
+// checkSSHRules compares the SSH ports sshd uses with those the loaded
+// table lets in: a missing one is a blocking failure (an SSH session on it is
+// cut), fixed by "basalith firewall refresh". Only real ports count: a guess
+// (FindSSHPorts found false) is never a failure. Not checked with the
+// firewall module off (not Basalith's) or UFW active (SSH stays with the
+// user's UFW rules, see the "firewall" check).
+func (d HealthDeps) checkSSHRules(ctx context.Context, set modules.Set) hostcheck.Result {
+	const id, title = "ssh-rules", "SSH in the firewall"
+	if !set.On(modules.Firewall) {
+		return good(id, title, "not checked: the firewall is managed outside Basalith")
+	}
+	mode, err := firewall.Mode(ctx, d.Runner)
+	if err != nil {
+		return good(id, title, "not checked: the firewall mode could not be read (see Firewall)")
+	}
+	if mode == "ufw" {
+		return good(id, title, "not checked: with UFW, SSH stays with your UFW rules (see Firewall)")
+	}
+	ssh, found, err := d.findSSHPorts(ctx)
+	if err != nil || !found {
+		return good(id, title, "not checked: the SSH ports sshd uses were not found")
+	}
+	res, err := d.run(ctx, "nft", "-n", "list", "table", "inet", "basalith")
+	if err != nil {
+		return good(id, title, "not checked: the inet basalith table is not loaded (see Firewall)")
+	}
+	open := nftPorts(string(res.Stdout))
+	var missing []int
+	for _, p := range ssh {
+		if !open[p] {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) > 0 {
+		return bad(id, title, "sshd listens on "+firewall.JoinPorts(missing)+", which the firewall does not let in",
+			"Run sudo basalith firewall refresh.")
+	}
+	return good(id, title, "the firewall lets in every port sshd listens on ("+firewall.JoinPorts(ssh)+")")
 }
 
 func fixFor(mode, reload string, port int) string {

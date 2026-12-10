@@ -96,6 +96,27 @@ type unitsRunner struct {
 	// lastRun: Result and ExecMainStartTimestampMonotonic of a service;
 	// absent: success, never started.
 	lastRun map[string][2]string
+	// udp: the UDP lines of "ss -ltnupH" ("udp UNCONN …"); its TCP lines are
+	// those of the "ss -ltnpH" rule of the Fake, with the Netid column.
+	udp string
+}
+
+// listenersTCPUDP answers "ss -ltnupH" from the "ss -ltnpH" rule of the Fake,
+// so that every test that changes the listeners changes both readings.
+func (u *unitsRunner) listenersTCPUDP(ctx context.Context, c system.Cmd) (system.Result, error) {
+	c.Args = []string{"-ltnpH"}
+	res, err := u.Runner.Run(ctx, c)
+	if err != nil {
+		return res, err
+	}
+	var b strings.Builder
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		if strings.TrimSpace(l) != "" {
+			b.WriteString("tcp " + l + "\n")
+		}
+	}
+	b.WriteString(u.udp)
+	return system.Result{Stdout: []byte(b.String())}, nil
 }
 
 func (u *unitsRunner) inspect(c system.Cmd) (system.Result, error) {
@@ -130,6 +151,9 @@ func (u *unitsRunner) inspect(c system.Cmd) (system.Result, error) {
 }
 
 func (u *unitsRunner) Run(ctx context.Context, c system.Cmd) (system.Result, error) {
+	if c.Name == "ss" && len(c.Args) == 1 && c.Args[0] == "-ltnupH" {
+		return u.listenersTCPUDP(ctx, c)
+	}
 	if c.Name == "docker" && len(c.Args) >= 3 && c.Args[0] == "inspect" && c.Args[2] == containerFormat {
 		return u.inspect(c)
 	}
@@ -351,7 +375,7 @@ func byID(t *testing.T, rs []hostcheck.Result, id string) hostcheck.Result {
 func TestHealth_AllGreen(t *testing.T) {
 	fx := newHealthFix(t)
 	rs := Health(context.Background(), fx.d)
-	require.Len(t, rs, 15)
+	require.Len(t, rs, 16)
 	for _, r := range rs {
 		assert.Equal(t, hostcheck.OK, r.Status, "%s: %s → %s", r.ID, r.Detail, r.Fix)
 	}
@@ -934,7 +958,7 @@ func TestHealth_RunnerErrorsAreResults(t *testing.T) {
 	fx := newHealthFix(t)
 	fx.d.Runner = failingRunner{}
 	rs := Health(context.Background(), fx.d)
-	assert.Len(t, rs, 15)
+	assert.Len(t, rs, 16)
 	assert.True(t, Blocked(rs))
 }
 
@@ -1024,7 +1048,7 @@ func TestHealth_BackupDeletedProjectFolderDoesNotBlock(t *testing.T) {
 	assert.False(t, o.Blocking)
 	assert.Contains(t, o.Detail, "deleted")
 	assert.False(t, Blocked(rs))
-	assert.Len(t, rs, 16)
+	assert.Len(t, rs, 17)
 }
 
 func TestHealth_BackupProjectWithoutFolderBlocks(t *testing.T) {
@@ -1826,4 +1850,115 @@ func TestHealth_BackupNewProjectMissedItsNight(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "backups")
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.Equal(t, "fresh: last backup 29 h ago", r.Detail)
+}
+
+// --- ports: the same lists as the Ports page (ports.Build) ---------------------
+
+func TestHealth_OtherPorts_DockerPublished(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("docker-proxy",pid=900,fd=4))`+"\n"), nil)
+	rs := Health(context.Background(), fx.d)
+	r := byID(t, rs, "ports")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "8080/tcp (docker-proxy): published by Docker, reachable from outside, not filtered by Basalith", r.Detail)
+	assert.NotContains(t, r.Detail, "blocked")
+	assert.NotContains(t, r.Fix, "firewall open", "opening a Docker port in the firewall changes nothing")
+	assert.False(t, Blocked(rs))
+}
+
+func TestHealth_OtherPorts_BlockedWithOpenCommand(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=812,fd=6))`+"\n"), nil)
+	fx.units.udp = "udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*\nudp UNCONN 0 0 0.0.0.0:68 0.0.0.0:* users:((\"dhclient\",pid=5,fd=6))\n"
+	rs := Health(context.Background(), fx.d)
+	r := byID(t, rs, "ports")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "3000/tcp (node): blocked by the firewall; 51820/udp: blocked by the firewall", r.Detail)
+	assert.Equal(t, "To let them in from outside, run sudo basalith firewall open 3000/tcp and sudo basalith firewall open 51820/udp.", r.Fix)
+	assert.NotContains(t, r.Detail, "68/udp", "a DHCP client is not a service")
+	assert.False(t, Blocked(rs))
+
+	// A kept port is open: nothing to say.
+	fx.d.Config.ExtraPorts = []int{3000}
+	fx.d.Config.ExtraUDPPorts = []int{51820}
+	r = byID(t, Health(context.Background(), fx.d), "ports")
+	assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+}
+
+func TestHealth_OtherPorts_OneBlocked(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+"LISTEN 0 511 *:8080 *:*\n"), nil)
+	r := byID(t, Health(context.Background(), fx.d), "ports")
+	assert.Equal(t, "8080/tcp: blocked by the firewall", r.Detail)
+	assert.Equal(t, "To let it in from outside, run sudo basalith firewall open 8080/tcp.", r.Fix)
+}
+
+func TestHealth_OtherPorts_ModuleOff(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.off(modules.Firewall)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 511 0.0.0.0:8080 0.0.0.0:* users:(("nginx",pid=812,fd=6))`+"\n"), nil)
+	fx.units.udp = "udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*\n"
+	r := byID(t, Health(context.Background(), fx.d), "ports")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "8080/tcp (nginx): not filtered by Basalith; 51820/udp: not filtered by Basalith", r.Detail)
+	assert.Equal(t, "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.", r.Fix)
+	assert.NotContains(t, r.Detail, "6432", "the pooler is Basalith's")
+	assert.NotContains(t, r.Detail, "22/tcp", "SSH is known")
+}
+
+// --- ssh-rules -------------------------------------------------------------
+
+func TestHealth_SSHRules(t *testing.T) {
+	t.Run("an SSH port missing from the rules blocks", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{22, 2222}, true, nil }
+		rs := Health(context.Background(), fx.d)
+		r := byID(t, rs, "ssh-rules")
+		assert.Equal(t, "SSH in the firewall", r.Title)
+		assert.Equal(t, hostcheck.Failed, r.Status)
+		assert.True(t, r.Blocking)
+		assert.Equal(t, "sshd listens on 2222, which the firewall does not let in", r.Detail)
+		assert.Equal(t, "Run sudo basalith firewall refresh.", r.Fix)
+		assert.True(t, Blocked(rs))
+	})
+	t.Run("every SSH port in the rules", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "tcp dport 22 accept", "tcp dport { 22, 2222 } accept", 1)), nil)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{22, 2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+	})
+	t.Run("only a guess: never a failure", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "tcp dport 22 accept", "tcp dport 2222 accept", 1)), nil)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{22}, false, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "not checked")
+	})
+	t.Run("module off: skipped", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.off(modules.Firewall)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "not checked")
+		for _, l := range fx.fake.Lines() {
+			assert.NotContains(t, l, "nft")
+		}
+	})
+	t.Run("UFW active: skipped", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("ufw status", out(ufwHead+
+			"2222/tcp                   ALLOW IN    Anywhere\n"+
+			"80/tcp                     ALLOW IN    Anywhere                   # basalith\n"+
+			"6432/tcp                   ALLOW IN    Anywhere                   # basalith\n"), nil)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "not checked")
+	})
 }

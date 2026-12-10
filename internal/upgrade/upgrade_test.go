@@ -2064,3 +2064,18 @@ func TestReport_OldCandidateHasNoPause(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"postgresRestarted":true,"poolerRecreated":false}`), &r))
 	assert.Equal(t, Report{PostgresRestarted: true}, r)
 }
+
+// "ssh-rules" (doctor, since the flexible firewall) names no item: an update
+// on a server where it already fails is let through by its exact message.
+// From a binary without the check, a failure after the update is a
+// regression: the reconcile has just reloaded the rules with every SSH port
+// sshd uses, so an SSH port still missing is real and the update rolls back.
+func TestKnownFailures_SSHRules(t *testing.T) {
+	failing := []hostcheck.Result{{ID: "ssh-rules", Title: "SSH in the firewall",
+		Detail: "sshd listens on 2222, which the firewall does not let in", Fix: "Run sudo basalith firewall refresh.",
+		Status: hostcheck.Failed, Blocking: true}}
+	assert.Empty(t, regressions(failing, []string{"ssh-rules|sshd listens on 2222, which the firewall does not let in"}), "already failing")
+	assert.Len(t, regressions(failing, nil), 1, "new after the update")
+	assert.Len(t, regressions(failing, []string{"firewall|SSH port 2222 is not accepted by the inet basalith table"}), 1,
+		"the old firewall message does not cover the new check")
+}
