@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/system/systemtest"
@@ -251,7 +253,11 @@ func TestModuleUnits(t *testing.T) {
 	assert.Equal(t, []string{units.CertRenewService, units.CertRenewTimer}, units.ModuleUnits(modules.Certificate))
 	assert.Equal(t, []string{units.BackupService, units.BackupTimer}, units.ModuleUnits(modules.Backups))
 	assert.Equal(t, []string{units.ConsoleService}, units.ModuleUnits(modules.Console))
-	assert.Equal(t, []string{"basalith-firewall.service"}, units.ModuleUnits(modules.Firewall))
+	assert.Equal(t, []string{"basalith-firewall.service", "basalith-firewall-nftables.service",
+		"basalith-firewall-ssh.path", "basalith-firewall-ssh.service"}, units.ModuleUnits(modules.Firewall))
+	for _, u := range units.ModuleUnits(modules.Firewall) {
+		assert.Contains(t, units.Names(), u)
+	}
 	assert.Empty(t, units.ModuleUnits(modules.Protection))
 }
 
@@ -465,7 +471,10 @@ func TestUnitsRemove_Idempotent(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, os.MkdirAll(root+"/etc/systemd/system", 0o755))
 	require.NoError(t, units.WriteUnits(f, modules.Defaults(), ""))
-	require.NoError(t, f.Write(units.UnitDir+"/basalith-firewall.service", []byte("x"), 0o644, "", ""))
+	// The firewall units are written by firewall.Apply.
+	for _, n := range firewall.UnitNames() {
+		require.NoError(t, f.Write(units.UnitDir+"/"+n, []byte("x"), 0o644, "", ""))
+	}
 
 	fk := systemtest.New(t).On("systemctl", system.Result{}, nil)
 	require.NoError(t, units.Remove(ctx, fk, f))
@@ -621,8 +630,11 @@ func TestRemoveUnits_Named(t *testing.T) {
 		switch n {
 		case units.CertRenewService, units.CertRenewTimer:
 			assert.True(t, os.IsNotExist(err), n)
-		case "basalith-firewall.service", units.AlertsService, units.AlertsTimer:
+		case units.AlertsService, units.AlertsTimer:
 		default:
+			if slices.Contains(firewall.UnitNames(), n) {
+				continue // written by firewall.Apply, not WriteUnits
+			}
 			assert.NoError(t, err, "%s is not named: it stays", n)
 		}
 	}

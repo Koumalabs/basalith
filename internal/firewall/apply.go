@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"os/exec"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -279,17 +280,61 @@ func applyNft(ctx context.Context, r system.Runner, f system.Files, s Spec, prob
 			"Run sudo basalith install again.")
 	}
 
-	if err := f.Write(UnitPath, Unit(), 0o644, "root", "root"); err != nil {
-		return true, fail("The firewall is active, but will not be reloaded at reboot: writing "+UnitPath+" failed.", diskFix)
-	}
-	// The rules are already loaded: enable without --now.
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", "basalith-firewall.service"}} {
-		if _, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: args}); err != nil {
-			return true, fail("The firewall is active, but will not be reloaded at reboot: enabling basalith-firewall.service failed.",
-				"Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.")
+	return true, enableUnits(ctx, r, f)
+}
+
+// What is lost when a firewall unit is missing, for the error messages.
+const (
+	lostReboot   = "The firewall is active, but will not be reloaded at reboot"
+	lostSSH      = "The firewall is active, but a new SSH port will not be added to it automatically"
+	lostNftables = "The firewall is active, but a restart of nftables would remove it"
+)
+
+// enableUnits writes the firewall units and enables them. The rules are
+// already loaded: the boot unit is enabled without --now. The path unit
+// starts now (it watches the sshd configuration). The nftables unit starts
+// only if nftables.service is active: started while nftables is not, it
+// would stay active, and "systemctl start nftables" (which flushes the
+// ruleset) would not run it again; inactive, that start pulls it in.
+func enableUnits(ctx context.Context, r system.Runner, f system.Files) error {
+	dir := path.Dir(UnitPath) + "/"
+	for _, u := range []struct {
+		name, lost string
+		data       []byte
+	}{
+		{path.Base(UnitPath), lostReboot, Unit()},
+		{NftablesUnitName, lostNftables, NftablesUnit()},
+		{SSHPathName, lostSSH, SSHPathUnit()},
+		{SSHServiceName, lostSSH, SSHServiceUnit()},
+	} {
+		if err := f.Write(dir+u.name, u.data, 0o644, "root", "root"); err != nil {
+			return fail(u.lost+": writing "+dir+u.name+" failed.", diskFix)
 		}
 	}
-	return true, nil
+	systemctl := func(args ...string) error {
+		_, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: args})
+		return err
+	}
+	if systemctl("daemon-reload") != nil || systemctl("enable", path.Base(UnitPath)) != nil {
+		return fail(lostReboot+": enabling basalith-firewall.service failed.",
+			"Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.")
+	}
+	// The fixes are whole literals: the console table (fix-commands.json)
+	// is checked against them.
+	if systemctl("enable", "--now", SSHPathName) != nil {
+		return fail(lostSSH+": enabling "+SSHPathName+" failed.",
+			"Run \"sudo systemctl enable --now basalith-firewall-ssh.path\", then run sudo basalith install again.")
+	}
+	if systemctl("enable", NftablesUnitName) != nil {
+		return fail(lostNftables+": enabling "+NftablesUnitName+" failed.",
+			"Run \"sudo systemctl enable basalith-firewall-nftables.service\", then run sudo basalith install again.")
+	}
+	// is-active fails (exit 3) when nftables.service is inactive or absent.
+	if systemctl("is-active", "--quiet", "nftables.service") == nil && systemctl("start", NftablesUnitName) != nil {
+		return fail("The firewall is active, but a reload of nftables would remove it: starting "+NftablesUnitName+" failed.",
+			"Look at \"sudo journalctl -u basalith-firewall-nftables.service -n 50\", then run sudo basalith install again.")
+	}
+	return nil
 }
 
 // Boot reloads the firewall at startup ("basalith firewall boot"). It reads

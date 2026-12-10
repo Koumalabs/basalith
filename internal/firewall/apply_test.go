@@ -35,6 +35,19 @@ const (
 	del       = "nft delete table inet basalith"
 )
 
+// enableUnits: after a good probe, the units are written then enabled. The
+// path unit starts now (it watches the sshd configuration); the nftables unit
+// starts only if nftables.service is active, so that "systemctl start
+// nftables" still pulls it (and reloads the table) when it is not.
+var enableUnits = []string{
+	"systemctl daemon-reload",
+	"systemctl enable basalith-firewall.service",
+	"systemctl enable --now basalith-firewall-ssh.path",
+	"systemctl enable basalith-firewall-nftables.service",
+	"systemctl is-active --quiet nftables.service",
+	"systemctl start basalith-firewall-nftables.service",
+}
+
 func nftFake(t *testing.T) *systemtest.Fake {
 	return systemtest.New(t).
 		On("ufw status", system.Result{}, fmt.Errorf("could not run: %w", exec.ErrNotFound)).
@@ -57,15 +70,21 @@ func TestApply_ArmsAndDisarmsRevert(t *testing.T) {
 	root := newRoot(t)
 	fk := nftFake(t)
 	require.NoError(t, firewall.Apply(context.Background(), fk, system.Files{Root: root}, spec, okProbe))
-	assert.Equal(t, []string{"ufw status", nftVer, stopTimer, reset, arm, load, stopTimer,
-		"systemctl daemon-reload", "systemctl enable basalith-firewall.service"}, fk.Lines())
+	assert.Equal(t, append([]string{"ufw status", nftVer, stopTimer, reset, arm, load, stopTimer}, enableUnits...), fk.Lines())
 
 	rules, err := os.ReadFile(filepath.Join(root, "etc/basalith/firewall.nft"))
 	require.NoError(t, err)
 	assert.Contains(t, string(rules), "policy drop")
-	unit, err := os.ReadFile(filepath.Join(root, "etc/systemd/system/basalith-firewall.service"))
-	require.NoError(t, err)
-	assert.Equal(t, string(firewall.Unit()), string(unit))
+	for name, want := range map[string][]byte{
+		"basalith-firewall.service":          firewall.Unit(),
+		"basalith-firewall-nftables.service": firewall.NftablesUnit(),
+		"basalith-firewall-ssh.path":         firewall.SSHPathUnit(),
+		"basalith-firewall-ssh.service":      firewall.SSHServiceUnit(),
+	} {
+		unit, err := os.ReadFile(filepath.Join(root, "etc/systemd/system", name))
+		require.NoError(t, err, name)
+		assert.Equal(t, string(want), string(unit), name)
+	}
 	st, err := os.Stat(filepath.Join(root, "etc/basalith/firewall.nft"))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o644), st.Mode().Perm())
@@ -397,12 +416,42 @@ func TestApply_ErrorsCarryFixes(t *testing.T) {
 		fe := asErr(t, firewall.Apply(ctx, nftFake(t), system.Files{Root: root}, spec, okProbe))
 		assert.Contains(t, fe.Cause, "will not be reloaded at reboot")
 	})
+	t.Run("enable path", func(t *testing.T) {
+		fk := nftFake(t).On("systemctl enable --now basalith-firewall-ssh.path", system.Result{}, &system.ExitError{Code: 1})
+		fe := asErr(t, firewall.Apply(ctx, fk, system.Files{Root: newRoot(t)}, spec, okProbe))
+		assert.Equal(t, "The firewall is active, but a new SSH port will not be added to it automatically: enabling basalith-firewall-ssh.path failed.", fe.Cause)
+		assert.Equal(t, "Run \"sudo systemctl enable --now basalith-firewall-ssh.path\", then run sudo basalith install again.", fe.Fix)
+	})
+	t.Run("enable nftables unit", func(t *testing.T) {
+		fk := nftFake(t).On("systemctl enable basalith-firewall-nftables.service", system.Result{}, &system.ExitError{Code: 1})
+		fe := asErr(t, firewall.Apply(ctx, fk, system.Files{Root: newRoot(t)}, spec, okProbe))
+		assert.Equal(t, "The firewall is active, but a restart of nftables would remove it: enabling basalith-firewall-nftables.service failed.", fe.Cause)
+		assert.Equal(t, "Run \"sudo systemctl enable basalith-firewall-nftables.service\", then run sudo basalith install again.", fe.Fix)
+	})
+	t.Run("start nftables unit", func(t *testing.T) {
+		fk := nftFake(t).On("systemctl start basalith-firewall-nftables.service", system.Result{}, &system.ExitError{Code: 1})
+		fe := asErr(t, firewall.Apply(ctx, fk, system.Files{Root: newRoot(t)}, spec, okProbe))
+		assert.Equal(t, "The firewall is active, but a reload of nftables would remove it: starting basalith-firewall-nftables.service failed.", fe.Cause)
+		assert.Equal(t, "Look at \"sudo journalctl -u basalith-firewall-nftables.service -n 50\", then run sudo basalith install again.", fe.Fix)
+	})
 	t.Run("enable", func(t *testing.T) {
 		fk := nftFake(t).On("systemctl enable", system.Result{}, &system.ExitError{Code: 1})
 		fe := asErr(t, firewall.Apply(ctx, fk, system.Files{Root: newRoot(t)}, spec, okProbe))
 		assert.Equal(t, "The firewall is active, but will not be reloaded at reboot: enabling basalith-firewall.service failed.", fe.Cause)
 		assert.Equal(t, "Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.", fe.Fix)
 	})
+}
+
+// nftables.service inactive (disabled on the host): the nftables unit is
+// enabled but not started. Started now, it would stay active, and a later
+// "systemctl start nftables" (which flushes the ruleset) would not run it
+// again.
+func TestApply_NftablesInactive(t *testing.T) {
+	fk := nftFake(t).On("systemctl is-active --quiet nftables.service", system.Result{}, &system.ExitError{Code: 3})
+	require.NoError(t, firewall.Apply(context.Background(), fk, system.Files{Root: newRoot(t)}, spec, okProbe))
+	lines := fk.Lines()
+	assert.Contains(t, lines, "systemctl enable basalith-firewall-nftables.service")
+	assert.NotContains(t, lines, "systemctl start basalith-firewall-nftables.service")
 }
 
 func TestApply_ArmFailureCauseSaysUnfiltered(t *testing.T) {

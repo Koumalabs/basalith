@@ -6,6 +6,7 @@ package firewall
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -262,4 +263,86 @@ ExecStart=` + BinaryPath + ` firewall boot
 [Install]
 WantedBy=multi-user.target
 `)
+}
+
+// Names of the units that come with the boot unit in nftables mode.
+const (
+	// NftablesUnitName reloads the table after nftables.service (NftablesUnit).
+	NftablesUnitName = "basalith-firewall-nftables.service"
+	// SSHPathName watches the SSH configuration (SSHPathUnit).
+	SSHPathName = "basalith-firewall-ssh.path"
+	// SSHServiceName adds a new SSH port (SSHServiceUnit).
+	SSHServiceName = "basalith-firewall-ssh.service"
+)
+
+// RootHardening: the hardening of the root services that need the whole
+// machine (nft, sshd -T, ss, docker): only the settings that cannot get in
+// their way.
+const RootHardening = `NoNewPrivileges=yes
+PrivateTmp=yes
+`
+
+// UnitNames lists the firewall units of the nftables mode: the install
+// writes and enables them, and removes them in UFW mode or without the
+// module.
+func UnitNames() []string {
+	return []string{path.Base(UnitPath), NftablesUnitName, SSHPathName, SSHServiceName}
+}
+
+// NftablesUnit returns basalith-firewall-nftables.service, which reloads the
+// table each time nftables.service flushes the ruleset:
+//   - "systemctl restart nftables": PartOf restarts it, After puts it after;
+//   - "systemctl stop nftables" then "start": PartOf stops it, then the
+//     nftables.service.wants link (WantedBy) starts it again;
+//   - "systemctl reload nftables": ReloadPropagatedFrom runs ExecReload.
+//
+// A separate unit: the boot unit, active since the boot (RemainAfterExit),
+// would not run again when nftables starts. nftables.service disabled on the
+// host: enabling this unit only creates the wants link.
+func NftablesUnit() []byte {
+	return []byte(`[Unit]
+Description=Basalith firewall: reload after nftables
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=` + BinaryPath + ` firewall boot
+ExecReload=` + BinaryPath + ` firewall boot
+` + RootHardening + `
+[Install]
+WantedBy=nftables.service
+`)
+}
+
+// SSHPathUnit returns basalith-firewall-ssh.path: a change to the sshd
+// configuration or to a drop-in of ssh.socket starts SSHServiceUnit, before
+// sshd restarts on a new port.
+func SSHPathUnit() []byte {
+	return []byte(`[Unit]
+Description=Basalith firewall: watch the SSH configuration
+
+[Path]
+PathChanged=/etc/ssh/sshd_config
+PathChanged=/etc/ssh/sshd_config.d
+PathChanged=/etc/systemd/system/ssh.socket.d
+Unit=` + SSHServiceName + `
+
+[Install]
+WantedBy=paths.target
+`)
+}
+
+// SSHServiceUnit returns basalith-firewall-ssh.service, which runs "basalith
+// firewall refresh": the new SSH ports are added, none is removed.
+func SSHServiceUnit() []byte {
+	return []byte(`[Unit]
+Description=Basalith firewall: add a new SSH port
+
+[Service]
+Type=oneshot
+ExecStart=` + BinaryPath + ` firewall refresh
+` + RootHardening)
 }

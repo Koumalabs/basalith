@@ -224,8 +224,8 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		if err = withoutSSHRefusal(err); err != nil {
 			return "", fmt.Errorf("removing the Basalith firewall rules: %w", err)
 		}
-		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, "basalith-firewall.service"); err != nil {
-			return "", fmt.Errorf("removing basalith-firewall.service: %w", err)
+		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, firewall.UnitNames()...); err != nil {
+			return "", fmt.Errorf("removing the firewall units: %w", err)
 		}
 		detail := "disabled: " + r.settings.Expect(modules.Firewall, known)
 		if got.UFWSkipped {
@@ -250,10 +250,10 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		return "", err
 	}
 	if rep.Mode == "ufw" {
-		// A previous installation in nftables mode may have left the unit
-		// that reloaded the table at startup.
-		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, "basalith-firewall.service"); err != nil {
-			return "", fmt.Errorf("removing basalith-firewall.service: %w", err)
+		// A previous installation in nftables mode may have left the units
+		// that reload the table (boot, nftables restart) and watch SSH.
+		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, firewall.UnitNames()...); err != nil {
+			return "", fmt.Errorf("removing the firewall units: %w", err)
 		}
 	}
 	console := "console on localhost only"

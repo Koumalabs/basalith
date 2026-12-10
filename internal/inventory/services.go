@@ -3,7 +3,6 @@ package inventory
 import (
 	"context"
 	"errors"
-	"path"
 	"slices"
 	"sort"
 	"strconv"
@@ -149,7 +148,7 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 		case err != nil:
 			s.Error = ErrSystemdUnreadable
 		case p == nil || p["LoadState"] == "not-found":
-			if u == path.Base(firewall.UnitPath) && usesUFW(ctx, d.Runner) {
+			if slices.Contains(firewall.UnitNames(), u) && usesUFW(ctx, d.Runner) {
 				s.Note = NoteUFW
 			} else {
 				s.Error = ErrAbsent

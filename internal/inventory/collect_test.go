@@ -473,6 +473,23 @@ func TestCollect_FirewallUnitWithUFW(t *testing.T) {
 	assert.False(t, has)
 }
 
+// With UFW, the other firewall units are absent on purpose too.
+func TestCollect_FirewallUnitsWithUFW(t *testing.T) {
+	h := newHost(t)
+	for _, u := range firewall.UnitNames() {
+		h.units[u] = map[string]string{"LoadState": "not-found", "ActiveState": "inactive", "SubState": "dead"}
+	}
+	h.ufwOut = "Status: active\n"
+
+	s := inventory.Collect(context.Background(), baseDeps(h))
+
+	for _, u := range firewall.UnitNames() {
+		sv := service(t, s, u)
+		assert.Equal(t, "", sv.Error, u)
+		assert.Equal(t, inventory.NoteUFW, sv.Note, u)
+	}
+}
+
 func TestCollect_FirewallUnitMissingWithNftables(t *testing.T) {
 	fw := path.Base(firewall.UnitPath)
 	h := newHost(t)

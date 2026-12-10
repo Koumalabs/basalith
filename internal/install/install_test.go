@@ -1481,8 +1481,8 @@ func TestStepFirewall_Disabled(t *testing.T) {
 	s := fx.settings()
 	s.Modules[modules.Firewall] = false
 	fx.writeConf(confWith(s, nil))
-	// A previous installation, with the module, left its unit.
-	require.NoError(t, fx.inst.Files.Write(firewall.UnitPath, firewall.Unit(), 0o644, "root", "root"))
+	// A previous installation, with the module, left its units.
+	fx.firewallUnits()
 
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
@@ -1495,11 +1495,9 @@ func TestStepFirewall_Disabled(t *testing.T) {
 	// firewall.Remove: rollback disarmed, table removed.
 	assert.Contains(t, lines, "systemctl stop basalith-firewall-revert.timer")
 	assert.Contains(t, lines, "nft delete table inet basalith")
-	assert.Contains(t, lines, "systemctl disable --now basalith-firewall.service")
-	_, statErr := os.Stat(filepath.Join(fx.root, firewall.UnitPath))
-	assert.True(t, os.IsNotExist(statErr))
+	fx.firewallUnitsRemoved(lines)
 	// The binary is installed anyway.
-	_, statErr = os.Stat(filepath.Join(fx.root, firewall.BinaryPath))
+	_, statErr := os.Stat(filepath.Join(fx.root, firewall.BinaryPath))
 	assert.NoError(t, statErr)
 	assert.Equal(t, "disabled: open the pooler port (6432) and SSH (22) yourself in your firewall or your hosting provider's",
 		stepDetail(fx.drain(), 2))
@@ -1559,8 +1557,8 @@ func TestStepFirewall_UFW(t *testing.T) {
 		"[ 3] 22/tcp (v6)                ALLOW IN    Anywhere (v6)\n"+
 		"[ 4] 6432/tcp (v6)              ALLOW IN    2001:db8::4\n\n"), nil)
 	fx.fake.On("ufw allow", out(""), nil)
-	// A previous installation in nftables mode left its unit.
-	require.NoError(t, fx.inst.Files.Write(firewall.UnitPath, firewall.Unit(), 0o644, "root", "root"))
+	// A previous installation in nftables mode left its units.
+	fx.firewallUnits()
 
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
@@ -1568,11 +1566,49 @@ func TestStepFirewall_UFW(t *testing.T) {
 	assert.Contains(t, lines, "ufw allow 80/tcp comment basalith")
 	assert.NotContains(t, lines, "ufw allow 6432/tcp comment basalith", "the limited user rule is kept")
 	assert.Contains(t, lines, "nft delete table inet basalith")
-	assert.Contains(t, lines, "systemctl disable --now basalith-firewall.service")
-	_, statErr := os.Stat(filepath.Join(fx.root, firewall.UnitPath))
-	assert.True(t, os.IsNotExist(statErr))
+	fx.firewallUnitsRemoved(lines)
 	assert.Equal(t, "UFW, open ports: 80; SSH stays with your UFW rules · 6432: your UFW rule is kept (from 203.0.113.4) · console on localhost only",
 		stepDetail(fx.drain(), 2))
+}
+
+// fwUnitNames: the four firewall units of the nftables mode.
+var fwUnitNames = []string{"basalith-firewall.service", "basalith-firewall-nftables.service",
+	"basalith-firewall-ssh.path", "basalith-firewall-ssh.service"}
+
+// firewallUnits writes the firewall units, as an installation in nftables
+// mode leaves them.
+func (fx *fixture) firewallUnits() {
+	fx.t.Helper()
+	for _, u := range fwUnitNames {
+		require.NoError(fx.t, fx.inst.Files.Write(units.UnitDir+"/"+u, []byte("[Unit]\n"), 0o644, "root", "root"))
+	}
+}
+
+// firewallUnitsRemoved checks that each firewall unit was disabled and its
+// file removed.
+func (fx *fixture) firewallUnitsRemoved(lines []string) {
+	fx.t.Helper()
+	for _, u := range fwUnitNames {
+		assert.Contains(fx.t, lines, "systemctl disable --now "+u)
+		_, err := os.Stat(filepath.Join(fx.root, units.UnitDir, u))
+		assert.True(fx.t, os.IsNotExist(err), u)
+	}
+}
+
+// In nftables mode, the install writes the four units and enables them;
+// the path unit starts at once.
+func TestStepFirewall_WritesUnits(t *testing.T) {
+	fx := newFixture(t)
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	for _, u := range fwUnitNames {
+		_, err := os.Stat(filepath.Join(fx.root, units.UnitDir, u))
+		assert.NoError(t, err, u)
+	}
+	lines := fx.fake.Lines()
+	assert.Contains(t, lines, "systemctl enable basalith-firewall.service")
+	assert.Contains(t, lines, "systemctl enable --now basalith-firewall-ssh.path")
+	assert.Contains(t, lines, "systemctl enable basalith-firewall-nftables.service")
 }
 
 // ufwActive makes UFW answer, active, with these numbered lines.

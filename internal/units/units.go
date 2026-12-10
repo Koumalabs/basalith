@@ -110,6 +110,9 @@ var labels = map[string]string{
 	LogTrimService:               "Log cleanup",
 	LogTrimTimer:                 "Log cleanup",
 	path.Base(firewall.UnitPath): "Firewall",
+	firewall.NftablesUnitName:    "Firewall reload after nftables",
+	firewall.SSHPathName:         "Firewall: new SSH port",
+	firewall.SSHServiceName:      "Firewall: new SSH port",
 	AlertsService:                "Alert check",
 	AlertsTimer:                  "Alert check",
 	InventoryService:             "Server inventory",
@@ -146,7 +149,7 @@ func ModuleUnits(n modules.Name) []string {
 	case modules.Console:
 		return []string{ConsoleService}
 	case modules.Firewall:
-		return []string{path.Base(firewall.UnitPath)}
+		return firewall.UnitNames()
 	case modules.Alerts:
 		return []string{AlertsService, AlertsTimer}
 	case modules.Updates:
@@ -313,9 +316,7 @@ WantedBy=multi-user.target
 // "backup run" writes to /var/lib/basalith/backups and runs "docker
 // exec". No ProtectHome either: the docker client reads /root/.docker.
 // Only the settings that cannot get in their way are set.
-const rootHardening = `NoNewPrivileges=yes
-PrivateTmp=yes
-`
+const rootHardening = firewall.RootHardening
 
 // CertRenewUnits returns the service and the timer of basalith cert renew:
 // twice a day, at a randomly shifted time.
@@ -966,6 +967,7 @@ func Names() []string {
 	return []string{
 		ConsoleService, CollectorService, CertRenewService, CertRenewTimer, BackupService, BackupTimer,
 		PoolerLogService, LogTrimService, LogTrimTimer, path.Base(firewall.UnitPath),
+		firewall.NftablesUnitName, firewall.SSHPathName, firewall.SSHServiceName,
 		AlertsService, AlertsTimer, InventoryService, InventoryTimer,
 		UpdatesCheckService, UpdatesCheckTimer, UpdatesAutoService, UpdatesAutoTimer,
 		AlertsRequestPath, AlertsRequestService, PoolRequestPath, PoolRequestService,

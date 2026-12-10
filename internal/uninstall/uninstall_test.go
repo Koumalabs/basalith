@@ -714,6 +714,23 @@ func TestUninstall_RemovesCollectorAndAlertUnits(t *testing.T) {
 	}
 }
 
+// TestUninstall_RemovesFirewallUnits: the SSH watch and the nftables unit
+// go with the boot unit.
+func TestUninstall_RemovesFirewallUnits(t *testing.T) {
+	m := full(t)
+	names := []string{"basalith-firewall.service", "basalith-firewall-nftables.service",
+		"basalith-firewall-ssh.path", "basalith-firewall-ssh.service"}
+	for _, u := range names {
+		m.put(units.UnitDir+"/"+u, "[Unit]")
+	}
+	out, err := run(m, "", false, uninstall.Options{KeepData: true, Yes: true})
+	require.NoError(t, err, out)
+	for _, u := range names {
+		assert.False(t, m.exists(units.UnitDir+"/"+u), u)
+		assert.GreaterOrEqual(t, m.has("systemctl disable --now "+u), 0, u)
+	}
+}
+
 // TestUninstall_ForeignContainersUntouched: a container that is not
 // "basalith-*" is neither stopped nor deleted.
 func TestUninstall_ForeignContainersUntouched(t *testing.T) {

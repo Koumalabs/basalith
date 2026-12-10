@@ -294,3 +294,130 @@ func TestSpecValidate_UDPPorts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"extra_udp_ports":[51820]`)
 }
+
+// The path unit starts the refresh as soon as the sshd configuration or a
+// drop-in of ssh.socket changes: before sshd restarts on a new port.
+func TestSSHPathUnit(t *testing.T) {
+	want := `[Unit]
+Description=Basalith firewall: watch the SSH configuration
+
+[Path]
+PathChanged=/etc/ssh/sshd_config
+PathChanged=/etc/ssh/sshd_config.d
+PathChanged=/etc/systemd/system/ssh.socket.d
+Unit=basalith-firewall-ssh.service
+
+[Install]
+WantedBy=paths.target
+`
+	assert.Equal(t, "basalith-firewall-ssh.path", firewall.SSHPathName)
+	assert.Equal(t, want, string(firewall.SSHPathUnit()))
+}
+
+func TestSSHServiceUnit(t *testing.T) {
+	want := `[Unit]
+Description=Basalith firewall: add a new SSH port
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/basalith firewall refresh
+NoNewPrivileges=yes
+PrivateTmp=yes
+`
+	assert.Equal(t, "basalith-firewall-ssh.service", firewall.SSHServiceName)
+	assert.Equal(t, want, string(firewall.SSHServiceUnit()))
+}
+
+// The nftables unit: "systemctl restart nftables" restarts it (PartOf),
+// after nftables (After); stop then start stops it then pulls it again
+// (PartOf, WantedBy); "systemctl reload nftables" reloads it
+// (ReloadPropagatedFrom). Each time it reloads the saved table.
+func TestNftablesUnit(t *testing.T) {
+	want := `[Unit]
+Description=Basalith firewall: reload after nftables
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/basalith firewall boot
+ExecReload=/usr/local/bin/basalith firewall boot
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=nftables.service
+`
+	assert.Equal(t, "basalith-firewall-nftables.service", firewall.NftablesUnitName)
+	assert.Equal(t, want, string(firewall.NftablesUnit()))
+	// The boot unit does not follow nftables: once active (RemainAfterExit),
+	// it would not run again on "systemctl start nftables".
+	assert.NotContains(t, string(firewall.Unit()), "nftables")
+}
+
+func TestUnitNames(t *testing.T) {
+	assert.Equal(t, []string{"basalith-firewall.service", "basalith-firewall-nftables.service",
+		"basalith-firewall-ssh.path", "basalith-firewall-ssh.service"}, firewall.UnitNames())
+}
+
+// TestUnits_SystemdVerify checks the four units with "systemd-analyze
+// verify" in debian:13, enabled next to the nftables.service of the
+// distribution: no error, and no ordering cycle in the boot transaction
+// (systemd-analyze exits 0 even when it breaks a cycle, so its output is
+// read too).
+func TestUnits_SystemdVerify(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: skipped with -short")
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker absent")
+	}
+	if err := exec.Command("docker", "info").Run(); err != nil {
+		t.Skip("docker unreachable")
+	}
+	ctx := context.Background()
+	dir := "/etc/systemd/system/"
+	var files []testcontainers.ContainerFile
+	for name, data := range map[string][]byte{
+		"basalith-firewall.service": firewall.Unit(),
+		firewall.NftablesUnitName:   firewall.NftablesUnit(),
+		firewall.SSHPathName:        firewall.SSHPathUnit(),
+		firewall.SSHServiceName:     firewall.SSHServiceUnit(),
+	} {
+		files = append(files, testcontainers.ContainerFile{Reader: bytes.NewReader(data), ContainerFilePath: dir + name, FileMode: 0o644})
+	}
+	files = append(files, testcontainers.ContainerFile{Reader: strings.NewReader("#!/bin/sh\n"), ContainerFilePath: firewall.BinaryPath, FileMode: 0o755})
+	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image: "debian:13",
+			Cmd: []string{"sh", "-c",
+				"apt-get update -qq >/dev/null && apt-get install -y -qq systemd nftables >/dev/null && touch /ready && sleep 600"},
+			Files: files,
+			WaitingFor: wait.ForExec([]string{"test", "-f", "/ready"}).
+				WithStartupTimeout(5 * time.Minute).WithPollInterval(2 * time.Second),
+		},
+		Started: true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
+
+	inCtr := func(cmd ...string) (int, string) {
+		code, r, err := ctr.Exec(ctx, cmd, tcexec.Multiplexed())
+		require.NoError(t, err)
+		var out bytes.Buffer
+		_, _ = out.ReadFrom(r)
+		return code, strings.TrimSpace(out.String())
+	}
+	code, out := inCtr("systemctl", "enable", "nftables.service", "basalith-firewall.service",
+		firewall.NftablesUnitName, firewall.SSHPathName)
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, out, "nftables.service.wants/"+firewall.NftablesUnitName)
+
+	code, out = inCtr("sh", "-c", "cd "+dir+" && systemd-analyze verify --man=no basalith-firewall.service "+
+		firewall.NftablesUnitName+" "+firewall.SSHPathName+" "+firewall.SSHServiceName+" multi-user.target 2>&1")
+	assert.Equal(t, 0, code, out)
+	assert.NotContains(t, out, "cycle")
+	assert.NotContains(t, out, "basalith")
+}

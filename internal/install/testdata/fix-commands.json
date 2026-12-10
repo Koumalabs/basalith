@@ -453,6 +453,27 @@
   ]
  },
  {
+  "fix": "Run \"sudo systemctl enable --now basalith-firewall-ssh.path\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl enable --now basalith-firewall-ssh.path",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run \"sudo systemctl enable basalith-firewall-nftables.service\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl enable basalith-firewall-nftables.service",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Look at \"sudo journalctl -u basalith-firewall-nftables.service -n 50\", then run sudo basalith install again.",
+  "commands": [
+   "sudo journalctl -u basalith-firewall-nftables.service -n 50",
+   "sudo basalith install"
+  ]
+ },
+ {
   "fix": "Remove the rules commented \"# basalith\" yourself: \"sudo ufw status numbered\", then \"sudo ufw delete <number>\", from the highest number to the lowest.",
   "commands": [
    "sudo ufw status numbered"
