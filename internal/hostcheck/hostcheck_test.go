@@ -1106,3 +1106,29 @@ func TestPrivateIPs_PublicOnly(t *testing.T) {
 		t.Errorf("got %v, want none", got)
 	}
 }
+
+func TestListeners_TCPAndUDP(t *testing.T) {
+	f := systemtest.New(t)
+	f.On("ss -ltnupH", out(`tcp   LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*    users:(("sshd",pid=2,fd=3))
+tcp   LISTEN 0      4096       127.0.0.1:5432      0.0.0.0:*    users:(("postgres",pid=10,fd=7))   
+tcp   LISTEN 0      4096            [::]:8080         [::]:*    users:(("docker-proxy",pid=30,fd=4))
+udp   UNCONN 0      0            0.0.0.0:51820     0.0.0.0:*
+udp   UNCONN 0      0      127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=5,fd=13))
+udp   UNCONN 0      0              [::1]:323          [::]:*    users:(("chronyd",pid=6,fd=6))
+`), nil)
+	ls, err := hostcheck.Host{Runner: f}.Listeners(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []hostcheck.Listener{
+		{Port: 22, Proto: "tcp", Addr: "0.0.0.0", Program: "sshd"},
+		{Port: 5432, Proto: "tcp", Addr: "127.0.0.1", Program: "postgres", Loopback: true},
+		{Port: 8080, Proto: "tcp", Addr: "::", Program: "docker-proxy"},
+		{Port: 51820, Proto: "udp", Addr: "0.0.0.0"},
+		{Port: 53, Proto: "udp", Addr: "127.0.0.53", Program: "systemd-resolve", Loopback: true},
+		{Port: 323, Proto: "udp", Addr: "::1", Program: "chronyd", Loopback: true},
+	}
+	if !reflect.DeepEqual(ls, want) {
+		t.Fatalf("Listeners:\n got %+v\nwant %+v", ls, want)
+	}
+}

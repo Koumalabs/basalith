@@ -627,3 +627,63 @@ func (u ufwRule) allowsSSH(ports []int) bool {
 	}
 	return u.onPort(ports)
 }
+
+// UFWAllowed reads, without changing anything, the ports that a UFW rule
+// lets in (ALLOW or LIMIT, inbound, any source or interface, either
+// family), and among them those of a Basalith rule. A rule "N" without
+// protocol covers tcp and udp; profiles, ranges and lists are skipped.
+// Sorted by port then protocol, without duplicates.
+func UFWAllowed(ctx context.Context, r system.Runner) (allowed, basalith []PortProto, err error) {
+	rules, err := readUFW(ctx, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	allowed, basalith = ufwAllowed(rules)
+	return allowed, basalith, nil
+}
+
+func ufwAllowed(rules []ufwRule) (allowed, basalith []PortProto) {
+	add := func(list []PortProto, pp PortProto) []PortProto {
+		if slices.Contains(list, pp) {
+			return list
+		}
+		return append(list, pp)
+	}
+	for _, u := range rules {
+		for _, proto := range []string{"tcp", "udp"} {
+			n, ok := protoPort(u.to, proto)
+			if !ok {
+				continue
+			}
+			pp := PortProto{n, proto}
+			switch {
+			case u.ours():
+				allowed, basalith = add(allowed, pp), add(basalith, pp)
+			case u.userAllowsPP(pp):
+				allowed = add(allowed, pp)
+			}
+		}
+	}
+	byPort := func(a, b PortProto) int {
+		if a.Port != b.Port {
+			return a.Port - b.Port
+		}
+		return strings.Compare(a.Proto, b.Proto)
+	}
+	slices.SortFunc(allowed, byPort)
+	slices.SortFunc(basalith, byPort)
+	return allowed, basalith
+}
+
+// UFWDefaultIncoming reads the inbound policy in "ufw status verbose":
+// "allow", "deny" or "reject"; empty if unknown.
+func UFWDefaultIncoming(ctx context.Context, r system.Runner) string {
+	res, err := r.Run(ctx, system.Cmd{Name: "ufw", Args: []string{"status", "verbose"}, Env: cLocale})
+	if err != nil {
+		return ""
+	}
+	if m := ufwDefault.FindSubmatch(res.Stdout); m != nil {
+		return strings.ToLower(string(m[1]))
+	}
+	return ""
+}

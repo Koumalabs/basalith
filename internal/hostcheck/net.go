@@ -64,6 +64,8 @@ type proc struct {
 }
 
 type socket struct {
+	// proto is "tcp" or "udp" when ss prints the Netid column (-u), else empty.
+	proto string
 	// addr is the local address without the port, brackets or zone
 	// ("0.0.0.0", "*", "::", "127.0.0.53").
 	addr  string
@@ -75,6 +77,11 @@ func parseSS(out []byte) []socket {
 	var res []socket
 	for _, l := range strings.Split(string(out), "\n") {
 		f := strings.Fields(l)
+		// With -u, ss prints a first column, Netid ("tcp", "udp").
+		proto := ""
+		if len(f) > 0 && (f[0] == "tcp" || f[0] == "udp") {
+			proto, f = f[0], f[1:]
+		}
 		if len(f) < 4 {
 			continue
 		}
@@ -87,7 +94,7 @@ func parseSS(out []byte) []socket {
 		if err != nil {
 			continue
 		}
-		s := socket{addr: hostOf(local[:i]), port: port}
+		s := socket{proto: proto, addr: hostOf(local[:i]), port: port}
 		// A process name may contain spaces, quotes, even
 		// imitate another tuple: ss does not escape it. Only anchoring from the
 		// right ("),pid=N,fd=M)") is reliable; at the slightest doubt, the line
@@ -120,6 +127,41 @@ func (s socket) public() bool {
 	}
 	ip := net.ParseIP(s.addr)
 	return ip != nil && len(PublicIPs([]net.Addr{&net.IPAddr{IP: ip}})) == 1
+}
+
+// Listener is a listening socket, TCP or UDP. Program is displayable
+// (quoted if doubtful, empty if unknown); Loopback says that it only listens on
+// 127.0.0.0/8 or ::1.
+type Listener struct {
+	Port     int
+	Proto    string
+	Addr     string
+	Program  string
+	Loopback bool
+}
+
+// Listeners lists the TCP and UDP listening sockets ("ss -ltnupH"), in the
+// order of ss, one per address. Read-only.
+func (h Host) Listeners(ctx context.Context) ([]Listener, error) {
+	res, err := run(ctx, h.Runner, "ss", "-ltnupH")
+	if err != nil {
+		return nil, err
+	}
+	var out []Listener
+	for _, s := range parseSS(res.Stdout) {
+		if s.proto == "" {
+			continue
+		}
+		l := Listener{Port: s.port, Proto: s.proto, Addr: s.addr}
+		if len(s.procs) > 0 {
+			l.Program = display(s.procs[0].name)
+		}
+		if ip := net.ParseIP(s.addr); ip != nil && ip.IsLoopback() {
+			l.Loopback = true
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 // Exposed is a port listening publicly and the program that holds it
