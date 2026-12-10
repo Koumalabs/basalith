@@ -263,10 +263,41 @@ func TestRefreshFirewall_SocketHost(t *testing.T) {
 	fx.fake.On("systemctl is-active ssh.socket", out("active\n"), nil)
 	fx.fake.On("systemctl show ssh.socket", out("Listen=[::]:22 (Stream)\n"), nil)
 	fx.fake.On("sshd -T", out("port 2222\n"), nil)
+	fx.sshdConfig("Include /etc/ssh/sshd_config.d/*.conf\nPort 2222\n")
 	added, err := fx.inst.RefreshFirewall(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []int{2222}, added)
 	assert.Equal(t, []int{22, 2222}, fx.savedFirewall().SSHPorts)
+}
+
+// sshdConfig writes /etc/ssh/sshd_config under the fixture root.
+func (fx *fixture) sshdConfig(body string) {
+	fx.t.Helper()
+	require.NoError(fx.t, os.MkdirAll(filepath.Join(fx.root, "etc/ssh"), 0o755))
+	require.NoError(fx.t, fx.inst.Files.Write("/etc/ssh/sshd_config", []byte(body), 0o644, "", ""))
+}
+
+// ssh.socket moved to 2222 by "systemctl edit ssh.socket", sshd_config at its
+// default (no Port line, sshd -T says 22). Once the user has closed 22, a
+// refresh must not open it again.
+func TestRefreshFirewall_SocketHostDefaultConfig(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.fake.On("systemctl is-active ssh.socket", out("active\n"), nil)
+	fx.fake.On("systemctl show ssh.socket", out("Listen=[::]:2222 (Stream)\n"), nil)
+	fx.fake.On("sshd -T", out("port 22\n"), nil)
+	fx.sshdConfig("Include /etc/ssh/sshd_config.d/*.conf\n#Port 22\n")
+	added, err := fx.inst.RefreshFirewall(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int{2222}, added)
+
+	require.NoError(t, fx.setPort("22", false))
+	assert.Equal(t, []int{2222}, fx.savedFirewall().SSHPorts)
+
+	added, err = fx.inst.RefreshFirewall(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, added)
+	assert.Equal(t, []int{2222}, fx.savedFirewall().SSHPorts)
 }
 
 // UFW mode: refresh does nothing (SSH stays with the user's UFW rules).

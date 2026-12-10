@@ -1139,9 +1139,46 @@ func TestCandidateSSHPorts_SocketHostConfigAhead(t *testing.T) {
 	f := sshBase(t, "", "")
 	socketActive(f, "Listen=[::]:22 (Stream)\n")
 	f.On("sshd -T", out("port 2222\n"), nil)
-	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, procs(t, nil))
+	files := procs(t, nil)
+	writeConf(t, files, "/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+	writeConf(t, files, "/etc/ssh/sshd_config.d/port.conf", "  Port 2222\n")
+	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, files)
 	if err != nil || !reflect.DeepEqual(got, []int{22, 2222}) {
 		t.Errorf("got %v %v", got, err)
+	}
+}
+
+func writeConf(t *testing.T, files system.Files, p, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(files.Root, filepath.Dir(p)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Write(p, []byte(body), 0o644, "", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Socket host, sshd_config without a Port line (only commented): the 22 of
+// "sshd -T" is sshd's default, not the user's choice, and is not a candidate.
+// Without ssh.socket, sshd -T counts as before.
+func TestCandidateSSHPorts_SocketHostDefaultConfig(t *testing.T) {
+	f := sshBase(t, "", "")
+	socketActive(f, "Listen=[::]:2222 (Stream)\n")
+	f.On("sshd -T", out("port 22\n"), nil)
+	files := procs(t, nil)
+	writeConf(t, files, "/etc/ssh/sshd_config", "#Port 22\n# Port 22\n")
+	writeConf(t, files, "/etc/ssh/sshd_config.d/x.conf", "PasswordAuthentication no\n")
+	writeConf(t, files, "/etc/ssh/sshd_config.d/notes.txt", "Port 2200\n")
+	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, files)
+	if err != nil || !reflect.DeepEqual(got, []int{2222}) {
+		t.Errorf("socket host: %v %v", got, err)
+	}
+
+	f = sshBase(t, "", "")
+	f.On("sshd -T", out("port 2200\n"), nil)
+	got, err = hostcheck.CandidateSSHPorts(context.Background(), f, procs(t, nil))
+	if err != nil || !reflect.DeepEqual(got, []int{2200}) {
+		t.Errorf("no socket: %v %v", got, err)
 	}
 }
 
@@ -1153,7 +1190,7 @@ func TestCandidateSSHPorts_SocketDropIns(t *testing.T) {
 	socketActive(f, "Listen=[::]:22 (Stream)\n")
 	files := procs(t, nil)
 	for p, body := range map[string]string{
-		"/etc/systemd/system/ssh.socket.d/port.conf":         "[Socket]\nListenStream=\nListenStream=0.0.0.0:2223\nListenStream = [::]:2224\nListenStream=/run/x.sock\n",
+		"/etc/systemd/system/ssh.socket.d/port.conf":         "[Socket]\nListenStream=\nListenStream=0.0.0.0:2223\nListenStream = [::]:2224\nListenStream=/run/x.sock\nListenStream=127.0.0.1:2230\nListenStream=[::1]:2231\nListenStream=127.0.0.53:2232\n",
 		"/etc/systemd/system/ssh.socket.d/notes.txt":         "ListenStream=9999\n",
 		"/run/systemd/generator/ssh.socket.d/addresses.conf": "[Socket]\nListenStream=\nListenStream=2225\n",
 	} {

@@ -416,6 +416,12 @@ func TestApply_ErrorsCarryFixes(t *testing.T) {
 		fe := asErr(t, firewall.Apply(ctx, nftFake(t), system.Files{Root: root}, spec, okProbe))
 		assert.Contains(t, fe.Cause, "will not be reloaded at reboot")
 	})
+	t.Run("daemon-reload", func(t *testing.T) {
+		fk := nftFake(t).On("systemctl daemon-reload", system.Result{}, &system.ExitError{Code: 1})
+		fe := asErr(t, firewall.Apply(ctx, fk, system.Files{Root: newRoot(t)}, spec, okProbe))
+		assert.Equal(t, "The firewall is active, but will not be reloaded at reboot: reloading systemd failed.", fe.Cause)
+		assert.Equal(t, "Run \"sudo systemctl daemon-reload\", then run sudo basalith install again.", fe.Fix)
+	})
 	t.Run("enable path", func(t *testing.T) {
 		fk := nftFake(t).On("systemctl enable --now basalith-firewall-ssh.path", system.Result{}, &system.ExitError{Code: 1})
 		fe := asErr(t, firewall.Apply(ctx, fk, system.Files{Root: newRoot(t)}, spec, okProbe))

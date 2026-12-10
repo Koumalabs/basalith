@@ -315,7 +315,11 @@ func enableUnits(ctx context.Context, r system.Runner, f system.Files) error {
 		_, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: args})
 		return err
 	}
-	if systemctl("daemon-reload") != nil || systemctl("enable", path.Base(UnitPath)) != nil {
+	if systemctl("daemon-reload") != nil {
+		return fail(lostReboot+": reloading systemd failed.",
+			"Run \"sudo systemctl daemon-reload\", then run sudo basalith install again.")
+	}
+	if systemctl("enable", path.Base(UnitPath)) != nil {
 		return fail(lostReboot+": enabling basalith-firewall.service failed.",
 			"Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.")
 	}

@@ -453,6 +453,13 @@
   ]
  },
  {
+  "fix": "Run \"sudo systemctl daemon-reload\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl daemon-reload",
+   "sudo basalith install"
+  ]
+ },
+ {
   "fix": "Run \"sudo systemctl enable --now basalith-firewall-ssh.path\", then run sudo basalith install again.",
   "commands": [
    "sudo systemctl enable --now basalith-firewall-ssh.path",

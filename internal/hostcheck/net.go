@@ -476,10 +476,15 @@ func CandidateSSHPorts(ctx context.Context, r system.Runner, files system.Files)
 			set[p] = true
 		}
 	}
-	if res, err := run(ctx, r, "sshd", "-T"); err == nil {
-		for _, m := range sshdPortLine.FindAllStringSubmatch(string(res.Stdout), -1) {
-			if p, err := strconv.Atoi(m[1]); err == nil && p > 0 && p < 65536 {
-				set[p] = true
+	// On a socket host, "sshd -T" prints sshd's default port 22 when nothing
+	// sets one: it counts only if the configuration (the generator's input)
+	// has a Port line, otherwise a closed 22 would come back.
+	if !socketUnitInUse(ctx, r) || sshdConfigSetsPort(files) {
+		if res, err := run(ctx, r, "sshd", "-T"); err == nil {
+			for _, m := range sshdPortLine.FindAllStringSubmatch(string(res.Stdout), -1) {
+				if p, err := strconv.Atoi(m[1]); err == nil && p > 0 && p < 65536 {
+					set[p] = true
+				}
 			}
 		}
 	}
@@ -512,8 +517,31 @@ func CandidateSSHPorts(ctx context.Context, r system.Runner, files system.Files)
 	return ports, nil
 }
 
+// sshdPortSet: a Port line that is not commented out.
+var sshdPortSet = regexp.MustCompile(`(?mi)^[ \t]*port[ \t]+\d+`)
+
+// sshdConfigSetsPort says whether sshd_config or a .conf of sshd_config.d
+// sets Port.
+func sshdConfigSetsPort(files system.Files) bool {
+	paths := []string{"/etc/ssh/sshd_config"}
+	if names, err := files.ReadDir("/etc/ssh/sshd_config.d"); err == nil {
+		for _, n := range names {
+			if strings.HasSuffix(n, ".conf") {
+				paths = append(paths, "/etc/ssh/sshd_config.d/"+n)
+			}
+		}
+	}
+	for _, p := range paths {
+		if data, err := files.Read(p); err == nil && sshdPortSet.Match(data) {
+			return true
+		}
+	}
+	return false
+}
+
 // listenStreamPorts reads the ports of the ListenStream= lines: "2222",
-// "0.0.0.0:2222", "[::]:2222". An empty value (reset) or a path is skipped.
+// "0.0.0.0:2222", "[::]:2222". An empty value (reset), a path and a loopback
+// address (not reachable from outside) are skipped.
 func listenStreamPorts(conf string) []int {
 	var ports []int
 	for _, l := range strings.Split(conf, "\n") {
@@ -523,6 +551,10 @@ func listenStreamPorts(conf string) []int {
 		}
 		v = strings.TrimSpace(v)
 		if i := strings.LastIndex(v, ":"); i >= 0 {
+			host := strings.Trim(v[:i], "[]")
+			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+				continue
+			}
 			v = v[i+1:]
 		}
 		if p, err := strconv.Atoi(v); err == nil && p > 0 && p < 65536 {
