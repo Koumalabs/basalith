@@ -321,6 +321,7 @@ Description=Basalith firewall: add a new SSH port
 
 [Service]
 Type=oneshot
+TimeoutStartSec=infinity
 ExecStart=/usr/local/bin/basalith firewall refresh
 NoNewPrivileges=yes
 PrivateTmp=yes

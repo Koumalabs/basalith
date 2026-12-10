@@ -344,13 +344,16 @@ WantedBy=paths.target
 }
 
 // SSHServiceUnit returns basalith-firewall-ssh.service, which runs "basalith
-// firewall refresh": the new SSH ports are added, none is removed.
+// firewall refresh": the new SSH ports are added, none is removed. No start
+// timeout: refresh waits for the common lock as long as an install or an
+// update holds it, and the oneshot is never retried.
 func SSHServiceUnit() []byte {
 	return []byte(`[Unit]
 Description=Basalith firewall: add a new SSH port
 
 [Service]
 Type=oneshot
+TimeoutStartSec=infinity
 ExecStart=` + BinaryPath + ` firewall refresh
 ` + RootHardening)
 }

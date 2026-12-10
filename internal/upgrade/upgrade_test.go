@@ -1588,6 +1588,25 @@ func TestWaitLock(t *testing.T) {
 	got()
 }
 
+// WaitForever: no limit, only a stop signal or the release ends the wait.
+func TestWaitLock_Forever(t *testing.T) {
+	root := t.TempDir()
+	files := system.Files{Root: root}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(LockPath)), 0o755))
+	unlock, err := FileLock(files)()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	_, err = WaitLock(ctx, files, WaitForever)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "still waiting, not ErrBusy")
+
+	go func() { time.Sleep(100 * time.Millisecond); unlock() }()
+	got, err := WaitLock(context.Background(), files, WaitForever)
+	require.NoError(t, err)
+	got()
+}
+
 // N-1: the reconcile would refuse (firewall turned off by hand under
 // UFW without a rule for the pooler); the binary in place says so before any
 // backup or write, otherwise the rollback (old binary) would remove

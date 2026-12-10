@@ -314,3 +314,20 @@ func TestFirewallRefresh_NoDelayByHand(t *testing.T) {
 		t.Fatal("refresh waited without being started by systemd")
 	}
 }
+
+// Started by systemd, refresh is never retried: it waits for the lock as long
+// as it takes (a long install or update), never gives up. By hand, the
+// bounded wait stays.
+func TestFirewallRefresh_LockWait(t *testing.T) {
+	for _, c := range []struct {
+		systemd bool
+		want    time.Duration
+	}{{true, upgrade.WaitForever}, {false, firewallRefreshWait}} {
+		var got time.Duration
+		deps := Deps{FromTimer: func() bool { return c.systemd },
+			Lock: func(_ context.Context, wait time.Duration) (func(), error) { got = wait; return func() {}, nil }}
+		code, _, _ := runFirewall(t, &fakeFirewall{}, deps, "refresh")
+		require.Equal(t, 0, code)
+		assert.Equal(t, c.want, got, "systemd=%v", c.systemd)
+	}
+}

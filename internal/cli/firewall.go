@@ -14,6 +14,7 @@ import (
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/ports"
+	"github.com/basalith/basalith/internal/upgrade"
 )
 
 // FirewallService: the Basalith firewall on the machine (*install.Installer).
@@ -36,8 +37,10 @@ type FirewallService interface {
 // tests shorten it.
 var firewallRefreshDelay = 3 * time.Second
 
-// firewallRefreshWait bounds the lock wait of refresh: started by systemd,
-// it must not fail because of a command of a few seconds.
+// firewallRefreshWait bounds the lock wait of refresh typed by hand. Started
+// by systemd, refresh waits without limit (upgrade.WaitForever): the oneshot
+// is never retried, and giving up during a long install or update would
+// leave a new SSH port out of the firewall.
 const firewallRefreshWait = 2 * time.Minute
 
 func newFirewallCommand(deps Deps) *cobra.Command {
@@ -173,7 +176,11 @@ func runFirewallRefresh(cmd *cobra.Command, deps Deps, open func(string) (Firewa
 	if ctx.Err() != nil {
 		return &ExitError{Code: 130, Msg: "Interrupted: nothing was changed."}
 	}
-	unlock, err := takeLock(ctx, deps, out, firewallRefreshWait, false)
+	wait := firewallRefreshWait
+	if deps.FromTimer != nil && deps.FromTimer() {
+		wait = upgrade.WaitForever
+	}
+	unlock, err := takeLock(ctx, deps, out, wait, false)
 	if err != nil {
 		return err
 	}

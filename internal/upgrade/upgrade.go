@@ -1324,22 +1324,30 @@ func FileLock(f system.Files) func() (func(), error) {
 // lockRetry is the interval between two tries of WaitLock.
 const lockRetry = 250 * time.Millisecond
 
+// WaitForever: WaitLock waits as long as the lock is held, until a stop
+// signal (context canceled).
+const WaitForever time.Duration = -1
+
 // WaitLock is FileLock with a bounded wait: as long as the lock is
 // held, it retries for wait at most, then returns ErrBusy. wait zero: a
-// single try, like FileLock.
+// single try, like FileLock; WaitForever: no limit.
 func WaitLock(ctx context.Context, f system.Files, wait time.Duration) (func(), error) {
 	lock := FileLock(f)
 	deadline := time.Now().Add(wait)
 	for {
 		unlock, err := lock()
-		if !errors.Is(err, ErrBusy) || !time.Now().Before(deadline) {
+		if !errors.Is(err, ErrBusy) || (wait != WaitForever && !time.Now().Before(deadline)) {
 			return unlock, err
+		}
+		pause := lockRetry
+		if wait != WaitForever {
+			pause = min(lockRetry, time.Until(deadline))
 		}
 		// A stop signal (context canceled) stops the wait.
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(min(lockRetry, time.Until(deadline))):
+		case <-time.After(pause):
 		}
 	}
 }
