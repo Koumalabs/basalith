@@ -33,6 +33,10 @@ type Deps struct {
 	Collect func(ctx context.Context) error
 	// FirewallBoot reloads the firewall at boot (basalith firewall boot).
 	FirewallBoot func(ctx context.Context) error
+	// Firewall prepares "basalith firewall" (list, open, close, refresh);
+	// the returned function closes the log. SetPort and Refresh do not take
+	// the common lock: the command holds it.
+	Firewall func() (FirewallService, func(), error)
 	// Backups returns the BackupService (backup run, backup list); trace
 	// receives the commands it runs.
 	Backups func(trace io.Writer) (BackupService, error)

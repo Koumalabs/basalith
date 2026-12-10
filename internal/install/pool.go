@@ -267,10 +267,17 @@ func stepMessage(err error) string {
 func (p *poolRun) writeConf(b baseline, settings config.Settings, want poolsettings.Values) (confErr, stateErr error) {
 	next := settings
 	next.Pool = want
+	return p.i.putKeys(b, next, config.PoolKeys())
+}
+
+// putKeys writes these keys of next to basalith.conf, as Put writes them (a
+// key Put leaves out is removed), then updates the settings digest: the
+// other keys do not change. Run under the common lock, after moduleBase.
+func (i *Installer) putKeys(b baseline, next config.Settings, keys []string) (confErr, stateErr error) {
 	vals := map[string]string{}
 	next.Put(vals)
 	conf := maps.Clone(b.conf)
-	for _, k := range config.PoolKeys() {
+	for _, k := range keys {
 		if v, ok := vals[k]; ok {
 			conf[k] = v
 		} else {
@@ -285,7 +292,7 @@ func (p *poolRun) writeConf(b baseline, settings config.Settings, want poolsetti
 	if err != nil {
 		return err, nil
 	}
-	if err := p.i.Files.Write(config.DefaultFile, data, 0o640, "root", "basalith"); err != nil {
+	if err := i.Files.Write(config.DefaultFile, data, 0o640, "root", "basalith"); err != nil {
 		return err, nil
 	}
 	b.st.SettingsDigest = parsed.Digest()

@@ -272,24 +272,31 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 // the Postgres or console port is dropped (never opened to the Internet). A
 // missing file adds nothing; an unreadable one is logged and adds nothing.
 func (r *run) withSavedSSH(ports []int) []int {
-	all := slices.Clone(ports)
-	data, err := r.i.Files.Read(firewall.SpecPath)
+	saved, err := savedSSH(r.i.Files, r.in.PostgresPort, r.in.ConsolePort)
+	if err != nil {
+		r.i.logf("   %s is unreadable, its SSH ports are not added: %v", firewall.SpecPath, err)
+	}
+	all := append(slices.Clone(ports), saved...)
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+// savedSSH returns the SSH ports of the saved rules (firewall.json), except
+// a port that is now the Postgres or console port (never opened to the
+// Internet). A missing file gives none, without an error.
+func savedSSH(f system.Files, postgres, console int) ([]int, error) {
+	data, err := f.Read(firewall.SpecPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	var saved firewall.Spec
 	if err == nil {
 		err = json.Unmarshal(data, &saved)
 	}
-	switch {
-	case err == nil:
-		for _, p := range saved.SSHPorts {
-			if p != r.in.PostgresPort && p != r.in.ConsolePort {
-				all = append(all, p)
-			}
-		}
-	case !errors.Is(err, fs.ErrNotExist):
-		r.i.logf("   %s is unreadable, its SSH ports are not added: %v", firewall.SpecPath, err)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(all)
-	return slices.Compact(all)
+	return slices.DeleteFunc(saved.SSHPorts, func(p int) bool { return p == postgres || p == console }), nil
 }
 
 // UFWCacheNotice: with UFW, the cache port is only opened; the limit of new
