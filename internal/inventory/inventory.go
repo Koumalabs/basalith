@@ -106,6 +106,8 @@ type Ports struct {
 	Docker  []Port `json:"docker"`
 	Blocked []Port `json:"blocked"`
 	Note    string `json:"note"`
+	// NoteCommand: the command the note ends on, empty when it has none.
+	NoteCommand string `json:"noteCommand"`
 }
 
 // Port is a port of one of the lists (ports.Entry). Command is the command

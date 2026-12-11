@@ -131,7 +131,7 @@ func portLists(ctx context.Context, d Deps, m *system.Masker) *Ports {
 		}
 		return out
 	}
-	return &Ports{Mode: v.Mode, Open: conv(v.Open), Docker: conv(v.Docker), Blocked: conv(v.Blocked), Note: v.Note}
+	return &Ports{Mode: v.Mode, Open: conv(v.Open), Docker: conv(v.Docker), Blocked: conv(v.Blocked), Note: v.Note, NoteCommand: v.NoteCommand}
 }
 
 func nonNil[T any](s []T) []T {

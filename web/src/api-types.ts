@@ -462,10 +462,11 @@ export type InventoryGroup = { id: string; title: string; rows: InventoryRow[]; 
 // Ports page: the three lists the firewall sees, read only (the console
 // never opens nor closes a port). origin and command are already the texts
 // to show; command empty: nothing to do. mode "off": the firewall module is
-// disabled.
+// disabled. noteCommand: the command the note ends on (absent from older
+// binaries, empty when there is none).
 export type PortEntry = { port: number; proto: "tcp" | "udp"; program: string; origin: string; command: string };
 export type InventoryPorts = {
-  mode: "nftables" | "ufw" | "off"; open: PortEntry[]; docker: PortEntry[]; blocked: PortEntry[]; note: string;
+  mode: "nftables" | "ufw" | "off"; open: PortEntry[]; docker: PortEntry[]; blocked: PortEntry[]; note: string; noteCommand?: string;
 };
 export type InventoryResponse = {
   at: string; version: string; durationMs: number; ageSeconds: number;

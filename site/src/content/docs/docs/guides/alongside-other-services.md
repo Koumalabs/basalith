@@ -138,7 +138,7 @@ A port published by one of your Docker containers is not filtered by Basalith's 
 sudo basalith firewall
 ```
 
-lists three groups: the ports open to the outside (with who opened them: SSH, Basalith, kept open, your UFW rule), the ports published by Docker, and the ports that listen but are blocked by the firewall. Under each port is the command that changes it. To change one:
+lists three groups: the ports open to the outside (with who opened them: SSH, Basalith, kept open, your UFW rule), the ports published by Docker, and the ports that listen but are blocked by the firewall. Under each port is the command that changes it. The lists show what is loaded, not only what is configured: if Basalith's table is not loaded (nftables emptied it and the reload failed), nothing is filtered, every listening port is shown as open, and a note gives `sudo systemctl restart basalith-firewall.service` to load it. To change one:
 
 ```sh
 sudo basalith firewall open 8080/tcp

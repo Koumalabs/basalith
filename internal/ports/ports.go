@@ -41,11 +41,13 @@ type Entry struct {
 
 // View is the three lists. Mode is "nftables", "ufw" or "off" (firewall
 // module disabled). Blocked means blocked from the outside: the VPN and
-// Docker networks reach every port.
+// Docker networks reach every port. NoteCommand is the command the note
+// ends on, shown on its own line; empty when it has none.
 type View struct {
 	Mode                  string
 	Open, Docker, Blocked []Entry
 	Note                  string
+	NoteCommand           string
 }
 
 // UFWState is what UFW lets in: the default inbound policy ("allow",
@@ -60,7 +62,10 @@ type UFWState struct {
 const (
 	noteUFWAllow   = "UFW lets every port in by default: nothing is blocked."
 	noteUFWUnknown = "Could not read UFW's default policy."
-	noteOff        = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it: sudo basalith module enable firewall"
+	noteOff        = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it:"
+	cmdOff         = "sudo basalith module enable firewall"
+	noteNotLoaded  = "Basalith's firewall table is not loaded: nothing is filtered right now. To load it:"
+	cmdNotLoaded   = "sudo systemctl restart basalith-firewall.service"
 	dockerProxy    = "docker-proxy"
 )
 
@@ -131,13 +136,8 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 	}
 
 	if mode == "off" {
-		for _, k := range order {
-			if l := listen[k]; l.public && !l.docker {
-				v.Open = append(v.Open, Entry{Port: k.Port, Proto: k.Proto, Program: l.program})
-			}
-		}
-		v.Note = noteOff
-		sortEntries(v.Open, v.Docker)
+		unfiltered(&v, listen, order)
+		v.Note, v.NoteCommand = noteOff, cmdOff
 		return v
 	}
 
@@ -249,6 +249,31 @@ func Build(ls []hostcheck.Listener, s firewall.Spec, mode string, sshNow []int, 
 	return v
 }
 
+// unfiltered lists every port that listens outside loopback as open, without
+// origin: nothing filters it (module off, or the table is not loaded).
+func unfiltered(v *View, listen map[firewall.PortProto]*listening, order []firewall.PortProto) {
+	for _, k := range order {
+		if l := listen[k]; l.public && !l.docker {
+			v.Open = append(v.Open, Entry{Port: k.Port, Proto: k.Proto, Program: l.program})
+		}
+	}
+	sortEntries(v.Open, v.Docker)
+}
+
+// notLoaded is the view in nftables mode while Basalith's table is not
+// loaded: the truth (nothing is filtered), not what the rules would do.
+func notLoaded(ls []hostcheck.Listener) View {
+	listen, order := merge(ls)
+	v := View{Mode: "nftables", Note: noteNotLoaded, NoteCommand: cmdNotLoaded}
+	for _, k := range order {
+		if l := listen[k]; l.docker {
+			v.Docker = append(v.Docker, Entry{Port: k.Port, Proto: k.Proto, Program: l.program, Origin: OriginDocker})
+		}
+	}
+	unfiltered(&v, listen, order)
+	return v
+}
+
 func sortEntries(lists ...[]Entry) {
 	for _, l := range lists {
 		slices.SortFunc(l, func(a, b Entry) int {
@@ -333,6 +358,15 @@ func CollectWith(ctx context.Context, h hostcheck.Host, r system.Runner, f syste
 	}
 	s := SpecOf(set, ssh)
 	if mode == "nftables" {
+		// The loaded table, not the configuration: flushed (restart of
+		// nftables, a failed boot), nothing is filtered.
+		filtering, err := firewall.Filtering(ctx, r)
+		if err != nil {
+			return View{}, err
+		}
+		if !filtering {
+			return notLoaded(ls), nil
+		}
 		// As the install does: Tailscale running, not the console setting.
 		_, _, s.Tailscale = hostcheck.Tailscale(ctx, r)
 	}

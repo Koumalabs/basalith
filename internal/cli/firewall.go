@@ -245,6 +245,9 @@ func printPorts(w io.Writer, v ports.View) {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, v.Note)
 	}
+	if v.NoteCommand != "" {
+		fmt.Fprintln(w, "    "+v.NoteCommand)
+	}
 }
 
 func portOf(e ports.Entry) string { return strconv.Itoa(e.Port) + "/" + e.Proto }

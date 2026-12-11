@@ -195,7 +195,8 @@ func TestBuild_Off(t *testing.T) {
 	}, v.Open)
 	assert.Equal(t, []ports.Entry{{Port: 8080, Proto: "tcp", Program: "docker-proxy", Origin: ports.OriginDocker}}, v.Docker)
 	assert.Empty(t, v.Blocked)
-	assert.Equal(t, "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it: sudo basalith module enable firewall", v.Note)
+	assert.Equal(t, "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it:", v.Note)
+	assert.Equal(t, "sudo basalith module enable firewall", v.NoteCommand)
 }
 
 const ssOut = `tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=2,fd=3))
@@ -218,7 +219,8 @@ func TestCollect_Nftables(t *testing.T) {
 		On("systemctl", system.Result{}, fmt.Errorf("no")).
 		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
 		On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
-		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+		On("nft list table inet basalith", system.Result{}, nil)
 	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
 	require.NoError(t, err)
 	assert.Equal(t, "nftables", v.Mode)
@@ -243,7 +245,8 @@ func TestCollect_SSHMovedBeforeRefresh(t *testing.T) {
 		On("systemctl", system.Result{}, fmt.Errorf("no")).
 		On("sshd -T", system.Result{Stdout: []byte("port 2222\n")}, nil).
 		On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
-		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+		On("nft list table inet basalith", system.Result{}, nil)
 	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
 	require.NoError(t, err)
 	assert.Contains(t, v.Blocked, ports.Entry{Port: 2222, Proto: "tcp", Program: "sshd", Origin: ports.OriginSSH, Command: ports.RefreshCommand})
@@ -353,7 +356,8 @@ func TestCollect_SSHGuessed(t *testing.T) {
 		require.NoError(t, f.MkdirAll("/etc/basalith", 0o755, "", ""))
 		b, _ := json.Marshal(firewall.Spec{SSHPorts: []int{2222}, PoolerPort: 6432})
 		require.NoError(t, f.Write(firewall.SpecPath, b, 0o644, "", ""))
-		r := guessed(t, systemtest.New(t)).On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+		r := guessed(t, systemtest.New(t)).On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+			On("nft list table inet basalith", system.Result{}, nil)
 		v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
 		require.NoError(t, err)
 		assert.Contains(t, v.Open, ports.Entry{Port: 2222, Proto: "tcp", Origin: ports.OriginSSH})
@@ -415,7 +419,8 @@ func TestCollect_Tailscale(t *testing.T) {
 			On("systemctl", system.Result{}, fmt.Errorf("no")).
 			On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
 			On("tailscale status", ts, tsErr).
-			On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound))
+			On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+			On("nft list table inet basalith", system.Result{}, nil)
 		set := config.DefaultSettings()
 		set.Tailscale = setting
 		v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, set)
@@ -433,4 +438,49 @@ func TestCollect_Tailscale(t *testing.T) {
 	for _, e := range v.Open {
 		assert.NotEqual(t, 41641, e.Port, "the console setting is not Tailscale running")
 	}
+}
+
+// nftables mode, but Basalith's table is not loaded (flushed by a restart of
+// nftables, a failed boot): nothing is filtered. The page says so and lists
+// every port that listens as open, like with the module off, never as
+// blocked.
+func TestCollect_NftablesTableNotLoaded(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	require.NoError(t, f.MkdirAll("/etc/basalith", 0o755, "", ""))
+	b, _ := json.Marshal(firewall.Spec{SSHPorts: []int{22}, PoolerPort: 6432})
+	require.NoError(t, f.Write(firewall.SpecPath, b, 0o644, "", ""))
+	r := systemtest.New(t).
+		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("systemctl", system.Result{}, fmt.Errorf("no")).
+		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
+		On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+		On("nft list table inet basalith", system.Result{}, &system.ExitError{Code: 1, Stderr: "Error: No such file or directory"})
+	v, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
+	require.NoError(t, err)
+	assert.Equal(t, "nftables", v.Mode)
+	assert.Equal(t, "Basalith's firewall table is not loaded: nothing is filtered right now. To load it:", v.Note)
+	assert.Equal(t, "sudo systemctl restart basalith-firewall.service", v.NoteCommand)
+	assert.Empty(t, v.Blocked)
+	assert.Equal(t, []ports.Entry{
+		{Port: 22, Proto: "tcp", Program: "sshd"},
+		{Port: 3000, Proto: "tcp", Program: "node"},
+		{Port: 51820, Proto: "udp"},
+	}, v.Open)
+}
+
+// The table cannot be read: an error, not a guess.
+func TestCollect_NftablesTableUnreadable(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	r := systemtest.New(t).
+		On("ss -ltnupH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("ss -ltnpH", system.Result{Stdout: []byte(ssOut)}, nil).
+		On("systemctl", system.Result{}, fmt.Errorf("no")).
+		On("sshd -T", system.Result{Stdout: []byte("port 22\n")}, nil).
+		On("tailscale status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+		On("ufw status", system.Result{}, fmt.Errorf("x: %w", exec.ErrNotFound)).
+		On("nft list table inet basalith", system.Result{}, &system.ExitError{Code: 1, Stderr: "Error: Operation not permitted"})
+	_, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
+	require.Error(t, err)
 }

@@ -39,20 +39,21 @@ func TestCollect_Ports(t *testing.T) {
 		],
 		"docker": [],
 		"blocked": [{"port": 3000, "proto": "tcp", "program": "node", "origin": "", "command": "sudo basalith firewall open 3000/tcp"}],
-		"note": ""
+		"note": "",
+		"noteCommand": ""
 	}`, string(b))
 }
 
 func TestCollect_PortsEmptyListsAreArrays(t *testing.T) {
 	d := baseDeps(newHost(t))
 	d.Ports = func(context.Context) (ports.View, error) {
-		return ports.View{Mode: "off", Note: "managed outside"}, nil
+		return ports.View{Mode: "off", Note: "managed outside:", NoteCommand: "sudo basalith module enable firewall"}, nil
 	}
 	b, err := json.Marshal(inventory.Collect(context.Background(), d))
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(b, &got))
-	assert.Equal(t, map[string]any{"mode": "off", "open": []any{}, "docker": []any{}, "blocked": []any{}, "note": "managed outside"}, got["ports"])
+	assert.Equal(t, map[string]any{"mode": "off", "open": []any{}, "docker": []any{}, "blocked": []any{}, "note": "managed outside:", "noteCommand": "sudo basalith module enable firewall"}, got["ports"])
 }
 
 // A failed reading, or no reader: "ports" is null, the page says so.

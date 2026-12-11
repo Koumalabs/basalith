@@ -75,7 +75,12 @@ export default function PortsPage() {
           }
           return (
             <>
-              {p.note && <p role="note" className="m-0 rounded-md bg-surface-2 px-3 py-2.5 text-t2">{p.note}</p>}
+              {p.note && (
+                <div role="note" className="rounded-md bg-surface-2 px-3 py-2.5 text-t2">
+                  <p className="m-0">{p.note}</p>
+                  {p.noteCommand && <CommandBlock cmd={p.noteCommand} />}
+                </div>
+              )}
               <PortList id="ports-open" title="Open to the outside" aside={`Firewall: ${MODE[p.mode]}`} list={p.open} />
               <PortList id="ports-docker" title="Published by Docker" sub="Reachable from outside: Basalith's firewall does not filter Docker." list={p.docker} origin={false} />
               <PortList

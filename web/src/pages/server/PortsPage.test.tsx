@@ -88,18 +88,35 @@ describe("PortsPage", () => {
     expect(cmds(screen.getByRole("region", { name: BLOCKED }))).toEqual(["sudo ufw allow 2222/tcp"]);
   });
 
-  it("module off: the note says the firewall is managed outside Basalith", async () => {
-    const off = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it: sudo basalith module enable firewall";
+  it("module off: the note says the firewall is managed outside Basalith, its command below", async () => {
+    const off = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it:";
     srv.snap.ports = {
-      mode: "off", note: off,
+      mode: "off", note: off, noteCommand: "sudo basalith module enable firewall",
       open: [{ port: 22, proto: "tcp", program: "sshd", origin: "", command: "" }, { port: 3000, proto: "tcp", program: "node", origin: "", command: "" }],
       docker: [], blocked: [],
     };
     mockFetch(srv);
     renderPage();
     expect(await screen.findByText(off)).toBeInTheDocument();
+    expect(cmds(screen.getByRole("note"))).toEqual(["sudo basalith module enable firewall"]);
     const open = screen.getByRole("region", { name: OPEN });
     expect(rowOf(open, "3000/tcp")).toHaveTextContent("node");
+    expect(within(screen.getByRole("region", { name: BLOCKED })).getByText("None.")).toBeInTheDocument();
+  });
+
+  it("nftables, table not loaded: the note and the command that loads it, nothing blocked", async () => {
+    const note = "Basalith's firewall table is not loaded: nothing is filtered right now. To load it:";
+    srv.snap.ports = {
+      mode: "nftables", note, noteCommand: "sudo systemctl restart basalith-firewall.service",
+      open: [{ port: 22, proto: "tcp", program: "sshd", origin: "", command: "" }, { port: 3000, proto: "tcp", program: "node", origin: "", command: "" }],
+      docker: [], blocked: [],
+    };
+    mockFetch(srv);
+    renderPage();
+    const n = await screen.findByRole("note");
+    expect(n).toHaveTextContent(note);
+    expect(cmds(n)).toEqual(["sudo systemctl restart basalith-firewall.service"]);
+    expect(rowOf(screen.getByRole("region", { name: OPEN }), "3000/tcp")).toHaveTextContent("node");
     expect(within(screen.getByRole("region", { name: BLOCKED })).getByText("None.")).toBeInTheDocument();
   });
 

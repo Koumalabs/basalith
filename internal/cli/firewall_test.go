@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +152,18 @@ Listening, blocked by the firewall
 
 UFW lets every port in by default: nothing is blocked.
 `, out)
+}
+
+// A note with a command: the command on its own line, indented like the
+// commands of the lists.
+func TestFirewallList_NoteCommand(t *testing.T) {
+	svc := &fakeFirewall{view: ports.View{Mode: "nftables",
+		Note:        "Basalith's firewall table is not loaded: nothing is filtered right now. To load it:",
+		NoteCommand: "sudo systemctl restart basalith-firewall.service"}}
+	code, out, _ := runFirewall(t, svc, Deps{})
+	require.Equal(t, 0, code)
+	assert.True(t, strings.HasSuffix(out, "\nBasalith's firewall table is not loaded: nothing is filtered right now. To load it:\n"+
+		"    sudo systemctl restart basalith-firewall.service\n"), out)
 }
 
 func TestFirewall_NeedsRoot(t *testing.T) {
