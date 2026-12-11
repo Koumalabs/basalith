@@ -16,6 +16,13 @@ import (
 // is false without an error; any other failure is returned. Read only.
 func Filtering(ctx context.Context, r system.Runner) (bool, error) {
 	_, err := r.Run(ctx, system.Cmd{Name: "nft", Args: []string{"list", "table", "inet", "basalith"}})
+	return FilteringFrom(err)
+}
+
+// FilteringFrom reads the error of an "nft [-n] list table inet basalith"
+// that was already run (doctor lists the table itself): nil, the table is
+// loaded; table absent, it is not; any other error is returned.
+func FilteringFrom(err error) (bool, error) {
 	switch {
 	case err == nil:
 		return true, nil

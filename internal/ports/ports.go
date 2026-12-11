@@ -304,18 +304,26 @@ func SpecOf(set config.Settings, ssh []int) firewall.Spec {
 // console. The saved firewall.json only gives the SSH ports Basalith
 // opened (UFW mode keeps none: the SSH ports of now). Read-only.
 func Collect(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, set config.Settings) (View, error) {
-	return CollectWith(ctx, h, r, f, set, nil)
+	return CollectWith(ctx, h, r, f, set, nil, nil)
 }
 
 // FindSSH reads the SSH ports sshd uses, and whether they were really found
 // (false: only the guess 22), like hostcheck.FindSSHPorts.
 type FindSSH func(ctx context.Context) (ports []int, found bool, err error)
 
+// Filtering says whether Basalith's nftables table is loaded, like
+// firewall.Filtering.
+type Filtering func(ctx context.Context) (bool, error)
+
 // CollectWith is Collect with the SSH ports read by findSSH (nil:
-// hostcheck.FindSSHPorts): doctor passes the reading it already made.
-func CollectWith(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, set config.Settings, findSSH FindSSH) (View, error) {
+// hostcheck.FindSSHPorts) and the table read by filtering (nil:
+// firewall.Filtering): doctor passes its own readings.
+func CollectWith(ctx context.Context, h hostcheck.Host, r system.Runner, f system.Files, set config.Settings, findSSH FindSSH, filtering Filtering) (View, error) {
 	if findSSH == nil {
 		findSSH = func(ctx context.Context) ([]int, bool, error) { return hostcheck.FindSSHPorts(ctx, r, f) }
+	}
+	if filtering == nil {
+		filtering = func(ctx context.Context) (bool, error) { return firewall.Filtering(ctx, r) }
 	}
 	ls, err := h.Listeners(ctx)
 	if err != nil {
@@ -360,11 +368,11 @@ func CollectWith(ctx context.Context, h hostcheck.Host, r system.Runner, f syste
 	if mode == "nftables" {
 		// The loaded table, not the configuration: flushed (restart of
 		// nftables, a failed boot), nothing is filtered.
-		filtering, err := firewall.Filtering(ctx, r)
+		loaded, err := filtering(ctx)
 		if err != nil {
 			return View{}, err
 		}
-		if !filtering {
+		if !loaded {
 			return notLoaded(ls), nil
 		}
 		// As the install does: Tailscale running, not the console setting.

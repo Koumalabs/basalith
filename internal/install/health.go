@@ -1328,7 +1328,12 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 	settings.Modules = set
 	host := d.Host
 	host.Runner, host.Files = cLocaleRunner{d.Runner}, d.Files
-	v, err := ports.CollectWith(ctx, host, host.Runner, d.Files, settings, d.findSSHPorts)
+	// The table as the "firewall" check reads it (nft -n list table).
+	filtering := func(ctx context.Context) (bool, error) {
+		_, err := d.run(ctx, "nft", "-n", "list", "table", "inet", "basalith")
+		return firewall.FilteringFrom(err)
+	}
+	v, err := ports.CollectWith(ctx, host, host.Runner, d.Files, settings, d.findSSHPorts, filtering)
 	if d.OnPorts != nil {
 		d.OnPorts(v, err)
 	}
