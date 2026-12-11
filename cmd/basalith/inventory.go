@@ -71,7 +71,12 @@ func inventoryStep(step string, err error) error {
 // superuser connection to Postgres, the certificate served by the pooler and the
 // masker. The returned function closes the connection to Postgres.
 func inventoryDeps(ctx context.Context, cfg config.Config, files system.Files) (inventory.Deps, func()) {
-	hd := healthDeps(cfg, files)
+	return inventoryDepsWith(ctx, cfg, files, healthDeps(cfg, files))
+}
+
+// inventoryDepsWith is inventoryDeps with the doctor dependencies given (the
+// tests pass a stub runner).
+func inventoryDepsWith(ctx context.Context, cfg config.Config, files system.Files, hd install.HealthDeps) (inventory.Deps, func()) {
 	pg := &superuser{dsn: cfg.AdminDSN}
 	set := cfg.Modules
 	if set == nil {
