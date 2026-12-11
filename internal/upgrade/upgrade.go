@@ -83,11 +83,14 @@ var ForgottenUnits = []string{units.CollectorService, units.AlertsService, units
 // StoppedOnRollback are disabled and stopped at each rollback,
 // before the apply of the old binary: if it does not know "basalith
 // inventory", "basalith updates check", "basalith updates apply",
-// "basalith alerts request", "basalith pool request" or "basalith domain
-// request", the timer (or the .path unit, at each
-// console drop) would make its service fail; if it knows it, its
-// apply enables it again (like the next installation or update).
-var StoppedOnRollback = []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath}
+// "basalith alerts request", "basalith pool request", "basalith domain
+// request" or "basalith firewall refresh", the timer (or the .path unit, at
+// each console drop or change of the sshd configuration) would make its
+// service fail; if it knows it, its apply enables it again (like the next
+// installation or update). A unit that is not installed (the firewall's
+// with UFW or the module off) is left out by Deps.DisableUnits.
+var StoppedOnRollback = []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath,
+	firewall.SSHPathName, firewall.SSHServiceName}
 
 // ErrBusy: the common lock is held. All the commands that change the
 // machine take it (install, upgrade, uninstall, module enable|disable,
@@ -230,7 +233,8 @@ type Deps struct {
 	IPMode func() (bool, error)
 	// ForgetUnits removes ForgottenUnits (units.RemoveUnits); nil: nothing.
 	ForgetUnits func(ctx context.Context) error
-	// DisableUnits disables and stops units (systemctl disable --now):
+	// DisableUnits disables and stops units (systemctl disable --now),
+	// leaving out those that are not installed:
 	// StoppedOnRollback, at each rollback. nil: nothing.
 	DisableUnits func(ctx context.Context, units ...string) error
 	// Secrets are masked in everything upgrade writes (apply output included).

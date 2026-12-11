@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -1683,7 +1684,16 @@ func TestForgottenUnits_IncludeInventory(t *testing.T) {
 func TestForgottenUnits_IncludeUpdatesVerif(t *testing.T) {
 	assert.Contains(t, ForgottenUnits, units.UpdatesCheckService)
 	assert.Contains(t, ForgottenUnits, units.UpdatesCheckTimer)
-	assert.Equal(t, []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath}, StoppedOnRollback)
+	assert.Equal(t, []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath,
+		firewall.SSHPathName, firewall.SSHServiceName}, StoppedOnRollback)
+}
+
+// v0.2.0 does not know "firewall refresh": after a rollback to it, the SSH
+// path unit would start a service that fails at each change of the sshd
+// configuration. Both are stopped; the next install enables them again.
+func TestStoppedOnRollback_FirewallSSHUnits(t *testing.T) {
+	assert.Contains(t, StoppedOnRollback, firewall.SSHPathName)
+	assert.Contains(t, StoppedOnRollback, firewall.SSHServiceName)
 }
 
 // Every rollback stops the inventory timer before the apply of the old
@@ -1693,7 +1703,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 	e := newEnv(t)
 	e.applyErr[newBin] = errors.New("new failure")
 	require.Error(t, e.run(Options{}))
-	assert.Equal(t, []string{"apply:" + newBin, "disable:" + units.InventoryTimer + " " + units.UpdatesCheckTimer + " " + units.UpdatesAutoTimer + " " + units.AlertsRequestPath + " " + units.PoolRequestPath + " " + units.DomainRequestPath, "apply:" + oldBin},
+	assert.Equal(t, []string{"apply:" + newBin, "disable:" + units.InventoryTimer + " " + units.UpdatesCheckTimer + " " + units.UpdatesAutoTimer + " " + units.AlertsRequestPath + " " + units.PoolRequestPath + " " + units.DomainRequestPath + " " + firewall.SSHPathName + " " + firewall.SSHServiceName, "apply:" + oldBin},
 		only(e.calls, "apply:", "disable:"))
 
 	t.Run("old without upgrade apply", func(t *testing.T) {
@@ -1701,7 +1711,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 		e.noApply[oldBin] = true
 		e.applyErr[newBin] = errors.New("new failure")
 		require.Error(t, e.run(Options{Yes: true}))
-		assert.Contains(t, e.calls, "disable:"+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath)
+		assert.Contains(t, e.calls, "disable:"+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName)
 	})
 	t.Run("stop failure: reported, the rollback goes to the end", func(t *testing.T) {
 		e := newEnv(t)
@@ -1712,7 +1722,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 		assert.NotContains(t, err.Error(), "inconsistent")
 		assert.Contains(t, e.calls, "apply:"+oldBin)
 		assert.Equal(t, Phase(RolledBack), e.state().Phase)
-		assert.Contains(t, e.out.String(), "Warning: basalith-inventory.timer, basalith-updates-check.timer, basalith-updates-auto.timer, basalith-alerts-request.path, basalith-pool-request.path and basalith-domain-request.path could not be stopped; run sudo systemctl disable --now "+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+".")
+		assert.Contains(t, e.out.String(), "Warning: basalith-inventory.timer, basalith-updates-check.timer, basalith-updates-auto.timer, basalith-alerts-request.path, basalith-pool-request.path, basalith-domain-request.path, basalith-firewall-ssh.path and basalith-firewall-ssh.service could not be stopped; run sudo systemctl disable --now "+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName+".")
 	})
 	t.Run("no rollback: nothing is stopped", func(t *testing.T) {
 		e := newEnv(t)

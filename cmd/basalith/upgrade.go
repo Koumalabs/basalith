@@ -64,10 +64,26 @@ func openUpgrade() (upgrade.Deps, func(), error) {
 			return units.RemoveUnits(ctx, r, files, upgrade.ForgottenUnits...)
 		},
 		DisableUnits: func(ctx context.Context, names ...string) error {
-			_, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: append([]string{"disable", "--now"}, names...)})
-			return err
+			return disableUnits(ctx, r, files, names...)
 		},
 	}, func() { _ = logFile.Close() }, nil
+}
+
+// disableUnits disables and stops the units that are installed: systemctl
+// disable fails on a missing unit file (the firewall's SSH units with UFW or
+// the module off), and would then stop none of the others.
+func disableUnits(ctx context.Context, r system.Runner, f system.Files, names ...string) error {
+	var present []string
+	for _, n := range names {
+		if _, err := f.Lstat(units.UnitDir + "/" + n); err == nil {
+			present = append(present, n)
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	_, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: append([]string{"disable", "--now"}, present...)})
+	return err
 }
 
 // modulesOff reads the disabled modules in basalith.conf, or failing that in
