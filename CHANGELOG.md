@@ -51,6 +51,11 @@ and the project follows [semantic versioning](https://semver.org/).
 
 - A v0.2.0 binary refuses a `/udp` entry in `BASALITH_FIREWALL_EXTRA_PORTS`.
   If you roll back to v0.2.0 with a UDP port saved, remove that entry first.
+- An update keeps open the UDP ports already listening, so it can save a
+  `/udp` entry by itself. If that update then fails, the automatic rollback to
+  v0.2.0 fails too. Remove the `/udp` entries from
+  `BASALITH_FIREWALL_EXTRA_PORTS` in `/etc/basalith/basalith.conf`, then run
+  `sudo basalith install`.
 
 ## [0.2.0] - 2026-12-08
 
