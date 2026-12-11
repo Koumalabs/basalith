@@ -90,6 +90,11 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 		return &StepError{Cause: firewall.SpecPath + " is unreadable: its SSH ports would be lost.",
 			Fix: "Run sudo basalith install again: it writes the file again. Then run this command again."}
 	}
+	if !open && tcp && !found && slices.Contains(saved, p.Port) {
+		// sshd not read: a saved SSH port may be the one it uses now.
+		return &StepError{Cause: p.String() + " may be your SSH port: the SSH ports could not be detected, so it stays open.",
+			Fix: "Check that sshd is running (sudo sshd -T | grep -i ^port), then run sudo basalith firewall close " + p.String() + " again."}
+	}
 	var ufwAllowed, ufwOurs []firewall.PortProto
 	if mode == "ufw" {
 		if ufwAllowed, ufwOurs, err = firewall.UFWAllowed(ctx, i.Runner); err != nil {

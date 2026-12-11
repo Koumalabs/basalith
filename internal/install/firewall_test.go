@@ -466,3 +466,19 @@ func TestSetFirewallPort_LoadedButUnitsFail(t *testing.T) {
 	fx.digestInLine()
 	assert.Equal(t, []int{443}, fx.savedFirewall().ExtraPorts)
 }
+
+// SSH ports not detected: a saved SSH port may be the one sshd uses now, so
+// close refuses it. Nothing is written, no rule is loaded.
+func TestSetFirewallPort_CloseSavedSSHWhenNotDetected(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	require.NoError(t, os.WriteFile(filepath.Join(fx.root, firewall.SpecPath), []byte(`{"ssh_ports":[22,2222],"pooler_port":6432}`), 0o644))
+	fx.sshGuessed()
+	n := len(fx.fake.Lines())
+	var se *StepError
+	require.ErrorAs(t, fx.setPort("2222", false), &se)
+	assert.Equal(t, "2222/tcp may be your SSH port: the SSH ports could not be detected, so it stays open.", se.Cause)
+	assert.Equal(t, "Check that sshd is running (sudo sshd -T | grep -i ^port), then run sudo basalith firewall close 2222/tcp again.", se.Fix)
+	assert.NotContains(t, fx.since(n), fwLoad)
+	assert.Equal(t, []int{22, 2222}, fx.savedFirewall().SSHPorts)
+}

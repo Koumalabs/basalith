@@ -151,6 +151,7 @@ Without `/tcp` or `/udp`, TCP is meant. The rules are reloaded with a safety net
 
 - the Postgres port or the console port (`open`): `… is the Postgres port: Postgres is never opened to the Internet.` and `… is the console port: the console is never opened to the Internet.`
 - an SSH port sshd uses now (`close`): `… is an SSH port in use: closing it would cut your access.`
+- a saved SSH port while the SSH ports cannot be detected (`close`): `… may be your SSH port: the SSH ports could not be detected, so it stays open.`
 - a port Basalith itself uses (`close`): `Basalith uses ….`
 - the `firewall` module is off: `The firewall is managed outside Basalith. To let Basalith manage it: sudo basalith module enable firewall`
 - the table is not loaded: `The Basalith firewall is not loaded: loading it now would close the services already running.` Run `sudo basalith install` first, it keeps every open port.
