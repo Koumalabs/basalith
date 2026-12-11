@@ -14,6 +14,7 @@ import (
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/system"
 )
 
 const (
@@ -446,4 +447,22 @@ func TestSetFirewallPort_SSHGuessed(t *testing.T) {
 	var se *StepError
 	require.ErrorAs(t, fx.setPort("22", false), &se)
 	assert.Contains(t, se.Cause, "SSH port in use")
+}
+
+// The rules are confirmed and loaded, but a unit could not be enabled:
+// basalith.conf still gets the port (a later update would otherwise undo it
+// silently), and the units error is returned.
+func TestSetFirewallPort_LoadedButUnitsFail(t *testing.T) {
+	fx := newFixture(t)
+	fx.installed()
+	fx.fake.On("systemctl enable basalith-firewall.service", system.Result{}, errors.New("exit 1"))
+
+	err := fx.setPort("443", true)
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "will not be reloaded at reboot")
+	assert.Contains(t, se.Fix, "sudo systemctl enable basalith-firewall.service")
+	assert.Equal(t, "443", fx.conf()[config.KeyExtraPorts])
+	fx.digestInLine()
+	assert.Equal(t, []int{443}, fx.savedFirewall().ExtraPorts)
 }

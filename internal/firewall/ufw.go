@@ -273,6 +273,9 @@ type Report struct {
 	// They are not in Ports. DeniedUDP: the same for the UDP ports.
 	Denied    []int
 	DeniedUDP []int
+	// Loaded: the new rules are confirmed and stay loaded (nftables), even
+	// if a later step (enabling the units) failed.
+	Loaded bool
 }
 
 // UFWDefaults is the file where UFW says whether it manages IPv6 ("IPV6=no").

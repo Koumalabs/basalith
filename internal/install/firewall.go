@@ -167,6 +167,21 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 	_, _, spec.Tailscale = hostcheck.Tailscale(ctx, i.Runner)
 	h := i.hooks.withDefaults()
 	rep, err := firewall.ApplyReport(ctx, i.Runner, i.Files, spec, h.sshProbe(sshNow[0]))
+	if err != nil && rep.Loaded {
+		// The rules are confirmed and stay loaded with firewall.json: only
+		// a unit failed. basalith.conf must follow them, otherwise the
+		// next update would silently undo the change. The fix of the
+		// units error (sudo basalith install again) stays as it is.
+		se := toStepError(err, nil)
+		i.logf("   rules loaded, but: %s", se.Cause)
+		if changed {
+			if confErr, stateErr := i.putKeys(b, next, []string{config.KeyExtraPorts}); confErr != nil || stateErr != nil {
+				return &StepError{Cause: se.Cause + " The port list could not be saved either (" + errors.Join(confErr, stateErr).Error() + ").",
+					Fix: "Run sudo basalith install again."}
+			}
+		}
+		return se
+	}
 	if err != nil {
 		se := toStepError(err, nil)
 		se.Fix = retargetFix(se.Fix, "run "+cmd+" again")

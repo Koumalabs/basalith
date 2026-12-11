@@ -101,7 +101,7 @@ func ApplyReport(ctx context.Context, r system.Runner, f system.Files, s Spec, p
 			}
 		}
 	}
-	return Report{Mode: mode, Ports: s.OpenPorts(), UDPPorts: s.UDPPorts()}, err
+	return Report{Mode: mode, Ports: s.OpenPorts(), UDPPorts: s.UDPPorts(), Loaded: confirmed}, err
 }
 
 // savedFiles is the content of files before a load; nil: the file did not
