@@ -103,7 +103,7 @@ A `DENY` or `REJECT` rule of yours placed before Basalith's wins: the firewall s
 
 ### When UFW is not active (nftables)
 
-With nftables and the `firewall` module on, everything that is not open is closed. So that this does not cut your running services, **Basalith keeps open every port that is already listening** when its table starts filtering for the first time. That covers a first installation, an installation that was interrupted and resumed, `module enable firewall`, a module turned off then on again, and UFW turned off since the installation. Both TCP and UDP ports count, on any address that is not `127.0.0.1`: public, wildcard or private. The ports Basalith already opens (SSH, pooler, cache, port 80 with the `certificate` module), the DHCP client ports and the ports published by Docker are left out; Postgres and the console are never opened.
+With nftables and the `firewall` module on, everything that is not open is closed. So that this does not cut your running services, **Basalith keeps open every port that is already listening** when its table starts filtering for the first time. That covers a first installation, an installation that was interrupted and resumed, `module enable firewall`, a module turned off then on again, and UFW turned off since the installation. Both TCP and UDP ports count, on any address that is not `127.0.0.1`: public, wildcard or private. The ports Basalith already opens (SSH, pooler, cache, port 80 with the `certificate` module, Tailscale's UDP port 41641 when Tailscale runs), the DHCP client ports, mDNS (5353/udp) and LLMNR (5355), and the ports published by Docker are left out; Postgres and the console are never opened.
 
 The installer shows what it keeps and lets you close some:
 

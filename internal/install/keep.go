@@ -28,8 +28,9 @@ type Keep struct {
 // when the inet basalith table starts filtering: every TCP and UDP port
 // listening on a non-loopback address (public, wildcard or private), minus
 // SSH, Basalith's ports (pooler, 80 with the certificate module, cache, the
-// lists of the merged settings), the Postgres and console ports (see
-// Reserved), the DHCP client and the ports published by Docker. Empty when
+// lists of the merged settings, Tailscale's UDP port when it runs), the
+// Postgres and console ports (see Reserved), the DHCP client, mDNS and
+// LLMNR, and the ports published by Docker. Empty when
 // UFW is active (Basalith closes nothing there) or when the table already
 // filters (reinstall, update: nothing is added automatically), or was
 // filtering in nftables mode and was only flushed (firewall.Saved).
@@ -124,11 +125,18 @@ func (i *Installer) scanPorts(ctx context.Context, s config.Settings) ([]Keep, [
 	if err != nil {
 		return nil, nil, err
 	}
+	tailscale := firewall.PortProto{Port: firewall.TailscalePort, Proto: "udp"}
+	tailscaleRuns := false
+	if slices.ContainsFunc(open, func(l hostcheck.Listener) bool { return l.Port == tailscale.Port && l.Proto == tailscale.Proto }) {
+		// The rules open it as Basalith's when Tailscale runs.
+		_, _, tailscaleRuns = hostcheck.Tailscale(ctx, i.Runner)
+	}
 	var keep []Keep
 	index := map[firewall.PortProto]int{}
 	for _, l := range open {
 		k := firewall.PortProto{Port: l.Port, Proto: l.Proto}
-		if (k.Proto == "tcp" && known[k.Port]) || (k.Proto == "udp" && slices.Contains(s.ExtraUDPPorts, k.Port)) {
+		if (k.Proto == "tcp" && known[k.Port]) || (k.Proto == "udp" && slices.Contains(s.ExtraUDPPorts, k.Port)) ||
+			slices.Contains(discovery, k) || (tailscaleRuns && k == tailscale) {
 			continue
 		}
 		if n, ok := index[k]; ok {
@@ -145,6 +153,11 @@ func (i *Installer) scanPorts(ctx context.Context, s config.Settings) ([]Keep, [
 	})
 	return keep, reserved, nil
 }
+
+// discovery are host discovery sockets, not services: mDNS (5353/udp) and
+// LLMNR (5355): never kept open. The Ports page still lists them as
+// blocked.
+var discovery = []firewall.PortProto{{Port: 5353, Proto: "udp"}, {Port: 5355, Proto: "tcp"}, {Port: 5355, Proto: "udp"}}
 
 // knownTCP is the TCP ports Basalith opens already or holds: SSH, the
 // pooler, 80 (certificate module), the cache and the TCP list.
@@ -186,6 +199,16 @@ func (i *Installer) knownTCP(ctx context.Context, s config.Settings) (map[int]bo
 // It returns the ports added.
 func (i *Installer) keepOpen(ctx context.Context, s *config.Settings, closePorts []firewall.PortProto) ([]Keep, error) {
 	if !s.Modules.On(modules.Firewall) {
+		return nil, nil
+	}
+	// The table filters, or was filtering and was only flushed: nothing
+	// is kept, so the listening sockets are not read (a failing ss must
+	// not fail an update on a server that already filters).
+	filtering, err := firewall.Filtering(ctx, i.Runner)
+	if err != nil {
+		return nil, err
+	}
+	if filtering || firewall.Saved(i.Files) {
 		return nil, nil
 	}
 	keep, _, err := i.scanPorts(ctx, *s)

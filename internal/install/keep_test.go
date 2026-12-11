@@ -417,3 +417,54 @@ func TestStepFirewall_SavedSSHPortsChecked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, fx.log.String(), "firewall.json is unreadable")
 }
+
+// mDNS (5353/udp) and LLMNR (5355) are host discovery, not services: never
+// kept open. Tailscale's UDP port is Basalith's when Tailscale runs (the
+// rules open it); without Tailscale, a 41641/udp listener is kept like any.
+func TestKeepCandidates_DiscoveryAndTailscaleLeftOut(t *testing.T) {
+	ss := `udp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:* users:(("avahi-daemon",pid=1,fd=12))
+tcp LISTEN 0 4096 0.0.0.0:5355 0.0.0.0:* users:(("systemd-resolve",pid=2,fd=13))
+udp UNCONN 0 0 0.0.0.0:5355 0.0.0.0:* users:(("systemd-resolve",pid=2,fd=12))
+udp UNCONN 0 0 0.0.0.0:41641 0.0.0.0:* users:(("tailscaled",pid=3,fd=10))
+tcp LISTEN 0 511 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=4,fd=7))
+tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=5,fd=3))
+`
+	fx := newFixture(t)
+	fx.tableAbsent()
+	fx.withTailscale()
+	fx.fake.On("ss -ltnupH", out(ss), nil)
+	got, err := fx.inst.KeepCandidates(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	assert.Equal(t, []Keep{tcpKeep(443, "nginx")}, got)
+
+	fx = newFixture(t)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(ss), nil)
+	got, err = fx.inst.KeepCandidates(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	assert.Equal(t, []Keep{tcpKeep(443, "nginx"), udpKeep(41641, "tailscaled")}, got)
+}
+
+// The table already filters (or was flushed, firewall.json there): nothing
+// is kept, so the listening sockets are not read, and a failing ss never
+// fails an update.
+func TestKeepOpen_FilteringSkipsListeners(t *testing.T) {
+	for _, c := range []string{"filtering", "saved"} {
+		fx := newFixture(t)
+		if c == "filtering" {
+			fx.fake.On("nft list table inet basalith", system.Result{}, nil)
+		} else {
+			fx.tableAbsent()
+			require.NoError(t, fx.inst.Files.MkdirAll("/etc/basalith", 0o755, "", ""))
+			require.NoError(t, fx.inst.Files.Write(firewall.SpecPath, []byte(`{"ssh_ports":[22],"pooler_port":6432}`), 0o644, "", ""))
+		}
+		fx.fake.On("ss -ltnupH", system.Result{}, exitErr(1, "Cannot open netlink socket"))
+		s := config.DefaultSettings()
+		kept, err := fx.inst.keepOpen(context.Background(), &s, nil)
+		require.NoError(t, err, c)
+		assert.Empty(t, kept, c)
+		for _, l := range fx.fake.Lines() {
+			assert.False(t, strings.HasPrefix(l, "ss "), "%s: %s", c, l)
+		}
+	}
+}
