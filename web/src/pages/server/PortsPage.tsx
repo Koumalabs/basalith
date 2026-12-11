@@ -12,26 +12,26 @@ const MODE: Record<InventoryPorts["mode"], string> = {
 };
 
 // Port, program, origin: the port column is as wide as "51820/udp", so the
-// programs line up from one card to the next; the command sits under the
-// program column.
+// programs line up from one card to the next; the command takes a row of the
+// grid, under the program column (the whole width on a narrow screen).
 const GRID = "grid grid-cols-[88px_minmax(0,1fr)_auto] items-baseline gap-x-4";
 const SUB = "m-0 border-b border-line px-4 py-2 text-[12.5px] text-t2";
 
 function PortRow({ e, origin }: { e: PortEntry; origin: boolean }) {
   return (
-    <li className="border-b border-line px-4 py-2.5 transition-colors duration-100 last:border-b-0 hover:bg-surface-2">
+    <li className="border-b border-line px-4 py-2.5 last:border-b-0">
       <div className={GRID}>
         <code data-port="" className="font-mono text-[13px] font-medium text-t1 tabular-nums">{`${e.port}/${e.proto}`}</code>
         {e.program
           ? <span className="truncate font-mono text-[12.5px] text-t2">{e.program}</span>
-          : <span className="text-t3" aria-label="unknown program">–</span>}
+          : <span className="text-t3"><span aria-hidden="true">–</span><span className="sr-only">unknown program</span></span>}
         <span className="text-right text-[12.5px] text-t3">{origin ? e.origin : ""}</span>
+        {e.command && (
+          <div className="col-span-2 col-start-2 min-w-0 max-[520px]:col-span-3 max-[520px]:col-start-1">
+            <CommandBlock cmd={e.command} />
+          </div>
+        )}
       </div>
-      {e.command && (
-        <div className="pl-[104px] max-[520px]:pl-0">
-          <CommandBlock cmd={e.command} />
-        </div>
-      )}
     </li>
   );
 }

@@ -439,7 +439,7 @@ describe("Status: inventory checks", () => {
       "sudo ss -ltnp",
     ]);
     const cmd = within(v).getByText("sudo docker start basalith-pgbouncer");
-    expect(within(cmd.closest("[data-cmd]")! as HTMLElement).getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    expect(within(cmd.closest("[data-cmd]")! as HTMLElement).getByRole("button", { name: "Copy sudo docker start basalith-pgbouncer" })).toBeInTheDocument();
     // The whole sentence stays readable around the commands.
     expect(v).toHaveTextContent("Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active.");
     // A tag (Tag): lowercase, in the text font.

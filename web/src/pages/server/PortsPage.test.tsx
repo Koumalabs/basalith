@@ -143,10 +143,35 @@ describe("PortsPage", () => {
     expect(container.querySelectorAll("input, select, textarea, [role=switch], [role=checkbox]")).toHaveLength(0);
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(2);
-    for (const b of buttons) {
-      expect(b).toHaveAccessibleName("Copy");
-      expect(b.closest("[data-cmd]")).not.toBeNull();
-    }
+    // Each copy button names its command: a list of "Copy" alone is ambiguous.
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Copy sudo basalith firewall close 443/tcp", "Copy sudo basalith firewall open 3000/tcp"]);
+    for (const b of buttons) expect(b.closest("[data-cmd]")).not.toBeNull();
+  });
+
+  it("rows are not clickable: no hover background", async () => {
+    mockFetch(srv);
+    renderPage();
+    const open = await screen.findByRole("region", { name: OPEN });
+    for (const li of open.querySelectorAll("li")) expect(li.className).not.toMatch(/hover:/);
+  });
+
+  it("unknown program: a dash hidden from screen readers, the words for them", async () => {
+    srv.snap.ports!.blocked = [{ port: 51820, proto: "udp", program: "", origin: "", command: "sudo basalith firewall open 51820/udp" }];
+    mockFetch(srv);
+    renderPage();
+    const row = rowOf(await screen.findByRole("region", { name: BLOCKED }), "51820/udp");
+    expect(within(row).getByText("unknown program")).toHaveClass("sr-only");
+    expect(within(row).getByText("–")).toHaveAttribute("aria-hidden", "true");
+    expect(row.querySelector("[aria-label]:not(button)")).toBeNull();
+  });
+
+  it("the command sits in the program column of the grid, not behind a fixed indent", async () => {
+    mockFetch(srv);
+    renderPage();
+    const row = rowOf(await screen.findByRole("region", { name: OPEN }), "443/tcp");
+    const cmd = row.querySelector("[data-cmd]")!.parentElement!;
+    expect(cmd.className).toMatch(/col-start-2/);
+    expect(row.innerHTML).not.toMatch(/pl-\[104px\]/);
   });
 
   it("missing inventory: the usual line", async () => {
