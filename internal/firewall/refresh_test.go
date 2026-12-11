@@ -136,6 +136,18 @@ func TestRefresh_SkipsClosedPorts(t *testing.T) {
 	assert.Equal(t, []string{listTableN}, fk.Lines())
 }
 
+// A candidate equal to the pooler or the cache port is not an SSH port to
+// add (the spec would be refused): it is skipped, and the real new SSH port
+// is still added.
+func TestRefresh_SkipsPoolerAndCachePorts(t *testing.T) {
+	root := bootRoot(t, `{"ssh_ports":[22],"pooler_port":6432,"cache_port":6380}`)
+	fk := systemtest.New(t).On("nft", system.Result{}, nil)
+	added, err := firewall.Refresh(context.Background(), fk, system.Files{Root: root}, []int{2222, 6380, 6432})
+	require.NoError(t, err)
+	assert.Equal(t, []int{2222}, added)
+	assert.Equal(t, []int{22, 2222}, savedSpec(t, root).SSHPorts)
+}
+
 // nft refuses the new rules: the old table stays loaded (nft -f is atomic),
 // the old firewall.nft is put back and firewall.json is not changed.
 func TestRefresh_LoadFailureKeepsOld(t *testing.T) {

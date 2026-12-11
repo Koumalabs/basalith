@@ -39,7 +39,11 @@ func Refresh(ctx context.Context, r system.Runner, f system.Files, found []int) 
 	pg, console := s.closedPorts()
 	var added []int
 	for _, p := range uniqueSorted(found) {
-		if p < 1 || p > 65535 || p == pg || p == console || slices.Contains(s.SSHPorts, p) {
+		// Postgres and the console are never opened; the pooler and the cache
+		// ports are Basalith's (the spec would refuse them as SSH ports, and
+		// one bad candidate would block a real new SSH port).
+		if p < 1 || p > 65535 || p == pg || p == console || p == s.PoolerPort || (s.CachePort != 0 && p == s.CachePort) ||
+			slices.Contains(s.SSHPorts, p) {
 			continue
 		}
 		added = append(added, p)
