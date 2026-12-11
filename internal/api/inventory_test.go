@@ -54,11 +54,12 @@ func TestInventory_OK(t *testing.T) {
 	assert.GreaterOrEqual(t, got["ageSeconds"], float64(90))
 	assert.Equal(t, "v1", got["version"])
 	assert.Equal(t, map[string]any{
-		"mode":    "nftables",
-		"open":    []any{map[string]any{"port": float64(443), "proto": "tcp", "program": "nginx", "origin": "kept open", "command": "sudo basalith firewall close 443/tcp"}},
-		"docker":  []any{},
-		"blocked": []any{},
-		"note":    "",
+		"mode":        "nftables",
+		"open":        []any{map[string]any{"port": float64(443), "proto": "tcp", "program": "nginx", "origin": "kept open", "command": "sudo basalith firewall close 443/tcp"}},
+		"docker":      []any{},
+		"blocked":     []any{},
+		"note":        "",
+		"noteCommand": "",
 	}, got["ports"])
 }
 
