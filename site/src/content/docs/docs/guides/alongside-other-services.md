@@ -124,6 +124,8 @@ You can also write it yourself, or pass `--open-ports 443,8080`. `/tcp` is accep
 
 :::caution[Rolling back to v0.2.0]
 A v0.2.0 binary does not know UDP: it refuses a `/udp` entry in `BASALITH_FIREWALL_EXTRA_PORTS`. If a UDP port is saved and you put v0.2.0 back, the check fails until you remove that entry from the file.
+
+An update keeps open the UDP ports already listening, so it can save a `/udp` entry by itself. If that update fails, its automatic rollback to v0.2.0 fails too: remove the `/udp` entries from `BASALITH_FIREWALL_EXTRA_PORTS` in `/etc/basalith/basalith.conf`, then run `sudo basalith install`.
 :::
 
 #### Containers and VPN peers
