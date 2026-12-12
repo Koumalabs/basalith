@@ -236,7 +236,7 @@ func TestInstallCommand_TextMode(t *testing.T) {
 
 	t.Run("step failed", func(t *testing.T) {
 		se := &install.StepError{Cause: "The container did not start: the disk is full (0.3 GB free).",
-			Fix: "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M", Log: "/var/log/basalith/install.log"}
+			Fix: "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.", Log: "/var/log/basalith/install.log"}
 		evs := allSteps()[:6] // steps 1 to 3 done
 		evs = append(evs,
 			install.Event{Kind: install.StepStarted, Step: 4, Title: "Postgres"},
@@ -246,7 +246,7 @@ func TestInstallCommand_TextMode(t *testing.T) {
 		assert.Equal(t, 1, r.code)
 		assert.Contains(t, r.out, "  ✗ Postgres\n"+
 			"      The container did not start: the disk is full (0.3 GB free).\n"+
-			"      → Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M\n"+
+			"      → Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.\n"+
 			"      Full log: /var/log/basalith/install.log\n")
 		assert.Contains(t, r.out, "Run sudo basalith install again: the 3 finished steps will not be redone.\n")
 	})

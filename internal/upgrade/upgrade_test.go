@@ -1374,7 +1374,7 @@ func TestUpgradeApply_ConsoleExposureBesideNewCheckIsRegression(t *testing.T) {
 	held := "nginx is listening on console port 7400"
 	exposed := "The console is listening on 0.0.0.0:7400: reachable from outside the server"
 	r := hostcheck.Result{ID: "sockets", Title: "Listening ports", Detail: held + "; " + exposed, Status: hostcheck.Failed, Blocking: true,
-		Failures: []string{held, exposed}, FailureDetails: []string{held, exposed}, NewChecks: []string{held}, NewCheckFixes: []string{"Stop that program."}}
+		Failures: []string{held, exposed}, FailureDetails: []string{held, exposed}, NewChecks: []string{held}, NewCheckFixes: []string{"To keep it, choose another port for the console (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again."}}
 	_, err := applyWith(t, nil, r)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), exposed)

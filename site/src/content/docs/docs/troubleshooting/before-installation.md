@@ -82,7 +82,7 @@ A missing Docker is not an error: the installer installs it at step 1.
 
 ```text
 Detail: Docker … is installed; Basalith needs version 24 or later
-Action: Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.
+Action: Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then press Enter.
 ```
 
 **Why.** Basalith needs Docker 24 or later. It never removes a Docker that is already there.
@@ -143,9 +143,20 @@ A Postgres installed with apt is on port 5432: Basalith uses port 5433.
 
 **Why.** Not an error. A Postgres installed with apt is left alone, and Basalith's Postgres lives next to it.
 
-If a stopped apt Postgres is set to the port Basalith uses, the installer warns: `A Postgres installed with apt is set to port 5432, the port Basalith uses: it cannot start while Basalith runs. To keep both, choose another port: sudo basalith install --postgres-port 5433`.
+If a stopped apt Postgres is set to the port Basalith uses and its `postgresql` service is disabled, the installer warns: `A Postgres installed with apt is set to port 5432, the port Basalith uses: it cannot start while Basalith runs. To keep both, choose another port: sudo basalith install --postgres-port 5433`.
 
 **What to do.** Nothing, or choose another port as the warning says.
+
+### A stopped apt Postgres that starts at boot
+
+```text
+Detail: The Postgres installed with apt is configured on port 5432 and starts at boot.
+Action: Choose another port: sudo basalith install --postgres-port 5433
+```
+
+**Why.** The apt Postgres is stopped, but it is set to the port Basalith uses and its `postgresql` service is enabled: after a restart of the server, both would race for the port.
+
+**What to do.** As for a taken port: in the interface and in text mode, the installer asks `The Postgres installed with apt is configured on port 5432 and starts at boot. Postgres port for Basalith [5433]:`. With `--yes`, run the command in the action. Basalith never stops or disables your Postgres.
 
 ### A program is listening on the pooler or console port
 

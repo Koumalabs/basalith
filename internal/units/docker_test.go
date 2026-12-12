@@ -565,25 +565,41 @@ func TestEnsureDocker_InstallFailureRemovesWhatBasalithWrote(t *testing.T) {
 // docker.io, containerd or runc from the distribution, and docker does not
 // work: Basalith installs nothing over them and removes nothing.
 func TestEnsureDocker_DistroDockerNotRunningStops(t *testing.T) {
+	const notRunningCause = "Docker from your distribution is installed but not running."
+	const notRunningFix = "Start it (sudo systemctl start docker) or fix it, then run sudo basalith install again."
+	// Without a docker binary, nothing to start: say what was found.
+	const withoutFix = "Install Docker 24 or later yourself, then run sudo basalith install again."
 	cases := map[string]struct {
-		vers  []verResp
-		dpkg  string
-		lines []string
+		vers       []verResp
+		dpkg       string
+		lines      []string
+		cause, fix string
 	}{
 		"docker.io stopped": {
 			vers:  []verResp{{err: &system.ExitError{Code: 1, Stderr: "Cannot connect to the Docker daemon"}}},
 			dpkg:  "docker.io ii \ncontainerd ii \nrunc ii \n",
 			lines: []string{dockerVersion, "systemctl enable --now docker", dockerVersion, distroQuery},
+			cause: notRunningCause, fix: notRunningFix,
+		},
+		"docker.io half-installed, no binary": {
+			vers:  []verResp{absent},
+			dpkg:  "docker.io iF \n",
+			lines: []string{dockerVersion, distroQuery},
+			cause: notRunningCause, fix: notRunningFix,
 		},
 		"containerd without docker": {
 			vers:  []verResp{absent},
 			dpkg:  "containerd ii \nrunc ii \n",
 			lines: []string{dockerVersion, distroQuery},
+			cause: "The packages containerd and runc from your distribution are installed, without Docker: Basalith does not install Docker over them, Docker's packages would replace them.",
+			fix:   withoutFix,
 		},
 		"runc half-installed": {
 			vers:  []verResp{absent},
 			dpkg:  "runc iF \n",
 			lines: []string{dockerVersion, distroQuery},
+			cause: "The package runc from your distribution is installed, without Docker: Basalith does not install Docker over it, Docker's packages would replace it.",
+			fix:   withoutFix,
 		},
 	}
 	for name, c := range cases {
@@ -598,8 +614,8 @@ func TestEnsureDocker_DistroDockerNotRunningStops(t *testing.T) {
 		_, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
 		var ue *units.Error
 		require.ErrorAs(t, err, &ue, name)
-		assert.Equal(t, "Docker from your distribution is installed but not running.", ue.Cause, name)
-		assert.Equal(t, "Start it (sudo systemctl start docker) or fix it, then run sudo basalith install again.", ue.Fix, name)
+		assert.Equal(t, c.cause, ue.Cause, name)
+		assert.Equal(t, c.fix, ue.Fix, name)
 		assert.Equal(t, c.lines, d.lines, name)
 		for _, l := range append(d.lines, ue.Cause, ue.Fix) {
 			assert.NotContains(t, l, "remove", name)

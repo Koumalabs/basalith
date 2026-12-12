@@ -248,9 +248,22 @@ Message: Docker from your distribution is installed but not running.
 Action: Start it (sudo systemctl start docker) or fix it, then run sudo basalith install again.
 ```
 
-**Why.** The `docker.io`, `containerd` or `runc` package of your distribution is installed, but the service does not answer. Basalith does not install Docker's own packages next to it and does not remove yours.
+**Why.** The `docker` command is there and the `docker.io`, `containerd` or `runc` package of your distribution is installed, but the service does not answer. Basalith does not install Docker's own packages next to it and does not remove yours.
 
 **What to do.** Start Docker or fix it, then run the installation again.
+
+### containerd or runc from your distribution, without Docker
+
+```text
+Message: The packages containerd and runc from your distribution are installed, without Docker: Basalith does not install Docker over them, Docker's packages would replace them.
+Action: Install Docker 24 or later yourself, then run sudo basalith install again.
+```
+
+The message names the packages it found (`containerd`, `runc`, or both).
+
+**Why.** There is no `docker` command, but the distribution's `containerd` or `runc` is installed, often for another container tool. Docker's packages (`containerd.io`) would replace it, so Basalith installs nothing and removes nothing.
+
+**What to do.** Install Docker 24 or later in a way that suits the tools that use these packages, then run the installation again.
 
 ### Docker installed but silent
 
@@ -654,7 +667,7 @@ Action: Run "sudo docker logs …", then look at "sudo ls …" to see the cause.
 
 ```text
 Message: The container did not start: the disk is full
-Action: Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M
+Action: Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.
 ```
 
 **Why.** Postgres needs free space to start.
@@ -679,7 +692,7 @@ Action: Run "sudo docker logs …" to see the cause.
 ```text
 Message: The container did not start: the disk is full.
 Message: PgBouncer could not be configured: the disk is full.
-Action: Free some space, for example: sudo journalctl --vacuum-size=200M
+Action: Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.
 ```
 
 **Why.** No space left on the disk.
@@ -690,12 +703,12 @@ Action: Free some space, for example: sudo journalctl --vacuum-size=200M
 
 ```text
 Message: Port … is already used by another program.
-Action: Run "sudo ss -ltnp | grep :…
+Action: Run "sudo ss -ltnp | grep :…" to find it. To keep it, choose another port for the pooler (BASALITH_POOLER_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.
 ```
 
 **Why.** Another program took the pooler port.
 
-**What to do.** Find it with `sudo ss -ltnp`, then stop it or choose another pooler port (`--pooler-port`).
+**What to do.** Find it with `sudo ss -ltnp`, then choose another pooler port (`BASALITH_POOLER_PORT`, or `--pooler-port`). Basalith never asks you to stop the program.
 
 ### PgBouncer could not read the TLS certificate or its key
 
@@ -911,8 +924,8 @@ Action: …, or Run "sudo docker logs basalith-valkey" to see the cause.
 
 **What to do.**
 
-- **Disk full**: free some space, for example `sudo journalctl --vacuum-size=200M`.
-- **Port used**: `sudo ss -ltnp | grep :6380` finds the program. Stop it, or choose another `BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`.
+- **Disk full**: free some space, for example `sudo journalctl --vacuum-size=200M` for the whole system journal.
+- **Port used**: `sudo ss -ltnp | grep :6380` finds the program. To keep it, choose another port for the cache (`BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`), then run the installation again.
 - **Certificate**: check that `/etc/basalith/tls/fullchain.pem` and `privkey.pem` exist and that the `basalith-pgbouncer` group can read them.
 - **Permission**: check the permissions of `/etc/basalith/valkey`, `/var/lib/basalith/valkey-acl` (0700, owner `basalith-valkey`) and `/run/basalith/valkey`.
 - **Other**: read `sudo docker logs basalith-valkey`, then run the installation again.
@@ -945,7 +958,7 @@ Action: Check /etc/basalith/valkey/valkey.conf and /var/lib/basalith/valkey-acl/
 
 ```text
 Message: Valkey could not be configured: the disk is full.
-Action: Free some space, for example: sudo journalctl --vacuum-size=200M
+Action: Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.
 ```
 
 **Why.** The configuration or the ACL file could not be written.

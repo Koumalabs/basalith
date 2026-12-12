@@ -57,18 +57,24 @@ and the project follows [semantic versioning](https://semver.org/).
   with `--yes`). A system account that holds ID 999 (`dnsmasq` on Ubuntu with
   `docker.io`) no longer stops the install: Postgres runs under another free
   ID, and its files belong to `basalith-postgres`, never to that account.
-  Neither refusal asks for `userdel` or `apt-get purge` any more.
+  Neither refusal asks for `userdel` or `apt-get purge` any more. A stopped
+  apt Postgres set to Basalith's port whose service starts at boot counts as
+  taking the port (another port is asked; refused with `--yes`), so the two
+  never race for it after a restart.
 - **apt is never left broken.** An existing Docker source
   (`download.docker.com`) is reused and no second one is written. When
   Basalith writes one and `apt-get update` then fails, the source and the key
   it wrote are removed. A Docker from your distribution that does not run is
-  not replaced or removed.
+  not replaced or removed, nor is the distribution's `containerd` or `runc`
+  without Docker: the message names the package found.
 - **Port 80 without a domain.** Basalith no longer opens port 80 on a server
   without a domain, and a program already on 80 is not a conflict. When an
   existing server is updated and a program such as nginx listens on 80, port 80
   stays open (kept in `BASALITH_FIREWALL_EXTRA_PORTS`) instead of being closed.
   `domain set` opens it for the Let's Encrypt test, and puts the rules back if
-  the switch fails.
+  the switch fails. `module enable certificate` on a server without a domain
+  makes a self-signed certificate: it no longer refuses because of a program
+  on 80, and never opens 80 or calls Let's Encrypt.
 - **No advice that removes what Basalith did not install.** The messages no
   longer give `userdel`, `apt-get purge` or `apt-get remove` of something
   else, `docker image prune`, `sudo rm` or "stop it" for a program of yours:

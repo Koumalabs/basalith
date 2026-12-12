@@ -245,7 +245,7 @@
   ]
  },
  {
-  "fix": "Stop that program, or give the console another port (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
+  "fix": "To keep it, choose another port for the console (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
   "commands": [
    "sudo basalith install"
   ],

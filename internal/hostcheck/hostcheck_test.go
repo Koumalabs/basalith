@@ -132,6 +132,7 @@ func quietHost(t *testing.T) (hostcheck.Host, *systemtest.Fake) {
 	f.On("ss -ltnpH", out(""), nil)
 	f.On("dpkg-query", system.Result{ExitCode: 1}, errExit)
 	f.On("systemctl is-active postgresql", out("inactive\n"), errExit)
+	f.On("systemctl is-enabled postgresql", out("disabled\n"), errExit)
 	f.On("docker --version", out("Docker version 27.3.1, build ce12230\n"), nil)
 	f.On("docker ps", out(""), nil)
 	return hostcheck.Host{Runner: f, Files: system.Files{Root: t.TempDir()}}, f
@@ -313,8 +314,8 @@ LISTEN 0 244 [::1]:5432 [::]:* users:(("postgres",pid=10,fd=4))
 	}
 }
 
-// A stopped apt Postgres set to Basalith's port is not a refusal, but the
-// user is told it could no longer start.
+// A stopped apt Postgres set to Basalith's port, its unit disabled, is not a
+// refusal, but the user is told it could no longer start.
 func TestConflicts_StoppedAptPostgresOnSamePortWarns(t *testing.T) {
 	h, f := quietHost(t)
 	f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
@@ -325,6 +326,37 @@ func TestConflicts_StoppedAptPostgresOnSamePortWarns(t *testing.T) {
 	want := "A Postgres installed with apt is set to port 5432, the port Basalith uses: it cannot start while Basalith runs. To keep both, choose another port: sudo basalith install --postgres-port 5433"
 	if !strings.Contains(r.Detail, want) {
 		t.Errorf("detail = %q", r.Detail)
+	}
+}
+
+// A stopped apt Postgres set to Basalith's port whose unit starts at boot
+// would race Basalith's for the port after a restart: the port is taken, as
+// when it runs (another port is asked, refused with --yes). On a resume, the
+// information line only: Basalith already lives on that port.
+func TestConflicts_StoppedAptPostgresEnabledTakesPort(t *testing.T) {
+	h, f := quietHost(t)
+	f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	f.On("systemctl is-enabled postgresql", out("enabled\n"), nil)
+	r := h.Conflicts(context.Background(), ports, false)
+	if r.Status != hostcheck.Failed || !r.Blocking {
+		t.Fatalf("%+v", r)
+	}
+	if r.Detail != "The Postgres installed with apt is configured on port 5432 and starts at boot." {
+		t.Errorf("detail = %q", r.Detail)
+	}
+	if r.Fix != "Choose another port: sudo basalith install --postgres-port 5433" {
+		t.Errorf("fix = %q", r.Fix)
+	}
+	want := &hostcheck.TakenPort{Port: 5432, Program: "the Postgres installed with apt", Free: 5433, Configured: true}
+	if !reflect.DeepEqual(r.PostgresPortTaken, want) {
+		t.Errorf("taken = %+v", r.PostgresPortTaken)
+	}
+	if q := hostcheck.PostgresPortQuestion(*r.PostgresPortTaken); q != "The Postgres installed with apt is configured on port 5432 and starts at boot. Postgres port for Basalith [5433]:" {
+		t.Errorf("question = %q", q)
+	}
+	if r := h.Conflicts(context.Background(), ports, true); r.Status != hostcheck.OK ||
+		!strings.Contains(r.Detail, "A Postgres installed with apt is set to port 5432, the port Basalith uses") {
+		t.Errorf("resumed: %+v", r)
 	}
 }
 
@@ -429,7 +461,7 @@ func TestDocker(t *testing.T) {
 		if r.Status != c.status || r.Blocking != c.blocking || r.Detail != c.detail || r.Title != "Docker" {
 			t.Errorf("%s: %+v", c.name, r)
 		}
-		if c.status == hostcheck.Failed && r.Fix != "Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again." {
+		if c.status == hostcheck.Failed && r.Fix != "Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then press Enter." {
 			t.Errorf("%s: fix = %q", c.name, r.Fix)
 		}
 	}

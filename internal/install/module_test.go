@@ -166,7 +166,8 @@ func TestPlanModule_EnableCertificate_Port80Busy(t *testing.T) {
 	_, err := fx.inst.PlanModule(context.Background(), modules.Certificate, true, ModuleOptions{})
 	var se *StepError
 	require.ErrorAs(t, err, &se)
-	assert.Contains(t, se.Cause, "nginx is listening on 80")
+	assert.Equal(t, "nginx is listening on 80, wanted by Let's Encrypt (certificate module).", se.Cause)
+	assert.NotContains(t, strings.ToLower(se.Fix), "stop")
 	assert.Equal(t, reachable, fx.reachable, "PlanModule does not call Let's Encrypt")
 }
 

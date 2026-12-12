@@ -372,7 +372,7 @@ func TestGolden_FailedDiskFull(t *testing.T) {
 	m = feed(t, m, stepEvents(3)...)
 	se := &install.StepError{
 		Cause: "The container did not start: the disk is full (0.3 GB free).",
-		Fix:   "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M",
+		Fix:   "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.",
 		Log:   install.LogPath,
 	}
 	m = feed(t, m,

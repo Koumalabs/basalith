@@ -289,7 +289,7 @@ func TestInstall_FailureStopsAndExplains(t *testing.T) {
 	assert.Equal(t, "Postgres", f.Title)
 	require.NotNil(t, f.Err)
 	assert.Equal(t, "The container did not start: the disk is full (0.3 GB free).", f.Err.Cause)
-	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M", f.Err.Fix)
+	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.", f.Err.Fix)
 	assert.Equal(t, "/var/log/basalith/install.log", f.Err.Log)
 	assert.Equal(t, *f.Err, *se)
 

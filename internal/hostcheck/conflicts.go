@@ -42,14 +42,24 @@ type PortUse struct {
 
 // TakenPort is Basalith's Postgres port held by another program: Program is
 // displayable ("a program" when unknown), Free the next free port to suggest.
+// Configured: nothing listens on it yet, but the Postgres installed with apt
+// is configured on it and starts at boot (it would race Basalith's after a
+// restart).
 type TakenPort struct {
-	Port    int
-	Program string
-	Free    int
+	Port       int
+	Program    string
+	Free       int
+	Configured bool
 }
+
+// aptPostgres is the Program of a TakenPort that is Configured.
+const aptPostgres = "the Postgres installed with apt"
 
 // PostgresPortCause is the cause of a refusal on a taken Postgres port.
 func PostgresPortCause(t TakenPort) string {
+	if t.Configured {
+		return fmt.Sprintf("The Postgres installed with apt is configured on port %d and starts at boot.", t.Port)
+	}
 	return fmt.Sprintf("Port %d is used by %s.", t.Port, t.Program)
 }
 
@@ -65,9 +75,9 @@ func PostgresPortFix(free int) string {
 // taken; an empty answer takes the suggested port.
 func PostgresPortQuestion(t TakenPort) string {
 	if t.Free == 0 {
-		return fmt.Sprintf("Port %d is used by %s. Postgres port for Basalith:", t.Port, t.Program)
+		return PostgresPortCause(t) + " Postgres port for Basalith:"
 	}
-	return fmt.Sprintf("Port %d is used by %s. Postgres port for Basalith [%d]:", t.Port, t.Program, t.Free)
+	return fmt.Sprintf("%s Postgres port for Basalith [%d]:", PostgresPortCause(t), t.Free)
 }
 
 // AptPostgresLine is the information line when a Postgres installed with apt
@@ -195,6 +205,21 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		add(fmt.Sprintf("%s is listening on %d, wanted by %s", who, s.port, use.What), fix)
 	}
 
+	// The apt Postgres, stopped, set to Basalith's port and enabled: it
+	// starts at boot and races Basalith's for the port. Taken, as when it
+	// runs. On a resume Basalith already lives there: the line below says it.
+	if taken == nil && !resumed && pgPort != 0 && slices.Contains(aptPorts, pgPort) {
+		enabled, err := h.aptPostgresEnabled(ctx)
+		if te, isTimeout := asTimeout(err); isTimeout {
+			return timeoutFail(id, title, te)
+		}
+		if enabled {
+			taken = &TakenPort{Port: pgPort, Program: aptPostgres, Free: free(pgPort), Configured: true}
+			details = append([]string{PostgresPortCause(*taken)}, details...)
+			fixes = append([]string{PostgresPortFix(taken.Free)}, fixes...)
+		}
+	}
+
 	if len(details) > 0 {
 		r := fail(id, title, strings.Join(details, "; "), strings.Join(fixes, " "))
 		r.PostgresPortTaken = taken
@@ -288,6 +313,16 @@ func (h Host) aptPostgresPorts(ctx context.Context) ([]int, error) {
 	}
 	sort.Ints(ports)
 	return ports, nil
+}
+
+// aptPostgresEnabled says whether the postgresql unit starts at boot
+// (systemctl is-enabled says "enabled"). Only a command timeout is an error.
+func (h Host) aptPostgresEnabled(ctx context.Context) (bool, error) {
+	res, err := run(ctx, h.Runner, "systemctl", "is-enabled", "postgresql")
+	if _, isTimeout := asTimeout(err); isTimeout {
+		return false, err
+	}
+	return strings.TrimSpace(string(res.Stdout)) == "enabled", nil
 }
 
 // clusterPortLine is a "port = N" line of postgresql.conf.

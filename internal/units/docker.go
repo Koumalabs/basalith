@@ -111,8 +111,10 @@ func EnsureDocker(ctx context.Context, r system.Runner, f system.Files, osID, co
 	// over them would remove them.
 	if distro, err := distroDocker(ctx, r); err != nil {
 		return DockerReport{}, err
-	} else if distro {
+	} else if slices.Contains(distro, "docker.io") {
 		return DockerReport{}, distroNotRunning()
+	} else if len(distro) > 0 {
+		return DockerReport{}, distroWithoutDocker(distro)
 	}
 	rep, err := installDocker(ctx, r, f, osID, codename)
 	if err != nil {
@@ -145,6 +147,20 @@ func distroNotRunning() *Error {
 	}
 }
 
+// distroWithoutDocker: the distribution's containerd or runc without a
+// docker binary. Nothing to start; Docker's packages would replace them.
+func distroWithoutDocker(pkgs []string) *Error {
+	what, it := "The package "+pkgs[0]+" from your distribution is", "it"
+	if len(pkgs) > 1 {
+		what = "The packages " + strings.Join(pkgs[:len(pkgs)-1], ", ") + " and " + pkgs[len(pkgs)-1] + " from your distribution are"
+		it = "them"
+	}
+	return &Error{
+		Cause: what + " installed, without Docker: Basalith does not install Docker over " + it + ", Docker's packages would replace " + it + ".",
+		Fix:   "Install Docker 24 or later yourself, then run sudo basalith install again.",
+	}
+}
+
 // notRunning is the error of a Docker that is there but does not answer: the
 // distribution's one gets its own text.
 func notRunning(ctx context.Context, r system.Runner) error {
@@ -152,7 +168,7 @@ func notRunning(ctx context.Context, r system.Runner) error {
 	if err != nil {
 		return err
 	}
-	if distro {
+	if len(distro) > 0 {
 		return distroNotRunning()
 	}
 	return dockerStopped()
@@ -162,14 +178,16 @@ func notRunning(ctx context.Context, r system.Runner) error {
 // containerd.io conflict with.
 var distroPackages = []string{"docker.io", "containerd", "runc"}
 
-// distroDocker says whether one of distroPackages is installed (fully or
-// halfway). dpkg-query exits 1 when one of them is unknown, and prints the
-// others: its output is read whatever the exit code.
-func distroDocker(ctx context.Context, r system.Runner) (bool, error) {
+// distroDocker returns those of distroPackages that are installed (fully or
+// halfway), in the order of distroPackages. dpkg-query exits 1 when one of
+// them is unknown, and prints the others: its output is read whatever the
+// exit code.
+func distroDocker(ctx context.Context, r system.Runner) ([]string, error) {
 	res, err := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f=${Package} ${db:Status-Abbrev}\n"}, distroPackages...)})
 	if err != nil && ctx.Err() != nil {
-		return false, ctx.Err()
+		return nil, ctx.Err()
 	}
+	found := map[string]bool{}
 	for _, l := range strings.Split(string(res.Stdout), "\n") {
 		fields := strings.Fields(l)
 		if len(fields) < 2 || len(fields[1]) < 2 {
@@ -178,10 +196,16 @@ func distroDocker(ctx context.Context, r system.Runner) (bool, error) {
 		// Second letter: the package state. n: not installed, c: only its
 		// configuration files are left.
 		if st := fields[1][1]; st != 'n' && st != 'c' {
-			return true, nil
+			found[fields[0]] = true
 		}
 	}
-	return false, nil
+	var out []string
+	for _, p := range distroPackages {
+		if found[p] {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
 func dockerStopped() *Error {

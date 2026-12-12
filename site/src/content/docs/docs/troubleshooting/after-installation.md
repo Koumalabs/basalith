@@ -155,10 +155,10 @@ Action: A port Docker publishes is reachable from outside: publish it on 127.0.0
 
 ```text
 doctor: Other ports · 9000/tcp (node): not filtered by Basalith
-Action: Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.
+Action: Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.
 ```
 
-**Why.** The `firewall` module is off: Basalith filters nothing and tells you about listening ports it does not know.
+**Why.** The `firewall` module is off: Basalith filters nothing and tells you about listening ports it does not know. The program is yours: Basalith never asks you to stop it.
 
 #### SSH is not let in
 
@@ -295,13 +295,13 @@ Action: Run again with --cert (full certificate, chain included) and --key, for 
 #### A program is listening on 80: Let's Encrypt needs it
 
 ```text
-Message: … is listening on 80: Let's Encrypt needs it for the certificate module.
-Action: Stop that program or make it listen on another port, then run sudo basalith module enable certificate again.
+Message: … is listening on 80, wanted by Let's Encrypt (certificate module).
+Action: Let's Encrypt needs port 80 for the certificate: to keep your program on it, leave the certificate module off; Basalith goes on serving your own certificate (--cert, --key).
 ```
 
-**Why.** You ran `module enable certificate`, and a program, often an Nginx, holds port 80.
+**Why.** You ran `module enable certificate` on a server with a domain, and a program, often an Nginx, holds port 80. On a server without a domain, the module makes a self-signed certificate: port 80 is not used and this refusal never happens.
 
-**What to do.** Stop the program or move it to another port. If the module cannot be turned back on, keep the provided certificate.
+**What to do.** Nothing, if your program must keep port 80: the module stays off and Basalith goes on serving the certificate you provide. Basalith never asks you to stop your program.
 
 #### Let's Encrypt cannot reach this server on port 80 (module)
 
@@ -360,12 +360,12 @@ Action: First run sudo ufw allow 6432/tcp, then run sudo basalith upgrade again.
 
 ```text
 Message: … is listening on 6380: the cache needs this port.
-Action: Stop that program, or choose another BASALITH_CACHE_PORT in /etc/basalith/basalith.conf and apply it with sudo basalith install, then run sudo basalith module enable cache again.
+Action: To keep it, choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf) and apply it with sudo basalith install, then run sudo basalith module enable cache again.
 ```
 
 **Why.** You ran `module enable cache`, and another program, often a Redis or a Valkey of your own, holds the cache port.
 
-**What to do.** Stop the program, or choose another port and apply it, then run the command again.
+**What to do.** Choose another port for the cache and apply it, then run the command again. Your program keeps its port.
 
 #### Disabling the cache must be confirmed
 
@@ -719,7 +719,7 @@ doctor: Console · requests folder refused: /run/basalith/domain is not a 1730 r
 
 **Why.** The folder the console drops its requests in does not have the expected type, owner or mode.
 
-**What to do.** Follow the action `doctor` gives: `ls -ld`, move aside what is not a folder of root (`sudo mv -T <path> <path>.old`, never deleted for you), then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`.
+**What to do.** Follow the action `doctor` gives: `ls -ld`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`, which resets the type, owner and mode of a folder of root and creates a missing one. Only a link, a file or a folder of another account is moved aside first (`sudo mv -T <path> <path>.old`, never deleted for you): `doctor` names it.
 
 #### The domain request command
 

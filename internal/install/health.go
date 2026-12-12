@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -727,7 +728,7 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 		var se *units.SpoolError
 		if errors.As(err, &se) {
 			reason = se.Reason
-			if se.Path != "" && !slices.Contains(refused, se.Path) {
+			if se.Path != "" && !slices.Contains(refused, se.Path) && d.occupied(ids, idErr, se.Path) {
 				refused = append(refused, se.Path)
 			}
 		}
@@ -752,8 +753,11 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 	detail := strings.Join(parts, "; ")
 	// No rm: what occupies these paths may not be Basalith's, it is moved
 	// aside. -T: a planted <path>.old link to a folder is never followed
-	// (mv would move the path into it). sudo basalith install would not
-	// help: on a finished installation it skips step 1 (EnsureSpool).
+	// (mv would move the path into it). A folder of root with the wrong
+	// mode or group, or a missing one, is only for tmpfiles: moving
+	// /run/basalith would take /run/basalith/valkey (the Valkey socket)
+	// with it. sudo basalith install would not help: on a finished
+	// installation it skips step 1 (EnsureSpool).
 	fix := "Look at ls -ld " + strings.Join(look, " ")
 	if len(refused) == 0 {
 		fix += ", then run sudo systemd-tmpfiles --create " + units.SpoolTmpfilesPath + "."
@@ -775,6 +779,22 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 	r.Detail += "; " + detail
 	r.Fix += " " + fix
 	return r
+}
+
+// occupied says whether p holds something tmpfiles cannot fix by itself: a
+// link, a file, or a folder of another account. Missing, or a folder of
+// root (only its mode or group wrong): no. Owners unknown: yes, the safe
+// side is to look and move it aside.
+func (d HealthDeps) occupied(ids units.SpoolIDs, idErr error, p string) bool {
+	fi, err := d.Files.Lstat(p)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	if idErr != nil || !fi.Mode().IsDir() {
+		return true
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || st.Uid != ids.Root
 }
 
 // updatesAutoResult: the timer that applies the security updates,
@@ -1287,7 +1307,7 @@ func (d HealthDeps) checkSockets(ctx context.Context, set modules.Set) hostcheck
 	if set.On(modules.Console) {
 		held(portConsole, func(p string) string {
 			return fmt.Sprintf("%s is listening on console port %d", p, portConsole)
-		}, fmt.Sprintf("Stop that program, or give the console another port (%s in %s), then run sudo basalith install again.", config.KeyConsolePort, config.DefaultFile))
+		}, fmt.Sprintf("To keep it, choose another port for the console (%s in %s), then run sudo basalith install again.", config.KeyConsolePort, config.DefaultFile))
 		// Exposure is judged on the console listeners only (not
 		// those of another program), even when another holds the port:
 		// it is an ordinary failure, never a new check.

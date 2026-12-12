@@ -156,6 +156,10 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		return p, err
 	}
 	info := modules.DescribeAt(name, next.UpdatesHour)
+	if name == modules.Certificate && IPMode(next) {
+		// No domain: no Let's Encrypt, nothing on port 80.
+		info.WhenOn = "a self-signed certificate for the IP address, renewed by Basalith"
+	}
 	if enable {
 		p.Actions = append(p.Actions, "Basalith enables the "+string(name)+" module: "+info.WhenOn+".")
 	} else {
@@ -170,19 +174,30 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		if _, err := certfile.Check(i.Files, next.TLSCertFile, next.TLSKeyFile, next.PublicHost, i.now()); err != nil {
 			return p, err
 		}
+		if closesHTTP(cur) {
+			// IP mode: a self-signed certificate, renewed without Let's
+			// Encrypt and without port 80.
+			p.Actions = append(p.Actions, "The provided certificate is copied for PgBouncer, which reloads it without cutting connections; the automatic renewal is stopped.")
+			break
+		}
 		p.Actions = append(p.Actions, "The provided certificate is copied for PgBouncer, which reloads it without cutting connections; the Let's Encrypt renewal is stopped.")
-		if cur.Modules.On(modules.Firewall) {
+		if cur.Modules.On(modules.Firewall) && !slices.Contains(cur.ExtraPorts, httpPort) {
 			p.Actions = append(p.Actions, "Port 80 is closed again.")
 		}
+	case name == modules.Certificate && enable && closesHTTP(next):
+		// IP mode: Basalith makes the certificate itself, nothing listens
+		// on 80 and Let's Encrypt is never called.
+		p.Actions = append(p.Actions, "A self-signed certificate for "+next.PublicHost+" replaces yours; PgBouncer reloads it without cutting connections.")
 	case name == modules.Certificate && enable:
-		program, busy, err := i.Host.Holder(ctx, 80)
+		program, busy, err := i.Host.Holder(ctx, httpPort)
 		if err != nil {
 			return p, &StepError{Cause: "Cannot list the listening ports (ss): " + shortErr(err) + ".",
 				Fix: "Install iproute2 (sudo apt-get install iproute2), then run again."}
 		}
 		if busy {
-			return p, &StepError{Cause: program + " is listening on 80: Let's Encrypt needs it for the certificate module.",
-				Fix: "Stop that program or make it listen on another port, then run sudo basalith module enable certificate again."}
+			// Never "stop it": the program is the user's; the module stays off.
+			return p, &StepError{Cause: program + " is listening on 80, wanted by " + hostcheck.WhatLetsEncrypt + ".",
+				Fix: "Let's Encrypt needs port 80 for the certificate: to keep your program on it, leave the certificate module off; Basalith goes on serving your own certificate (--cert, --key)."}
 		}
 		if cur.Modules.On(modules.Firewall) {
 			p.Actions = append(p.Actions, "Port 80 is opened, then Let's Encrypt is tested: if it cannot reach this server, everything is put back as before.")
@@ -224,7 +239,7 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		}
 		if busy && program != cacheProgram {
 			return p, &StepError{Cause: program + " is listening on " + port + ": the cache needs this port.",
-				Fix: "Stop that program, or choose another " + config.KeyCachePort + " in " + config.DefaultFile + " and apply it with sudo basalith install, then run sudo basalith module enable cache again."}
+				Fix: "To keep it, choose another port for the cache (" + config.KeyCachePort + " in " + config.DefaultFile + ") and apply it with sudo basalith install, then run sudo basalith module enable cache again."}
 		}
 		p.Actions = append(p.Actions, "Valkey starts on port "+port+", over TLS with the pooler's certificate.")
 		if cur.Modules.On(modules.Firewall) {
@@ -374,7 +389,7 @@ func (r *run) applyModule(p ModulePlan, old string) error {
 				return err
 			}
 		}
-		if p.Enable {
+		if p.Enable && !closesHTTP(r.settings) {
 			// The real test, once 80 is open: without it, Let's Encrypt
 			// would fail at step 3 with the port open for nothing.
 			if res := r.i.port80(r.ctx, r.h, r.in, firewallOn); res.Status != hostcheck.OK {

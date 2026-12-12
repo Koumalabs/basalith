@@ -231,7 +231,7 @@ func TestEnsure_DiskFullExplained(t *testing.T) {
 	require.ErrorAs(t, err, &se)
 	assert.Equal(t, "The container did not start: the disk is full (0.3 GB free).", se.Cause)
 	assert.Equal(t, se.Cause, se.Error())
-	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M", se.Fix)
+	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.", se.Fix)
 	assert.NotContains(t, se.Cause+se.Fix, pw)
 	assert.True(t, hasLine(fk.Lines(), "docker logs --tail 30 basalith-postgres"))
 }

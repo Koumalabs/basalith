@@ -794,7 +794,7 @@ func diskFull(ctx context.Context, r system.Runner) error {
 	}
 	return &StartError{
 		Cause: c + ".",
-		Fix:   "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M",
+		Fix:   "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.",
 	}
 }
 
