@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/basalith/basalith/internal/acme"
@@ -46,6 +47,34 @@ func (i *Installer) Recheck(ctx context.Context, in Inputs, prev []hostcheck.Res
 // MsgNoPublicIP is the message when there is no domain and no IP address,
 // public or private, to install with.
 const MsgNoPublicIP = "No IP address found on this server: give it with --ip <address>, or give a domain with --domain"
+
+// MsgPortNumber is the answer refused when another Postgres port is asked.
+const MsgPortNumber = "Enter a port number between 1 and 65535."
+
+// ParsePostgresPort reads the answer to the question asked when the Postgres
+// port is taken (hostcheck.PostgresPortQuestion): empty takes suggested.
+func ParsePostgresPort(answer string, suggested int) (int, error) {
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		answer = strconv.Itoa(suggested)
+	}
+	n, err := strconv.Atoi(answer)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, errors.New(MsgPortNumber)
+	}
+	return n, nil
+}
+
+// PostgresPortTaken returns what the conflicts check says of a taken
+// Postgres port, or nil.
+func PostgresPortTaken(results []hostcheck.Result) *hostcheck.TakenPort {
+	for _, r := range results {
+		if r.ID == "conflicts" && r.Status == hostcheck.Failed && r.PostgresPortTaken != nil {
+			return r.PostgresPortTaken
+		}
+	}
+	return nil
+}
 
 // checkCount is the number of results of Checks.
 const checkCount = 6

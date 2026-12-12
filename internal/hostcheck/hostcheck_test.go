@@ -201,7 +201,7 @@ func TestConflicts_ResumedOwnPortsOK_PaddedSS(t *testing.T) {
 	if r := h.Conflicts(context.Background(), ports, true); r.Status != hostcheck.OK {
 		t.Errorf("resume, lines padded with spaces: %+v", r)
 	}
-	if r := h.Conflicts(context.Background(), ports, false); !strings.Contains(r.Detail, "postgres is listening on 5432") {
+	if r := h.Conflicts(context.Background(), ports, false); !strings.Contains(r.Detail, "Port 5432 is used by postgres.") {
 		t.Errorf("the process name must be read despite the spaces: %+v", r)
 	}
 }
@@ -217,13 +217,13 @@ LISTEN 0 128 127.0.0.1:7400 0.0.0.0:* users:(("basalith",pid=12,fd=3))
 		t.Errorf("resume: %+v", r)
 	}
 	// Outside resume, the same processes are conflicts.
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "postgres is listening on 5432") {
+	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "Port 5432 is used by postgres.") {
 		t.Errorf("outside resume: %+v", r)
 	}
 	// On resume, another program on the Postgres port remains a conflict.
 	f.On("ss -ltnpH", out(`LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:(("nginx",pid=10,fd=3))
 `), nil)
-	if r := h.Conflicts(context.Background(), ports, true); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "nginx is listening on 5432") {
+	if r := h.Conflicts(context.Background(), ports, true); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "Port 5432 is used by nginx.") {
 		t.Errorf("nginx on resume: %+v", r)
 	}
 	// Port 80 belongs to no Basalith process.
@@ -257,34 +257,152 @@ LISTEN 0 128 [::]:2222 [::]:* users:(("sshd",pid=2,fd=4))
 	}
 }
 
-func TestConflicts_ExistingPostgresStillBlocks(t *testing.T) {
-	// Package.
+// An apt Postgres is no reason to refuse: Basalith lives next to it on
+// another port, and says so.
+func TestConflicts_AptPostgresLivesAlongside(t *testing.T) {
+	ports5433 := withPostgresPort(5433)
+	// Package installed, its Postgres on 127.0.0.1:5432; Basalith set to 5433.
 	h, f := quietHost(t)
 	f.On("dpkg-query", out("ii  postgresql-client-16\nii  postgresql-16\nii  postgresql-common\n"), nil)
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "(package postgresql-16)") || r.Fix == "" {
-		t.Errorf("package: %+v", r)
+	f.On("ss -ltnpH", out(`LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+LISTEN 0 244 [::1]:5432 [::]:* users:(("postgres",pid=10,fd=4))
+`), nil)
+	r := h.Conflicts(context.Background(), ports5433, false)
+	if r.Status != hostcheck.OK || r.PostgresPortTaken != nil {
+		t.Fatalf("package, other port: %+v", r)
 	}
-	// Service.
+	if !strings.Contains(r.Detail, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.") {
+		t.Errorf("info line: %q", r.Detail)
+	}
+	// Service active, or a non-empty folder: the same information.
 	h, f = quietHost(t)
 	f.On("systemctl is-active postgresql", out("active\n"), nil)
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "postgresql service") {
+	if r := h.Conflicts(context.Background(), ports5433, false); r.Status != hostcheck.OK ||
+		!strings.Contains(r.Detail, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.") {
 		t.Errorf("service: %+v", r)
 	}
-	// Non-empty folder, then empty.
 	h, _ = quietHost(t)
-	dir := filepath.Join(h.Files.Root, "var/lib/postgresql")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(h.Files.Root, "var/lib/postgresql/16"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.OK {
-		t.Errorf("empty folder: %+v", r)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "16"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "/var/lib/postgresql") {
+	if r := h.Conflicts(context.Background(), ports5433, false); r.Status != hostcheck.OK ||
+		!strings.Contains(r.Detail, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.") {
 		t.Errorf("folder: %+v", r)
 	}
+	// The port of the apt cluster is read from its configuration.
+	h, f = quietHost(t)
+	f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	conf := filepath.Join(h.Files.Root, "etc/postgresql/16/main")
+	if err := os.MkdirAll(conf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "postgresql.conf"), []byte("listen_addresses = 'localhost'\nport = 5434\t\t# (change requires restart)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.OK ||
+		!strings.Contains(r.Detail, "A Postgres installed with apt is on port 5434: Basalith uses port 5432.") {
+		t.Errorf("configured port: %+v", r)
+	}
+	// Without an apt Postgres, no such line.
+	h, _ = quietHost(t)
+	if r := h.Conflicts(context.Background(), ports, false); strings.Contains(r.Detail, "apt") {
+		t.Errorf("no apt Postgres: %+v", r)
+	}
+}
+
+// A stopped apt Postgres set to Basalith's port is not a refusal, but the
+// user is told it could no longer start.
+func TestConflicts_StoppedAptPostgresOnSamePortWarns(t *testing.T) {
+	h, f := quietHost(t)
+	f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	r := h.Conflicts(context.Background(), ports, false)
+	if r.Status != hostcheck.OK {
+		t.Fatalf("%+v", r)
+	}
+	want := "A Postgres installed with apt is set to port 5432, the port Basalith uses: it cannot start while Basalith runs. To keep both, choose another port: sudo basalith install --postgres-port 5433"
+	if !strings.Contains(r.Detail, want) {
+		t.Errorf("detail = %q", r.Detail)
+	}
+}
+
+// Basalith's Postgres port taken on 127.0.0.1 or on all addresses: refusal
+// with the exact texts, and the next free port to suggest.
+func TestConflicts_PostgresPortTaken(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:5432", "0.0.0.0:5432", "*:5432"} {
+		h, f := quietHost(t)
+		f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+		f.On("ss -ltnpH", out(`LISTEN 0 244 `+addr+` 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+`), nil)
+		r := h.Conflicts(context.Background(), ports, false)
+		if r.Status != hostcheck.Failed || !r.Blocking {
+			t.Fatalf("%s: %+v", addr, r)
+		}
+		if r.Detail != "Port 5432 is used by postgres." {
+			t.Errorf("%s: detail = %q", addr, r.Detail)
+		}
+		if r.Fix != "Choose another port: sudo basalith install --postgres-port 5433" {
+			t.Errorf("%s: fix = %q", addr, r.Fix)
+		}
+		if !reflect.DeepEqual(r.PostgresPortTaken, &hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}) {
+			t.Errorf("%s: taken = %+v", addr, r.PostgresPortTaken)
+		}
+	}
+	// The suggestion skips the busy ports and the other ports of Basalith.
+	h, f := quietHost(t)
+	f.On("ss -ltnpH", out(`LISTEN 0 244 127.0.0.1:6431 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+LISTEN 0 244 [::1]:6433 [::]:* users:(("other",pid=11,fd=3))
+`), nil)
+	own := []hostcheck.PortUse{
+		{Port: 6431, What: hostcheck.WhatPostgres, Owner: "postgres"},
+		{Port: 6432, What: hostcheck.WhatPooler, Owner: "pgbouncer"},
+	}
+	r := h.Conflicts(context.Background(), own, false)
+	if r.PostgresPortTaken == nil || r.PostgresPortTaken.Free != 6434 ||
+		r.Fix != "Choose another port: sudo basalith install --postgres-port 6434" {
+		t.Errorf("suggestion: %+v", r)
+	}
+	// Unknown program.
+	h, f = quietHost(t)
+	f.On("ss -ltnpH", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:*\n"), nil)
+	if r := h.Conflicts(context.Background(), ports, false); r.Detail != "Port 5432 is used by a program." {
+		t.Errorf("unknown program: %+v", r)
+	}
+	// Another address does not prevent Basalith from binding 127.0.0.1.
+	h, f = quietHost(t)
+	f.On("ss -ltnpH", out(`LISTEN 0 244 192.168.1.5:5432 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+LISTEN 0 244 [::1]:5432 [::]:* users:(("postgres",pid=10,fd=4))
+`), nil)
+	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.OK || r.PostgresPortTaken != nil {
+		t.Errorf("other addresses: %+v", r)
+	}
+}
+
+// No text of the check asks to remove a package.
+func TestConflicts_NeverAdvisesPurge(t *testing.T) {
+	h, f := quietHost(t)
+	f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	f.On("systemctl is-active postgresql", out("active\n"), nil)
+	f.On("ss -ltnpH", out(`LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+`), nil)
+	for _, p := range [][]hostcheck.PortUse{ports, withPostgresPort(5433)} {
+		r := h.Conflicts(context.Background(), p, false)
+		for _, s := range []string{r.Detail, r.Fix} {
+			if strings.Contains(s, "purge") || strings.Contains(s, "apt-get") || strings.Contains(s, "remove") {
+				t.Errorf("%q", s)
+			}
+		}
+	}
+}
+
+// withPostgresPort returns ports with another Postgres port.
+func withPostgresPort(n int) []hostcheck.PortUse {
+	out := append([]hostcheck.PortUse(nil), ports...)
+	for i := range out {
+		if out[i].What == hostcheck.WhatPostgres {
+			out[i].Port = n
+		}
+	}
+	return out
 }
 
 func TestDocker(t *testing.T) {
@@ -825,11 +943,11 @@ func TestSafeNameStartsAlphanumeric(t *testing.T) {
 func TestConflicts_HeldPostgresPackage(t *testing.T) {
 	h, f := quietHost(t)
 	f.On("dpkg-query", out("hi  postgresql-16\n"), nil)
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "(package postgresql-16)") {
+	if r := h.Conflicts(context.Background(), withPostgresPort(5433), false); r.Status != hostcheck.OK || !strings.Contains(r.Detail, "installed with apt") {
 		t.Errorf("%+v", r)
 	}
 	f.On("dpkg-query", out("rc  postgresql-16\nii  postgresql-client-16\n"), nil)
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.OK {
+	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.OK || strings.Contains(r.Detail, "apt") {
 		t.Errorf("removed/client: %+v", r)
 	}
 }

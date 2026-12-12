@@ -88,6 +88,10 @@ type inputState struct {
 	needPassword bool
 	// err is an input error; notice, an information (alerts).
 	err, notice string
+	// postgresPort is the answer to the question asked when the Postgres
+	// port is taken (checks screen); portErr, its refusal.
+	postgresPort textinput.Model
+	portErr      string
 }
 
 func newInputState(cfg config) inputState {
@@ -132,15 +136,17 @@ func newInputState(cfg config) inputState {
 		ip = cfg.detectedIP
 	}
 	s := inputState{
-		domain:   text(domain, "db.example.com"),
-		ip:       text(ip, "203.0.113.5"),
-		email:    text(cfg.defaults.Email, "you@example.com"),
-		cert:     path(cfg.defaults.CertFile, "/etc/letsencrypt/live/db.example.com/fullchain.pem"),
-		key:      path(cfg.defaults.KeyFile, "/etc/letsencrypt/live/db.example.com/privkey.pem"),
-		password: secret(),
-		confirm:  secret(),
-		modules:  set,
+		domain:       text(domain, "db.example.com"),
+		ip:           text(ip, "203.0.113.5"),
+		email:        text(cfg.defaults.Email, "you@example.com"),
+		cert:         path(cfg.defaults.CertFile, "/etc/letsencrypt/live/db.example.com/fullchain.pem"),
+		key:          path(cfg.defaults.KeyFile, "/etc/letsencrypt/live/db.example.com/privkey.pem"),
+		password:     secret(),
+		confirm:      secret(),
+		postgresPort: text("", ""),
+		modules:      set,
 	}
+	s.postgresPort.CharLimit = 5
 	s.domain.Focus()
 	return s
 }
@@ -613,11 +619,15 @@ func (m Model) moduleLines(active bool) []string {
 
 // inputCursor places the terminal cursor in the field being typed in.
 func (m Model) inputCursor() *tea.Cursor {
-	if m.phase != phaseInput {
-		return nil
+	switch m.phase {
+	case phaseInput:
+		_, c := m.inputLines()
+		return c
+	case phaseChecks:
+		_, c := m.checksLines()
+		return c
 	}
-	_, c := m.inputLines()
-	return c
+	return nil
 }
 
 // inputColumn is the column of the entered values (at least: a longer
@@ -797,6 +807,12 @@ func (m Model) updateChecks(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.results[checkPooler].Status = hostcheck.OK
 			p.results[checkPooler].Detail = p.poolerDetail
 		}
+		if m.askingPort() {
+			m.input.portErr = ""
+			m.input.postgresPort.Reset()
+			return m, m.input.postgresPort.Focus()
+		}
+		m.input.postgresPort.Blur()
 		if !p.blocked() && !p.probeTried {
 			return m.startProbe()
 		}
@@ -843,6 +859,9 @@ func (m Model) updateChecks(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p.fetching || p.asking || p.keepErr != "" {
 			return m.updateKeep(msg)
 		}
+		if m.askingPort() {
+			return m.updatePort(msg)
+		}
 		switch msg.String() {
 		case "ctrl+c", "q":
 			return m.interrupt()
@@ -870,6 +889,45 @@ func (m Model) updateChecks(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// askingPort says whether the Postgres port is taken and another one is
+// asked: the checks are done and the conflicts check says so.
+func (m Model) askingPort() bool {
+	return !m.prep.checking && install.PostgresPortTaken(m.prep.results) != nil
+}
+
+// updatePort: the answer to the Postgres port question is typed; Enter takes
+// it (empty: the suggested port) once the settings accept it, then the
+// failed checks run again with it.
+func (m Model) updatePort(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	s := &m.input
+	switch key.String() {
+	case "ctrl+c", "q":
+		return m.interrupt()
+	case "enter":
+		taken := install.PostgresPortTaken(m.prep.results)
+		port, err := install.ParsePostgresPort(s.postgresPort.Value(), taken.Free)
+		if err != nil {
+			s.portErr = err.Error()
+			return m, nil
+		}
+		in := m.inputs(false)
+		in.PostgresPort = port
+		p, err := m.cfg.svc.Preview(in)
+		if err != nil {
+			s.portErr = errText(err)
+			return m, nil
+		}
+		s.portErr, s.preview = "", p
+		s.postgresPort.Blur()
+		m.cfg.defaults.PostgresPort = port
+		return m.recheck()
+	}
+	var cmd tea.Cmd
+	s.postgresPort, cmd = s.postgresPort.Update(key)
+	s.portErr = ""
+	return m, cmd
 }
 
 // keepMsg is the result of Reserved and KeepCandidates.
@@ -1024,6 +1082,14 @@ func (m Model) onCheck(e install.Event) Model {
 }
 
 func (m Model) viewChecks() string {
+	lines, _ := m.checksLines()
+	return strings.Join(lines, "\n")
+}
+
+// checksLines returns the checks screen and the place of the terminal cursor
+// in the Postgres port field (nil: no question).
+func (m Model) checksLines() ([]string, *tea.Cursor) {
+	var cursor *tea.Cursor
 	st := m.cfg.styles
 	p := m.prep
 	in := m.inputs(false)
@@ -1098,6 +1164,21 @@ func (m Model) viewChecks() string {
 		lines = append(lines, m.wrapStyled(wait, strings.Repeat(" ", checkColumn), strings.Repeat(" ", checkColumn), st.dim)...)
 	}
 	switch {
+	case m.askingPort():
+		taken := install.PostgresPortTaken(p.results)
+		lines = append(lines, "")
+		lines = append(lines, m.wrapStyled(hostcheck.PostgresPortQuestion(*taken), "  ", "  ", lipgloss.NewStyle())...)
+		const prompt = "  › "
+		if c := m.input.postgresPort.Cursor(); c != nil {
+			c.X += width(prompt)
+			c.Y = len(lines)
+			cursor = c
+		}
+		lines = append(lines, prompt+m.input.postgresPort.View())
+		if m.input.portErr != "" {
+			lines = append(lines, m.wrapStyled(m.input.portErr, "  ", "  ", st.failed)...)
+		}
+		keys = "[Enter] use this port   [q] quit"
 	case p.fetching:
 		lines = append(lines, "", "  "+m.frame()+" Ports listening publicly")
 		keys = "[q] quit"
@@ -1120,7 +1201,7 @@ func (m Model) viewChecks() string {
 		}
 	}
 	lines = append(lines, "", "  "+st.dim.Render(keys))
-	return strings.Join(lines, "\n")
+	return lines, cursor
 }
 
 // keepLines returns the list of ports that stay open: "[x] 443/tcp  nginx",
@@ -1179,8 +1260,13 @@ func (m Model) checkLines(i int) []string {
 	}
 	lines := m.wrapStyled(r.Detail, head, strings.Repeat(" ", checkColumn), detailStyle)
 	if r.Status == hostcheck.Failed && !running {
-		if r.Fix != "" {
-			lines = append(lines, m.wrapStyled("→ "+r.Fix, strings.Repeat(" ", checkColumn), strings.Repeat(" ", checkColumn+2), st.running)...)
+		fix := r.Fix
+		if r.PostgresPortTaken != nil && m.askingPort() {
+			// The question below replaces the option to add.
+			fix = strings.TrimSpace(strings.Replace(fix, hostcheck.PostgresPortFix(r.PostgresPortTaken.Free), "", 1))
+		}
+		if fix != "" {
+			lines = append(lines, m.wrapStyled("→ "+fix, strings.Repeat(" ", checkColumn), strings.Repeat(" ", checkColumn+2), st.running)...)
 		}
 		if i == checkPort80 && r.ID != "provided-cert" {
 			lines = append(lines, m.wrapStyled("Real test: Let's Encrypt (test environment) tried to reach the server.",

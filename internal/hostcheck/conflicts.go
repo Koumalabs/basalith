@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,10 +40,60 @@ type PortUse struct {
 	What, Owner string
 }
 
-// Conflicts checks that nothing else listens on the wanted ports and that no
-// Postgres is installed on the host. On resume (resumed), a port held by
-// its Owner is not a conflict. The other services of the machine (Nginx on
-// 443, Docker containers) are not looked at: Basalith lives alongside them.
+// TakenPort is Basalith's Postgres port held by another program: Program is
+// displayable ("a program" when unknown), Free the next free port to suggest.
+type TakenPort struct {
+	Port    int
+	Program string
+	Free    int
+}
+
+// PostgresPortCause is the cause of a refusal on a taken Postgres port.
+func PostgresPortCause(t TakenPort) string {
+	return fmt.Sprintf("Port %d is used by %s.", t.Port, t.Program)
+}
+
+// PostgresPortFix is the action of a refusal on a taken Postgres port.
+func PostgresPortFix(free int) string {
+	return fmt.Sprintf("Choose another port: sudo basalith install --postgres-port %d", free)
+}
+
+// PostgresPortQuestion is the question asked when the Postgres port is
+// taken; an empty answer takes the suggested port.
+func PostgresPortQuestion(t TakenPort) string {
+	return fmt.Sprintf("Port %d is used by %s. Postgres port for Basalith [%d]:", t.Port, t.Program, t.Free)
+}
+
+// AptPostgresLine is the information line when a Postgres installed with apt
+// is found: Basalith lives next to it.
+func AptPostgresLine(apt, basalith int) string {
+	return fmt.Sprintf("A Postgres installed with apt is on port %d: Basalith uses port %d.", apt, basalith)
+}
+
+// aptSamePortLine: the apt Postgres, stopped, is set to the port Basalith
+// takes; it would no longer start.
+func aptSamePortLine(port, free int) string {
+	return fmt.Sprintf("A Postgres installed with apt is set to port %d, the port Basalith uses: it cannot start while Basalith runs. To keep both, choose another port: %s",
+		port, strings.TrimPrefix(PostgresPortFix(free), "Choose another port: "))
+}
+
+// collidesWithLoopback says whether a socket on this address prevents
+// Basalith's Postgres from binding 127.0.0.1: the same address, or all of
+// them ("*" is an IPv6 socket that also takes IPv4).
+func collidesWithLoopback(addr string) bool {
+	switch addr {
+	case "127.0.0.1", "0.0.0.0", "*":
+		return true
+	}
+	return false
+}
+
+// Conflicts checks that nothing else listens on the wanted ports. On resume
+// (resumed), a port held by its Owner is not a conflict. The Postgres port
+// counts only when taken on 127.0.0.1 or on all addresses, where Basalith's
+// Postgres listens. A Postgres installed with apt is not a conflict: Basalith
+// lives next to it, and the detail says on which ports. The other services of
+// the machine (Nginx on 443, Docker containers) are not looked at either.
 func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Result {
 	const id, title = "conflicts", "Ports and Postgres"
 	var details, fixes []string
@@ -52,9 +103,13 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 	}
 
 	wanted := map[int]PortUse{}
+	pgPort := 0
 	for _, p := range ports {
 		if _, dup := wanted[p.Port]; !dup {
 			wanted[p.Port] = p
+		}
+		if p.What == WhatPostgres && pgPort == 0 {
+			pgPort = p.Port
 		}
 	}
 	socks, err := listeningSockets(ctx, h.Runner)
@@ -65,13 +120,22 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		return fail(id, title, "could not list the listening ports (ss): "+display(err.Error()),
 			"Install iproute2 (sudo apt-get install iproute2), then press Enter.")
 	}
+	aptPorts, err := h.aptPostgresPorts(ctx)
+	if te, isTimeout := asTimeout(err); isTimeout {
+		return timeoutFail(id, title, te)
+	}
 	// A port is Basalith's if all its sockets are held only by
 	// its Owner; a single other one is enough for a conflict.
 	foreign := map[int]*socket{}
+	busy := map[int]bool{}
 	for i := range socks {
 		s := &socks[i]
+		busy[s.port] = true
 		use, ok := wanted[s.port]
 		if !ok || foreign[s.port] != nil {
+			continue
+		}
+		if use.What == WhatPostgres && !collidesWithLoopback(s.addr) {
 			continue
 		}
 		if resumed && use.Owner != "" && ownedBy(s.procs, use.Owner) {
@@ -79,6 +143,17 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		}
 		foreign[s.port] = s
 	}
+	// free is the first port after from that nothing listens on and that
+	// Basalith or the apt Postgres do not want.
+	free := func(from int) int {
+		for p := from + 1; p <= 65535; p++ {
+			if _, taken := wanted[p]; !busy[p] && !taken && !slices.Contains(aptPorts, p) {
+				return p
+			}
+		}
+		return 0
+	}
+	var taken *TakenPort
 	for _, p := range ports {
 		s := foreign[p.Port]
 		if s == nil {
@@ -94,6 +169,11 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 				stop = fmt.Sprintf("Stop it (sudo systemctl disable --now %s)", name)
 			}
 		}
+		if use.What == WhatPostgres {
+			taken = &TakenPort{Port: s.port, Program: who, Free: free(s.port)}
+			add(PostgresPortCause(*taken), PostgresPortFix(taken.Free))
+			continue
+		}
 		fix := stop + ", or install without the certificate module (--without certificate) with your own certificate (--cert, --key)."
 		if opt, ok := portOption[use.What]; ok {
 			fix = fmt.Sprintf("%s, or choose another port for %s (%s).", stop, use.What, opt)
@@ -104,17 +184,10 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		add(fmt.Sprintf("%s is listening on %d, wanted by %s", who, s.port, use.What), fix)
 	}
 
-	pg, err := h.existingPostgres(ctx)
-	if te, isTimeout := asTimeout(err); isTimeout {
-		return timeoutFail(id, title, te)
-	}
-	if pg != "" {
-		add("Postgres is already installed ("+pg+")",
-			"Use a clean server, or remove it after backing up your data (sudo apt-get purge 'postgresql*'), then press Enter.")
-	}
-
 	if len(details) > 0 {
-		return fail(id, title, strings.Join(details, "; "), strings.Join(fixes, " "))
+		r := fail(id, title, strings.Join(details, "; "), strings.Join(fixes, " "))
+		r.PostgresPortTaken = taken
+		return r
 	}
 	sorted := make([]int, 0, len(wanted))
 	for p := range wanted {
@@ -124,6 +197,20 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 	strs := make([]string, len(sorted))
 	for i, p := range sorted {
 		strs[i] = strconv.Itoa(p)
+	}
+	if len(aptPorts) > 0 {
+		var info []string
+		for _, p := range aptPorts {
+			if p == pgPort {
+				info = append(info, aptSamePortLine(p, free(p)))
+				continue
+			}
+			info = append(info, AptPostgresLine(p, pgPort))
+		}
+		if resumed {
+			return ok(id, title, strings.Join(info, " ")+" Ports "+strings.Join(strs, ", ")+" free or already Basalith's")
+		}
+		return ok(id, title, strings.Join(info, " ")+" No other service on "+strings.Join(strs, ", "))
 	}
 	if resumed {
 		return ok(id, title, "no other Postgres; "+strings.Join(strs, ", ")+" free or already Basalith's")
@@ -143,6 +230,50 @@ func ownedBy(procs []proc, owner string) bool {
 		}
 	}
 	return true
+}
+
+// aptPostgresPorts returns, sorted, the ports of the Postgres installed with
+// apt, read from its clusters' configuration (5432 when none says
+// otherwise); nil without one. Only a command timeout is an error.
+func (h Host) aptPostgresPorts(ctx context.Context) ([]int, error) {
+	pg, err := h.existingPostgres(ctx)
+	if err != nil || pg == "" {
+		return nil, err
+	}
+	var ports []int
+	confs, _ := filepath.Glob(filepath.Join(h.Files.Root, "/etc/postgresql/*/*/postgresql.conf"))
+	for _, c := range confs {
+		b, err := os.ReadFile(c)
+		if err != nil {
+			continue
+		}
+		p := clusterPort(string(b))
+		if !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	if len(ports) == 0 {
+		ports = []int{5432}
+	}
+	sort.Ints(ports)
+	return ports, nil
+}
+
+// clusterPortLine is a "port = N" line of postgresql.conf.
+var clusterPortLine = regexp.MustCompile(`^\s*port\s*=?\s*'?([0-9]+)'?\s*(#.*)?$`)
+
+// clusterPort reads the port of postgresql.conf: the last setting wins,
+// 5432 without one.
+func clusterPort(conf string) int {
+	port := 5432
+	for _, l := range strings.Split(conf, "\n") {
+		if m := clusterPortLine.FindStringSubmatch(l); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n <= 65535 {
+				port = n
+			}
+		}
+	}
+	return port
 }
 
 // existingPostgres returns what proves an installed Postgres, or "". Only

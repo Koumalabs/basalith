@@ -354,6 +354,17 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 
 	fmt.Fprintln(out, "Checks")
 	results := svc.Checks(ctx, in)
+	// The Postgres port is taken: another port is asked, then the checks
+	// run again. --yes, or no answer: the refusal says the option to add;
+	// nothing is chosen alone.
+	for taken := install.PostgresPortTaken(results); taken != nil && !fl.yes && ctx.Err() == nil; taken = install.PostgresPortTaken(results) {
+		port, ok := askPostgresPort(out, answers, svc, in, *taken)
+		if !ok {
+			break
+		}
+		in.PostgresPort = port
+		results = svc.Checks(ctx, in)
+	}
 	if ctx.Err() != nil {
 		finish()
 		return &ExitError{Code: 130, Msg: installCancel}
@@ -400,6 +411,37 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 	}
 	printSummary(out, sum)
 	return nil
+}
+
+// askPostgresPort asks for another Postgres port until the answer is a
+// port the settings accept (Preview); false without an answer (end of the
+// input).
+func askPostgresPort(out io.Writer, answers *bufio.Reader, svc InstallService, in install.Inputs, taken hostcheck.TakenPort) (int, bool) {
+	for {
+		fmt.Fprint(out, hostcheck.PostgresPortQuestion(taken)+" ")
+		line, err := answers.ReadString('\n')
+		eof := err != nil
+		if eof {
+			fmt.Fprintln(out)
+			if strings.TrimSpace(line) == "" {
+				return 0, false
+			}
+		}
+		port, perr := install.ParsePostgresPort(line, taken.Free)
+		if perr == nil {
+			in.PostgresPort = port
+			if perr = in.Validate(); perr == nil {
+				_, perr = svc.Preview(in)
+			}
+		}
+		if perr == nil {
+			return port, true
+		}
+		if eof {
+			return 0, false
+		}
+		fmt.Fprintln(out, strings.TrimPrefix(errMsg(perr), "Error: "))
+	}
 }
 
 // askKeep reports the reserved ports (Postgres, console, Docker), then

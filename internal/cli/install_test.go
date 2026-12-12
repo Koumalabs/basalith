@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -44,6 +45,10 @@ type fakeInstall struct {
 	gotKeep *install.Inputs
 	// reserved is what Reserved returns.
 	reserved []install.Reserved
+	// checksFor, if given, replaces checks: the results for these choices.
+	checksFor func(install.Inputs) []hostcheck.Result
+	// previewCheck, if given, refuses some choices in Preview.
+	previewCheck func(install.Inputs) error
 }
 
 func (f *fakeInstall) Reserved(context.Context, install.Inputs) ([]install.Reserved, error) {
@@ -57,6 +62,9 @@ func (f *fakeInstall) KeepCandidates(_ context.Context, in install.Inputs) ([]in
 
 func (f *fakeInstall) Checks(_ context.Context, in install.Inputs) []hostcheck.Result {
 	f.gotChk = &in
+	if f.checksFor != nil {
+		return f.checksFor(in)
+	}
 	return f.checks
 }
 
@@ -81,6 +89,11 @@ func (f *fakeInstall) Preview(in install.Inputs) (install.Preview, error) {
 	p := f.preview
 	if p.Settings.Modules == nil {
 		p.Settings.Modules = modules.Defaults()
+	}
+	if f.previewCheck != nil {
+		if err := f.previewCheck(in); err != nil {
+			return p, err
+		}
 	}
 	return p, f.previewErr
 }
@@ -713,4 +726,80 @@ func TestInstall_WithOnlyOptIn(t *testing.T) {
 		assert.Contains(t, r.err, "--with", m)
 		assert.Nil(t, f.gotRun, m)
 	}
+}
+
+// portChecks: the Postgres port 5432 (the default, 0) is held by an apt
+// Postgres; any other port is free.
+func portChecks(in install.Inputs) []hostcheck.Result {
+	r := okChecks()
+	if in.PostgresPort == 0 || in.PostgresPort == 5432 {
+		taken := hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}
+		r[1] = hostcheck.Result{ID: "conflicts", Title: "Ports and Postgres", Status: hostcheck.Failed, Blocking: true,
+			Detail: hostcheck.PostgresPortCause(taken), Fix: hostcheck.PostgresPortFix(taken.Free), PostgresPortTaken: &taken}
+		return r
+	}
+	r[1].Detail = hostcheck.AptPostgresLine(5432, in.PostgresPort) + " No other service on 80, 6432, 7400"
+	return r
+}
+
+func TestInstallCommand_PostgresPortTaken(t *testing.T) {
+	const pw = "solid-password"
+	base := []string{"--domain", "db.example.com", "--email", "you@example.com"}
+	const question = "Port 5432 is used by postgres. Postgres port for Basalith [5433]: "
+
+	t.Run("Enter takes the suggested port", func(t *testing.T) {
+		f := &fakeInstall{checksFor: portChecks, runEvs: allSteps()}
+		r := runInstall(t, f, pw+"\n\n", true, base...)
+		require.Equal(t, 0, r.code, r.out+r.err)
+		assert.Contains(t, r.out, question)
+		require.NotNil(t, f.gotRun)
+		assert.Equal(t, 5433, f.gotRun.PostgresPort)
+		assert.Contains(t, r.out, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.")
+		assert.NotContains(t, r.out, "✗")
+	})
+
+	t.Run("a typed port, after a wrong answer", func(t *testing.T) {
+		f := &fakeInstall{checksFor: portChecks, runEvs: allSteps(),
+			previewCheck: func(in install.Inputs) error {
+				if in.PostgresPort == 6432 {
+					return errors.New("the Postgres port and the pooler port are the same (6432)")
+				}
+				return nil
+			}}
+		r := runInstall(t, f, pw+"\nabc\n6432\n6000\n", true, base...)
+		require.Equal(t, 0, r.code, r.out+r.err)
+		assert.Equal(t, 3, strings.Count(r.out, question), r.out)
+		assert.Contains(t, r.out, "Enter a port number between 1 and 65535.")
+		assert.Contains(t, r.out, "the Postgres port and the pooler port are the same (6432)")
+		require.NotNil(t, f.gotRun)
+		assert.Equal(t, 6000, f.gotRun.PostgresPort)
+	})
+
+	t.Run("--yes refuses with the option to add", func(t *testing.T) {
+		f := &fakeInstall{checksFor: portChecks, runEvs: allSteps()}
+		r := runInstall(t, f, pw+"\n", true, append(base, "--yes")...)
+		assert.Equal(t, 1, r.code)
+		assert.Nil(t, f.gotRun, "nothing is run")
+		assert.NotContains(t, r.out, "Postgres port for Basalith")
+		assert.Contains(t, r.out, "  ✗ Ports and Postgres Port 5432 is used by postgres.\n"+
+			"                      → Choose another port: sudo basalith install --postgres-port 5433\n")
+		assert.Contains(t, r.out, "Nothing was changed.")
+	})
+
+	t.Run("no answer refuses, nothing chosen alone", func(t *testing.T) {
+		f := &fakeInstall{checksFor: portChecks, runEvs: allSteps()}
+		r := runInstall(t, f, pw+"\n", true, base...)
+		assert.Equal(t, 1, r.code)
+		assert.Nil(t, f.gotRun)
+		assert.Contains(t, r.out, question)
+		assert.Contains(t, r.out, "→ Choose another port: sudo basalith install --postgres-port 5433\n")
+	})
+
+	t.Run("--postgres-port is used as given", func(t *testing.T) {
+		f := &fakeInstall{checksFor: portChecks, runEvs: allSteps()}
+		r := runInstall(t, f, pw+"\n", true, append(base, "--yes", "--postgres-port", "5433")...)
+		require.Equal(t, 0, r.code, r.out+r.err)
+		assert.Equal(t, 5433, f.gotRun.PostgresPort)
+		assert.NotContains(t, r.out, "Postgres port for Basalith")
+	})
 }

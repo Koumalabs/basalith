@@ -71,6 +71,9 @@ type Result struct {
 	// TLS handshake ("tls" result; zero: unknown). Alerts
 	// prefer it to the copy on disk, which PgBouncer may not serve.
 	CertNotAfter time.Time
+	// PostgresPortTaken: Basalith's Postgres port is held by another
+	// program ("conflicts" result); the installer asks for another port.
+	PostgresPortTaken *TakenPort
 }
 
 // Resolver resolves names (net.Resolver fits).

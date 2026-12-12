@@ -62,6 +62,7 @@ type fakeService struct {
 	checkCalls int
 	keepCalls  int
 	gotPrev    []hostcheck.Result
+	gotRecheck []install.Inputs
 	gotRun     []install.Inputs
 	gotPreview []install.Inputs
 }
@@ -73,10 +74,11 @@ func (f *fakeService) Checks(context.Context, install.Inputs) []hostcheck.Result
 	return f.checks
 }
 
-func (f *fakeService) Recheck(_ context.Context, _ install.Inputs, prev []hostcheck.Result) []hostcheck.Result {
+func (f *fakeService) Recheck(_ context.Context, in install.Inputs, prev []hostcheck.Result) []hostcheck.Result {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gotPrev = prev
+	f.gotRecheck = append(f.gotRecheck, in)
 	return f.recheck
 }
 
@@ -172,6 +174,8 @@ func keyMsg(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyDown}
 	case "space":
 		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	}
 	r := []rune(k)[0]
 	return tea.KeyPressMsg{Code: r, Text: k}
@@ -1982,4 +1986,69 @@ func TestInputs_EmptyFieldShowsWholePlaceholder(t *testing.T) {
 
 	m = typeText(t, m, "a")
 	require.NotContains(t, m.render(), "you@example.com")
+}
+
+// takenChecks: the Postgres port 5432 is held by an apt Postgres.
+func takenChecks() []hostcheck.Result {
+	r := okChecks()
+	taken := hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}
+	r[1] = hostcheck.Result{ID: "conflicts", Title: "Ports and Postgres", Status: hostcheck.Failed, Blocking: true,
+		Detail: hostcheck.PostgresPortCause(taken), Fix: hostcheck.PostgresPortFix(taken.Free), PostgresPortTaken: &taken}
+	return r
+}
+
+// The Postgres port taken: the same question as the text mode, as an input;
+// Enter takes the suggested port and checks again.
+func TestChecks_PostgresPortTakenAsks(t *testing.T) {
+	svc := &fakeService{recheck: okChecks()}
+	m, cmd := atChecks(t, testConfig(svc, &testClock{}), takenChecks())
+	v := flat(m.render())
+	assert.Contains(t, v, "Port 5432 is used by postgres. Postgres port for Basalith [5433]:")
+	assert.NotContains(t, v, "→ Choose another port", "the question replaces the option to add")
+	assert.Contains(t, v, "[Enter] use this port")
+	require.NotNil(t, m.View().Cursor, "the cursor is in the port field")
+	_ = cmd
+
+	m, cmd = send(t, m, keyMsg("enter"))
+	require.NotNil(t, cmd)
+	m, _ = send(t, m, cmd())
+	require.Len(t, svc.gotRecheck, 1)
+	assert.Equal(t, 5433, svc.gotRecheck[0].PostgresPort)
+	assert.NotContains(t, m.render(), "Postgres port for Basalith")
+	assert.Equal(t, 5433, m.inputs(false).PostgresPort, "the chosen port goes to the install")
+}
+
+// A typed port; a wrong answer is refused with a message, nothing is run.
+func TestChecks_PostgresPortTyped(t *testing.T) {
+	svc := &fakeService{recheck: okChecks(), previewCheck: func(in install.Inputs) error {
+		if in.PostgresPort == 6432 {
+			return errors.New("the Postgres port and the pooler port are the same (6432)")
+		}
+		return nil
+	}}
+	m, _ := atChecks(t, testConfig(svc, &testClock{}), takenChecks())
+	m = typeText(t, m, "abc")
+	m, cmd := send(t, m, keyMsg("enter"))
+	assert.Nil(t, cmd)
+	assert.Contains(t, flat(m.render()), install.MsgPortNumber)
+	assert.Empty(t, svc.gotRecheck)
+
+	m = press(t, m, "backspace", "backspace", "backspace")
+	m = typeText(t, m, "6432")
+	m, cmd = send(t, m, keyMsg("enter"))
+	assert.Nil(t, cmd)
+	assert.Contains(t, flat(m.render()), "The Postgres port and the pooler port are the same (6432)")
+
+	m = press(t, m, "backspace", "backspace", "backspace", "backspace")
+	m = typeText(t, m, "6000")
+	m, cmd = send(t, m, keyMsg("enter"))
+	require.NotNil(t, cmd)
+	_, _ = send(t, m, cmd())
+	require.Len(t, svc.gotRecheck, 1)
+	assert.Equal(t, 6000, svc.gotRecheck[0].PostgresPort)
+}
+
+func TestGolden_PreparePostgresPort(t *testing.T) {
+	m, _ := atChecks(t, testConfig(&fakeService{}, &testClock{}), takenChecks())
+	golden(t, "prepare_postgres_port", m)
 }

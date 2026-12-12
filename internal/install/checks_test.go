@@ -154,7 +154,43 @@ func TestChecks_ResumedOwnPortsOK(t *testing.T) {
 	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"nginx\",pid=10,fd=3))\n"), nil)
 	res = fx.inst.Checks(context.Background(), fx.inputs())
 	assert.Equal(t, hostcheck.Failed, res[1].Status)
-	assert.Contains(t, res[1].Detail, "nginx is listening on 5432")
+	assert.Equal(t, "Port 5432 is used by nginx.", res[1].Detail)
+}
+
+// An apt Postgres is no refusal: with Basalith on another port, the check
+// passes and says where each one is.
+func TestChecks_AptPostgresOtherPort(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.PostgresPort = 5433
+	fx.writeConf(confWith(s, nil))
+	fx.fake.On("dpkg-query", out("ii  postgresql-16\nii  postgresql-common\n"), nil)
+	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"), nil)
+	res := fx.inst.Checks(context.Background(), fx.inputs())
+	assert.Equal(t, hostcheck.OK, res[1].Status, res[1].Detail)
+	assert.Contains(t, res[1].Detail, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.")
+	assert.NotContains(t, res[1].Detail+res[1].Fix, "purge")
+}
+
+// The Postgres port taken: blocking refusal with the exact texts and what
+// the interfaces need to ask for another port.
+func TestChecks_PostgresPortTaken(t *testing.T) {
+	fx := newFixture(t)
+	fx.fake.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"), nil)
+	res := fx.inst.Checks(context.Background(), fx.inputs())
+	assert.Equal(t, hostcheck.Failed, res[1].Status)
+	assert.True(t, res[1].Blocking)
+	assert.Equal(t, "Port 5432 is used by postgres.", res[1].Detail)
+	assert.Equal(t, "Choose another port: sudo basalith install --postgres-port 5433", res[1].Fix)
+	assert.Equal(t, &hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}, res[1].PostgresPortTaken)
+
+	// The port given with --postgres-port is the one checked.
+	in := fx.inputs()
+	in.PostgresPort = 5433
+	res = fx.inst.Checks(context.Background(), in)
+	assert.Equal(t, hostcheck.OK, res[1].Status, res[1].Detail)
+	assert.Contains(t, res[1].Detail, "Basalith uses port 5433.")
 }
 
 func TestPoolerProbe_IgnoresLocal(t *testing.T) {
