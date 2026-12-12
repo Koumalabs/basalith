@@ -42,12 +42,58 @@ and the project follows [semantic versioning](https://semver.org/).
 - **doctor**: new check "SSH in the firewall" (fix: `sudo basalith firewall refresh`);
   blocked ports are reported with the command that opens them.
 
+- **Postgres memory** at a first install comes from the free memory, with
+  `BASALITH_POSTGRES_MEMORY` to override it (see Good to know). An existing
+  server keeps what it has.
+- **Port 80** is closed on a server without a domain (see Fixed).
+
 ### Fixed
 
 - doctor says that a port published by Docker is reachable from outside and not
   filtered by Basalith, instead of listing it as closed.
+- **Basalith installs next to what is already there.** A Postgres installed
+  with apt is no longer refused: it keeps running, and Basalith's Postgres
+  uses its own port (it asks for one when 5432 is taken, `--postgres-port`
+  with `--yes`). A system account that holds ID 999 (`dnsmasq` on Ubuntu with
+  `docker.io`) no longer stops the install: Postgres runs under another free
+  ID, and its files belong to `basalith-postgres`, never to that account.
+  Neither refusal asks for `userdel` or `apt-get purge` any more.
+- **apt is never left broken.** An existing Docker source
+  (`download.docker.com`) is reused and no second one is written. When
+  Basalith writes one and `apt-get update` then fails, the source and the key
+  it wrote are removed. A Docker from your distribution that does not run is
+  not replaced or removed.
+- **Port 80 without a domain.** Basalith no longer opens port 80 on a server
+  without a domain, and a program already on 80 is not a conflict. When an
+  existing server is updated and a program such as nginx listens on 80, port 80
+  stays open (kept in `BASALITH_FIREWALL_EXTRA_PORTS`) instead of being closed.
+  `domain set` opens it for the Let's Encrypt test, and puts the rules back if
+  the switch fails.
+- **No advice that removes what Basalith did not install.** The messages no
+  longer give `userdel`, `apt-get purge` or `apt-get remove` of something
+  else, `docker image prune`, `sudo rm` or "stop it" for a program of yours:
+  they say how to keep it, move a file aside (`sudo mv -T`) or choose another
+  port. Uninstall names a package to remove only when Basalith recorded
+  installing it.
+- **`pgbouncer.log` is kept to the last 50 MiB**, cut by the log timer.
+- **Old Postgres and Valkey images** that Basalith pinned in earlier versions
+  are removed after an update, never the previous one and never one a
+  container still uses.
 
 ### Good to know
+
+- The first install sizes Postgres and the cache from the memory the server
+  has free, not from its total (the summary prints `Postgres memory: ...`). A
+  server installed earlier keeps its sizing. New setting
+  `BASALITH_POSTGRES_MEMORY` (`2G`, `512M` or bytes, 256M at least) in
+  `/etc/basalith/basalith.conf` sets it by hand; a value above the machine's
+  memory is lowered to it.
+- Going back to a version before 0.3.0 is refused, with nothing changed, when
+  Postgres does not run as user ID 999: that version cannot start it. Servers
+  installed by 0.2.0 or earlier use 999 and are not affected.
+- The uninstall summary ends with `Left on this server:`, one line per item
+  that stays (Docker, its apt source and key, recorded packages, kept data,
+  locked accounts).
 
 - A v0.2.0 binary refuses a `/udp` entry in `BASALITH_FIREWALL_EXTRA_PORTS`.
   If you roll back to v0.2.0 with a UDP port saved, remove that entry first.

@@ -25,10 +25,10 @@ Basalith is a single signed binary, `basalith`. The installer sets up these part
 
 | Part | What it is |
 |---|---|
-| **Postgres 18** | Runs in a Docker container, tuned to the server's RAM. It listens on `127.0.0.1` only (port 5432 by default). |
+| **Postgres 18** | Runs in a Docker container, sized from the memory the server has free when you install. It listens on `127.0.0.1` only (port 5432 by default). |
 | **Pooler** | PgBouncer, built on the server from sources embedded in the signed binary. It is the only way in from outside (port 6432 by default), with TLS 1.2 at minimum, and it refuses superusers. |
 | **TLS certificate** | With a domain, a Let's Encrypt certificate that Basalith requests and renews itself; applications can verify the server. Without a domain, a certificate Basalith makes for the IP address: connections are encrypted, but applications cannot verify the server. You can also bring your own certificate. |
-| **Firewall** | nftables, or UFW if that is the one that is active. Only the pooler port, port 80 (for the certificate) and the ports you add are open to the public; SSH stays as you configured it. |
+| **Firewall** | nftables, or UFW if that is the one that is active. Only the pooler port, port 80 (for the certificate, only with a domain) and the ports you add are open to the public; SSH stays as you configured it. |
 | **Protection against password guessing** | fail2ban: 5 failures in 10 minutes give a one-hour ban, progressive. |
 | **Backups** | One dump per database every night, kept for 14 days, in `/var/lib/basalith/backups`, and the monitoring of the server. |
 | **Console** | A web console that listens on `127.0.0.1:7400` of the server, never on the Internet. You reach it through an SSH tunnel. |

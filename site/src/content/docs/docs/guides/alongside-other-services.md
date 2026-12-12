@@ -7,7 +7,7 @@ sidebar:
 
 Basalith does not need a server to itself. Each of its components is a **module** you can disable: Basalith then does not set it up, does not touch it, and tells you what you take on in its place. This page shows how to install next to an existing Nginx, keep your own certificate and firewall, and change these choices later. Read [Requirements](/docs/getting-started/requirements/) first.
 
-The core, Postgres and the pooler, is always installed. **Docker is not a module**: if it is missing, the installer installs it; if it is present, it is used as is, its configuration is not changed, and your containers do not block the installation. Basalith touches only its own containers, `basalith-postgres` and `basalith-pgbouncer`.
+The core, Postgres and the pooler, is always installed. **Docker is not a module**: if it is missing, the installer installs it; if it is present, it is used as is, its configuration is not changed, and your containers do not block the installation. A Postgres installed with apt, or a system account that already has ID 999, does not block it either. Basalith touches only its own containers, `basalith-postgres` and `basalith-pgbouncer`.
 
 ## The modules
 
@@ -103,7 +103,7 @@ A `DENY` or `REJECT` rule of yours placed before Basalith's wins: the firewall s
 
 ### When UFW is not active (nftables)
 
-With nftables and the `firewall` module on, everything that is not open is closed. So that this does not cut your running services, **Basalith keeps open every port that is already listening** when its table starts filtering for the first time. That covers a first installation, an installation that was interrupted and resumed, `module enable firewall`, a module turned off then on again, and UFW turned off since the installation. Both TCP and UDP ports count, on any address that is not `127.0.0.1`: public, wildcard or private. The ports Basalith already opens (SSH, pooler, cache, port 80 with the `certificate` module, Tailscale's UDP port 41641 when Tailscale runs), the DHCP client ports, mDNS (5353/udp) and LLMNR (5355), and the ports published by Docker are left out; Postgres and the console are never opened.
+With nftables and the `firewall` module on, everything that is not open is closed. So that this does not cut your running services, **Basalith keeps open every port that is already listening** when its table starts filtering for the first time. That covers a first installation, an installation that was interrupted and resumed, `module enable firewall`, a module turned off then on again, and UFW turned off since the installation. Both TCP and UDP ports count, on any address that is not `127.0.0.1`: public, wildcard or private. The ports Basalith already opens (SSH, pooler, cache, port 80 with the `certificate` module and a domain, Tailscale's UDP port 41641 when Tailscale runs), the DHCP client ports, mDNS (5353/udp) and LLMNR (5355), and the ports published by Docker are left out; Postgres and the console are never opened.
 
 The installer shows what it keeps and lets you close some:
 

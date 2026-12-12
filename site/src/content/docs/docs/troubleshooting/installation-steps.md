@@ -233,13 +233,24 @@ Action: Install Docker by hand (https://docs.docker.com/engine/install/), then r
 ### Docker too old
 
 ```text
-Message: …, but Basalith needs Docker …
-Action: Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then run sudo basalith install again.
+Message: Docker … is installed; Basalith needs version 24 or later.
+Action: Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.
 ```
 
-**Why.** The Docker on the server is older than the version Basalith needs.
+**Why.** The Docker on the server is older than the version Basalith needs. Basalith never removes a Docker that is already there.
 
-**What to do.** Remove it with the command in the action; the installer then installs a recent one.
+**What to do.** Install a recent Docker by following Docker's documentation, then run the installation again.
+
+### Docker from your distribution is not running
+
+```text
+Message: Docker from your distribution is installed but not running.
+Action: Start it (sudo systemctl start docker) or fix it, then run sudo basalith install again.
+```
+
+**Why.** The `docker.io`, `containerd` or `runc` package of your distribution is installed, but the service does not answer. Basalith does not install Docker's own packages next to it and does not remove yours.
+
+**What to do.** Start Docker or fix it, then run the installation again.
 
 ### Docker installed but silent
 
@@ -280,6 +291,28 @@ Action: Check that download.docker.com answers (curl -I https://download.docker.
 **Why.** The packages or the Docker repository key could not be fetched.
 
 **What to do.** Follow the action: read the log, run `sudo apt-get update`, or test access to `download.docker.com`.
+
+### apt fails after Docker's source was added
+
+```text
+Message: apt-get update failed with the Docker source Basalith added: Basalith removed it, apt is as before.
+Action: Look at the log (/var/log/basalith/install.log) to see the error, then run sudo basalith install again.
+```
+
+**Why.** Basalith wrote Docker's apt source and `apt-get update` then failed because of it. Basalith removed the source and the key it had written, so apt works as before. If an `apt-get update` already failed before, because of another repository, Basalith goes on and says so in the log.
+
+**What to do.** Read the log, fix the error, then run the installation again. If Basalith could not remove a file it wrote, the message names it: remove it by hand.
+
+### apt fails with a Docker source that was already there
+
+```text
+Message: apt-get update fails, with the Docker source already in <file>.
+Action: Run sudo apt-get update to see the error and fix it, then run sudo basalith install again.
+```
+
+**Why.** The server already has a Docker source (`download.docker.com`, for example in `/etc/apt/sources.list.d/docker.list`). Basalith uses it, writes no second one, and does not change it.
+
+**What to do.** Run `sudo apt-get update`, fix the error, then run the installation again.
 
 ### The Docker repository key does not match
 
@@ -856,12 +889,12 @@ Action: Run "id basalith-valkey" and "getent group basalith basalith-pgbouncer" 
 
 ```text
 Message: /var/lib/basalith/valkey-acl/users.acl is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.
-Action: Look at what put it there (ls -l /var/lib/basalith/valkey-acl/users.acl), remove it (sudo rm /var/lib/basalith/valkey-acl/users.acl), then run sudo basalith install again, which recreates it.
+Action: Look at what put it there (ls -l /var/lib/basalith/valkey-acl/users.acl), move it aside (sudo mv -T /var/lib/basalith/valkey-acl/users.acl /var/lib/basalith/valkey-acl/users.acl.old), then run sudo basalith install again, which recreates it.
 ```
 
 **Why.** The file that holds the cache users (password hashes only) was replaced by a link or a special file. Basalith never follows it.
 
-**What to do.** Follow the action. Removing the file loses the cache accesses: the **Cache** page can create them again, with new passwords.
+**What to do.** Follow the action. Moving the file aside loses the cache accesses: the **Cache** page can create them again, with new passwords.
 
 ### Valkey does not start
 

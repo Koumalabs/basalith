@@ -16,12 +16,22 @@ Before you run the installer, check the server and prepare a domain, the ports a
 | **Resources** | 1 core, 1 GB of RAM, 10 GB of free disk at minimum. With less than 2 GB of RAM, the installation goes through but performance is limited: 2 GB is recommended |
 | **Access** | root (`sudo`) over SSH |
 
-A blank VPS is best, but Basalith can run alongside other services. The installer stops before changing anything if:
+A blank VPS is best, but Basalith runs alongside other services and does not remove or change what it did not install. The installer stops before changing anything if a program listens on a port Basalith is going to use: 5432 (Postgres), 6432 (the pooler), 7400 if the console is on, and 80 if the `certificate` module is on and you give a domain. On a server without a domain, port 80 is not used, so a web server on it is not a conflict.
 
-- a program listens on a port Basalith is going to use: 5432 (Postgres), 6432 (the pooler), 7400 if the console is on, and 80 if the `certificate` module is on, with or without a domain (on a server without a domain that already runs a web server on port 80, install with `--without certificate`);
-- Postgres is already installed.
+For the Postgres port, the installer asks for another one (`Port 5432 is used by <program>. Postgres port for Basalith [5433]:`). With `--yes` it refuses instead, and the message gives the command: `sudo basalith install --postgres-port 5433`.
 
-A program on another port, and existing Docker containers, are not conflicts. If Docker is missing, the installer installs it; if Docker is older than version 24, remove it first.
+These are not conflicts:
+
+- **A Postgres installed with apt.** It keeps running. Basalith's Postgres runs in a container, on its own port if 5432 is taken, and never touches `/var/lib/postgresql` or the `postgresql` service.
+- **A program on another port, and existing Docker containers.**
+- **A system account that already has ID 999** (`dnsmasq` on Ubuntu with `docker.io`, for example). Postgres runs under another free ID, and the database files belong to `basalith-postgres`, never to that account.
+- **A Docker apt source already in place** (`download.docker.com` in `/etc/apt/sources.list.d`). Basalith uses it and writes no second one.
+
+If Docker is missing, the installer installs it. Docker from your distribution (`docker.io`) that is installed but not running is left as it is: the installer asks you to start it. Docker older than version 24 is not removed: install a recent one from Docker's repository, then run the installation again.
+
+### Memory
+
+Postgres and the cache are sized from the memory the server has free when you first install, not from its total. On a server where other programs already use a lot of memory, Postgres takes less. The installation summary says what was chosen: `Postgres memory: 512 MB (shared buffers), cache: 205 MB`. A server that was installed earlier keeps its sizing. To set the memory yourself, write `BASALITH_POSTGRES_MEMORY` in `/etc/basalith/basalith.conf` (`2G`, `512M`, or a number of bytes; 256M at least), then run `sudo basalith install` again. A value larger than the server's memory is lowered to it.
 
 ## The modules
 

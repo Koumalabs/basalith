@@ -81,13 +81,13 @@ A missing Docker is not an error: the installer installs it at step 1.
 ### Docker too old (check)
 
 ```text
-Detail: … is too old (24 minimum)
-Action: Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then press Enter.
+Detail: Docker … is installed; Basalith needs version 24 or later
+Action: Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.
 ```
 
-**Why.** Basalith needs Docker 24 or later.
+**Why.** Basalith needs Docker 24 or later. It never removes a Docker that is already there.
 
-**What to do.** Remove the old Docker with the command in the action, then press Enter: the installer installs a recent one.
+**What to do.** Install a recent Docker by following Docker's documentation, then run the installation again.
 
 ### The Docker version is unreadable
 
@@ -109,53 +109,67 @@ Basalith lives alongside your other services: a program listening on another por
 - port 80, if the `certificate` module is on;
 - the cache port (6380), if the `cache` module is on.
 
+Port 80 counts only with a domain: on a server without a domain, a program on 80 is not a conflict.
+
 One message can gather several conflicts, separated by `; `. To find which program holds a port: `sudo ss -ltnp`.
 
 ### A program is listening on port 80
 
 ```text
 Detail: … is listening on 80, wanted by Let's Encrypt (certificate module)
-Action: …, or install without the certificate module (--without certificate) with your own certificate (--cert, --key).
+Action: Find the program with sudo ss -ltnup. Let's Encrypt needs port 80 for the certificate: to keep your program on it, install without a domain (leave out --domain), or without the certificate module (--without certificate) with your own certificate (--cert, --key).
 ```
 
-**Why.** A program, often an Nginx, holds port 80, which Let's Encrypt needs to issue the certificate.
+**Why.** A program, often an Nginx, holds port 80, which Let's Encrypt needs to issue the certificate. Basalith never asks you to stop it.
 
-**What to do.** Either stop that program, or install without the `certificate` module and give your own certificate. See [Alongside other services](/docs/guides/alongside-other-services/#example-an-nginx-on-80-and-443).
+**What to do.** Keep your program on port 80 and either install without a domain, or install without the `certificate` module and give your own certificate. See [Alongside other services](/docs/guides/alongside-other-services/#example-an-nginx-on-80-and-443).
 
-### A program is listening on the Postgres, pooler or console port
+### A program is listening on the Postgres port
 
 ```text
-Detail: … is listening on 5432, wanted by Postgres
-Action: …, or choose another port for Postgres (--postgres-port).
+Detail: Port 5432 is used by <program>.
+Action: Choose another port: sudo basalith install --postgres-port 5433
 ```
 
-The same message exists for `the pooler` and `the console`.
+**Why.** Another program holds 5432 on `127.0.0.1` or on all addresses. The message names it ("a program" when it is unknown) and suggests the first free port after it. A program on another address, such as `::1` or a LAN address, does not count.
+
+**What to do.** In the interface and in text mode, the installer asks: `Port 5432 is used by <program>. Postgres port for Basalith [5433]:`. Press Enter to take the suggestion, or type a port between 1 and 65535. With `--yes`, nothing is chosen for you: run the command in the action.
+
+### A Postgres installed with apt
+
+```text
+A Postgres installed with apt is on port 5432: Basalith uses port 5433.
+```
+
+**Why.** Not an error. A Postgres installed with apt is left alone, and Basalith's Postgres lives next to it.
+
+If a stopped apt Postgres is set to the port Basalith uses, the installer warns: `A Postgres installed with apt is set to port 5432, the port Basalith uses: it cannot start while Basalith runs. To keep both, choose another port: sudo basalith install --postgres-port 5433`.
+
+**What to do.** Nothing, or choose another port as the warning says.
+
+### A program is listening on the pooler or console port
+
+```text
+Detail: … is listening on 6432, wanted by the pooler
+Action: Find the program with sudo ss -ltnup. To keep it, choose another port for the pooler (--pooler-port).
+```
+
+The same message exists for `the console` (`--console-port`).
 
 **Why.** Another program holds a port that a Basalith component needs. The message names it ("a program" when it is unknown).
 
-**What to do.** Stop the program, or give that component another port: `--postgres-port`, `--pooler-port` or `--console-port`.
+**What to do.** Give that component another port: `--pooler-port` or `--console-port`. Basalith never asks you to stop the program.
 
 ### A program is listening on the cache port
 
 ```text
 Detail: … is listening on 6380, wanted by the cache (cache module)
-Action: …, or choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf).
+Action: To keep it, choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf).
 ```
 
 **Why.** You enabled the `cache` module (`--with cache`, or the box checked in the interface), and another program, often a Redis or a Valkey of your own, holds its port.
 
-**What to do.** Stop the program, or write another port in `BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`, then run the installation again.
-
-### Postgres is already installed
-
-```text
-Detail: Postgres is already installed (…)
-Action: Use a clean server, or remove it after backing up your data (sudo apt-get purge 'postgresql*'), then press Enter.
-```
-
-**Why.** A Postgres is already installed on the server, outside Basalith.
-
-**What to do.** Use a clean server, or back up your data and remove that Postgres with the command in the action.
+**What to do.** Write another port in `BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`, then run the installation again.
 
 ### Could not list the listening ports
 
@@ -167,17 +181,6 @@ Action: Install iproute2 (sudo apt-get install iproute2), then press Enter.
 **Why.** The `ss` command, from the `iproute2` package, is missing or failed.
 
 **What to do.** Install `iproute2`, then press Enter.
-
-### A system account has ID 999
-
-```text
-Detail: the system account … has ID 999, the one Postgres uses in its container: it would have access to the database files
-Action: Use a clean server, or delete this account if it is not needed (sudo userdel …), then press Enter.
-```
-
-**Why.** A system account, created by other software for example, has the ID that Postgres uses in its container. It could read the database files.
-
-**What to do.** Use a clean server, or delete the account with `sudo userdel <account>` if it is not needed.
 
 ## DNS
 

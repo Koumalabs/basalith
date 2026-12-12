@@ -719,7 +719,7 @@ doctor: Console · requests folder refused: /run/basalith/domain is not a 1730 r
 
 **Why.** The folder the console drops its requests in does not have the expected type, owner or mode.
 
-**What to do.** Follow the action `doctor` gives: `ls -ld`, delete what is not a folder of root, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`.
+**What to do.** Follow the action `doctor` gives: `ls -ld`, move aside what is not a folder of root (`sudo mv -T <path> <path>.old`, never deleted for you), then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`.
 
 #### The domain request command
 
@@ -1077,6 +1077,17 @@ This server has no domain: Basalith <version> cannot run it. Add a domain first 
 **Why.** `upgrade` refuses, before any change, to install a version older than the first one that knows IP mode (`--file` with an old binary, or `--version`) on a server that runs without a domain. That version would ask Let's Encrypt for an IP address, or reject the configuration. A server with a domain is not affected, nor is the automatic return to the previous binary after a failed update. A version that cannot be read (development build) is not checked.
 
 **What to do.** Add a domain first (console, Server > Domain, or `sudo basalith domain set db.example.com`), then run the update again.
+
+#### Postgres runs with another user ID
+
+```text
+This server's Postgres runs with a user id other than 999, which versions before 0.3.0 cannot start. Stay on this version.
+Nothing was changed.
+```
+
+**Why.** You asked `upgrade` to go back to a version before 0.3.0, and the `basalith-postgres` account on this server does not have ID 999 (another account held it at installation). That version would start Postgres as 999, which does not own the data.
+
+**What to do.** Stay on this version. A server installed by 0.2.0 or earlier has ID 999 and can go back.
 
 #### Basalith does not know the modules
 
