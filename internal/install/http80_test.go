@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/system"
 )
 
 // nginxOn80 is a site of the user listening publicly on 80.
@@ -268,4 +270,97 @@ func TestAddDomain_FailureClosesHTTPAgain(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, fx.read(firewall.NftPath), " 80")
 	assert.True(t, fx.savedFirewall().CloseHTTP)
+}
+
+// probeFails makes the SSH probe fail on the calls listed (1-based).
+func (fx *fixture) probeFails(calls ...int) {
+	n := 0
+	fx.inst.hooks.sshProbe = func(int) func(context.Context) error {
+		return func(context.Context) error {
+			n++
+			if slices.Contains(calls, n) {
+				return errors.New("ssh: no answer")
+			}
+			return nil
+		}
+	}
+}
+
+// Fix round 2, 1: the rules still open 80 (binary swapped, no update yet)
+// and nginx is on it: "domain set" does not touch the rules, so a failed
+// switch never closes 80 under the site.
+func TestAddDomain_RulesOpen80LeftAsTheyAre(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	fx.savedOpenHTTP()
+	fx.fake.On("ss -ltnupH", out(nginxOn80), nil)
+	before := fx.read(firewall.SpecPath)
+	fx.inst.hooks.reachable = func(context.Context, acme.Options, string) error {
+		return errors.New("urn:ietf:params:acme:error:connection: timeout during connect")
+	}
+	n := len(fx.fake.Lines())
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	require.Error(t, err)
+	assert.Equal(t, before, fx.read(firewall.SpecPath), "80 still open in the saved rules")
+	assert.False(t, fx.savedFirewall().CloseHTTP)
+	assert.NotContains(t, fx.since(n), fwLoad, "no reload")
+}
+
+// Fix round 2, 2: opening 80 fails (SSH probe), the previous rules are
+// loaded again: nothing changed, 80 closed.
+func TestAddDomain_ReopenFailsPutsRulesBack(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	fx.probeFails(1)
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "Port 80 could not be opened for Let's Encrypt: ")
+	assert.True(t, strings.HasSuffix(se.Cause, "The server keeps its IP address: nothing changed."), se.Cause)
+	assert.True(t, fx.savedFirewall().CloseHTTP)
+	assert.Equal(t, testPublicIP, fx.conf()[config.KeyPublicHost])
+}
+
+// Opening 80 fails and the previous rules cannot be loaded again: the
+// error says the server is not filtered, never "nothing changed".
+func TestAddDomain_ReopenAndRollbackFail(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	fx.probeFails(1, 2)
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.NotContains(t, se.Cause, "nothing changed")
+	assert.Contains(t, se.Cause, "the server is not filtered until sudo basalith install has succeeded")
+	assert.Equal(t, "Run sudo basalith install now: it loads the firewall rules again.", se.Fix)
+}
+
+// The switch fails after 80 was opened, and the rules of IP mode cannot be
+// loaded again: the same warning.
+func TestAddDomain_RollbackAfterCertFailureFails(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	fx.probeFails(2)
+	fx.inst.hooks.reachable = func(context.Context, acme.Options, string) error {
+		return errors.New("urn:ietf:params:acme:error:connection: timeout during connect")
+	}
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "Let's Encrypt cannot reach this server on port 80")
+	assert.NotContains(t, se.Cause, "nothing changed")
+	assert.Contains(t, se.Cause, "the server is not filtered until sudo basalith install has succeeded")
+	assert.Equal(t, "Run sudo basalith install now: it loads the firewall rules again.", se.Fix)
+}
+
+// Fix round 2, 3: the firewall state cannot be read: nothing changed.
+func TestAddDomain_FirewallUnreadable(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	fx.fake.On("nft list table inet basalith", system.Result{}, exitErr(1, "Error: Operation not permitted"))
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "Cannot read the state of the firewall: ")
+	assert.True(t, strings.HasSuffix(se.Cause, "The server keeps its IP address: nothing changed."), se.Cause)
 }
