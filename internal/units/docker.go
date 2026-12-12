@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,12 +34,15 @@ var (
 // the step. Packages are the Docker packages Basalith installed (none when
 // Docker was already there); WroteSource and WroteKey say whether the apt
 // source and the key Basalith wrote are still in place. Uninstall reads them
-// (through the install state) to name only what Basalith put there.
+// (through the install state) to name only what Basalith put there. Notes
+// are lines for the install log. On an error, the report still says what
+// Basalith installed or left, so that it is recorded.
 type DockerReport struct {
 	Status      string
 	Packages    []string
 	WroteSource bool
 	WroteKey    bool
+	Notes       []string
 }
 
 // EnsureDocker is step 1. Docker 24 or later already present: nothing is
@@ -102,7 +106,7 @@ func EnsureDocker(ctx context.Context, r system.Runner, f system.Files, osID, co
 	}
 	rep, err := installDocker(ctx, r, f, osID, codename)
 	if err != nil {
-		return DockerReport{}, err
+		return rep, err
 	}
 	if err := startDocker(ctx, r); err != nil {
 		return rep, err
@@ -245,9 +249,9 @@ func aptError(err error) *Error {
 }
 
 // existingSource returns the apt source file that already lists Docker's
-// repository (a line or field that is not a comment mentioning
-// download.docker.com), or "". Only the files apt reads count: sources.list
-// and the .list and .sources files of sources.list.d.
+// binary repository, or "". Only the files apt reads count: sources.list and
+// the .list and .sources files of sources.list.d. Comments, deb-src entries
+// and deb822 stanzas with "Enabled: no" do not count.
 func existingSource(f system.Files) string {
 	files := []string{"/etc/apt/sources.list"}
 	if names, err := f.ReadDir(sourcesDir); err == nil {
@@ -262,9 +266,15 @@ func existingSource(f system.Files) string {
 		if err != nil {
 			continue
 		}
+		if strings.HasSuffix(p, ".sources") {
+			if deb822Docker(string(raw)) {
+				return p
+			}
+			continue
+		}
 		for _, l := range strings.Split(string(raw), "\n") {
-			l = strings.TrimSpace(l)
-			if !strings.HasPrefix(l, "#") && strings.Contains(l, "download.docker.com") {
+			fields := strings.Fields(l)
+			if len(fields) > 0 && fields[0] == "deb" && strings.Contains(l, "download.docker.com") {
 				return p
 			}
 		}
@@ -272,46 +282,160 @@ func existingSource(f system.Files) string {
 	return ""
 }
 
+// deb822Docker says whether a .sources file has an enabled "deb" stanza for
+// download.docker.com.
+func deb822Docker(content string) bool {
+	for _, stanza := range strings.Split(strings.ReplaceAll(content, "\r", ""), "\n\n") {
+		fields := map[string]string{}
+		for _, l := range strings.Split(stanza, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "#") {
+				continue
+			}
+			if k, v, ok := strings.Cut(l, ":"); ok && !strings.HasPrefix(l, " ") && !strings.HasPrefix(l, "\t") {
+				fields[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+			}
+		}
+		if !strings.Contains(fields["uris"], "download.docker.com") ||
+			!slices.Contains(strings.Fields(fields["types"]), "deb") ||
+			strings.EqualFold(fields["enabled"], "no") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// ownSource builds the source Basalith writes.
+func ownSource(osID, codename, arch string) string {
+	return "Types: deb\nURIs: https://download.docker.com/linux/" + osID + "\nSuites: " + codename +
+		"\nComponents: stable\nArchitectures: " + arch + "\nSigned-By: " + keyPath + "\n"
+}
+
+// leftoverOwnSource says whether sourcesPath holds exactly what Basalith
+// writes, for some architecture: a run stopped before it could finish (or
+// remove it) left it, it is Basalith's.
+func leftoverOwnSource(f system.Files, osID, codename string) bool {
+	raw, err := f.Read(sourcesPath)
+	if err != nil {
+		return false
+	}
+	pre, post, _ := strings.Cut(ownSource(osID, codename, "\x00"), "\x00")
+	c := string(raw)
+	if !strings.HasPrefix(c, pre) || !strings.HasSuffix(c, post) || len(c) < len(pre)+len(post) {
+		return false
+	}
+	return archRE.MatchString(c[len(pre) : len(c)-len(post)])
+}
+
+// updateMentionsDocker says whether an "apt-get update" error names Docker's
+// repository or Basalith's source.
+func updateMentionsDocker(out string) bool {
+	return strings.Contains(out, "download.docker.com") || strings.Contains(out, "docker.sources")
+}
+
+// newPackages returns those of pkgs that dpkg does not list as installed
+// ("ii"): only those are Basalith's once installed. dpkg-query exits 1 when
+// one is unknown, and prints the others: its output is read whatever the
+// exit code.
+func newPackages(ctx context.Context, r system.Runner, pkgs []string) ([]string, error) {
+	res, err := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f=${Package} ${db:Status-Abbrev}\n"}, pkgs...)})
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	there := map[string]bool{}
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		if fields := strings.Fields(l); len(fields) >= 2 && fields[1] == "ii" {
+			there[fields[0]] = true
+		}
+	}
+	var out []string
+	for _, p := range pkgs {
+		if !there[p] {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// installPackages installs Docker's packages and returns those Basalith
+// installed (not there before).
+func installPackages(ctx context.Context, r system.Runner, pkgs []string) ([]string, error) {
+	fresh, err := newPackages(ctx, r, pkgs)
+	if err != nil {
+		return nil, err
+	}
+	if err := system.AptInstall(ctx, r, pkgs...); err != nil {
+		return nil, aptError(err)
+	}
+	return fresh, nil
+}
+
 // installDocker installs Docker from its repository. A source that the server
 // already lists is used as it is: a second one with another key would make
 // apt fail ("Conflicting values set for option Signed-By"). Otherwise
 // Basalith writes its own source, and its key unless the key is already
-// there; if anything fails afterwards, what Basalith wrote is removed, so
-// that apt works as before.
-func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, codename string) (DockerReport, error) {
+// there. After the write, "apt-get update" must work as well as before:
+// otherwise, and whenever the installation stops, what Basalith wrote is
+// removed. The report is returned on an error too: what it still says was
+// written could not be removed.
+func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, codename string) (out DockerReport, err error) {
+	rep := DockerReport{}
+	if leftoverOwnSource(f, osID, codename) {
+		// Basalith's own, from a stopped run: removed, then written again
+		// below like a new one (and recorded).
+		if err := f.Remove(sourcesPath); err != nil {
+			return rep, &Error{
+				Cause: sourcesPath + ", which Basalith wrote, could not be removed: " + err.Error() + ".",
+				Fix:   "Remove that file by hand: Basalith wrote it and nothing else uses it. Then run sudo basalith install again.",
+			}
+		}
+		rep.Notes = append(rep.Notes, sourcesPath+" was left by an earlier run of Basalith: written again.")
+	}
 	if src := existingSource(f); src != "" {
-		if _, err := r.Run(ctx, aptCmd("update")); err != nil {
+		if _, err := aptUpdate(ctx, r); err != nil {
 			if ctx.Err() != nil {
-				return DockerReport{}, ctx.Err()
+				return rep, ctx.Err()
 			}
 			if busy(err) {
-				return DockerReport{}, aptBusy()
+				return rep, aptBusy()
 			}
-			return DockerReport{}, &Error{
-				Cause: "apt-get update fails, with the Docker source already in " + src + ".",
-				Fix:   "Run sudo apt-get update to see the error and fix it, then run sudo basalith install again.",
+			if updateMentionsDocker(updateOutput(err)) {
+				return rep, &Error{
+					Cause: "apt-get update fails, with the Docker source already in " + src + ".",
+					Fix:   "Run sudo apt-get update to see the error and fix it, then run sudo basalith install again.",
+				}
 			}
+			rep.Notes = append(rep.Notes, "apt-get update fails, but not on Docker's repository ("+src+"): Basalith goes on.")
 		}
-		if err := system.AptInstall(ctx, r, dockerPackages...); err != nil {
-			return DockerReport{}, aptError(err)
+		pkgs, err := installPackages(ctx, r, dockerPackages)
+		if err != nil {
+			return rep, err
 		}
-		return DockerReport{Packages: dockerPackages}, nil
+		rep.Packages = pkgs
+		return rep, nil
 	}
 
 	if err := system.AptInstall(ctx, r, "ca-certificates", "curl", "gnupg"); err != nil {
-		return DockerReport{}, aptError(err)
+		return rep, aptError(err)
 	}
-	rep := DockerReport{}
-	done := false
-	// Whatever stops the installation from here removes what Basalith wrote.
+	// Whatever stops the installation from here removes what Basalith wrote;
+	// a file that cannot be removed stays in the report and is named.
 	defer func() {
-		if !done {
-			_ = rollback(f, &rep)
+		if err == nil {
+			return
 		}
+		if left := rollback(f, &rep); left != "" {
+			rep.Notes = append(rep.Notes, left)
+			var ue *Error
+			if errors.As(err, &ue) {
+				err = &Error{Cause: ue.Cause + " " + left, Fix: ue.Fix}
+			}
+		}
+		out = rep
 	}()
 	_, kerr := f.Lstat(keyPath)
 	if kerr != nil && !errors.Is(kerr, fs.ErrNotExist) {
-		return DockerReport{}, &Error{
+		return rep, &Error{
 			Cause: "Could not read " + keyPath + ": " + kerr.Error(),
 			Fix:   "Check that file, then run sudo basalith install again.",
 		}
@@ -320,9 +444,9 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 		// Never rewritten nor removed: the user's, or another tool's.
 		if !rightKey(ctx, r) {
 			if ctx.Err() != nil {
-				return DockerReport{}, ctx.Err()
+				return rep, ctx.Err()
 			}
-			return DockerReport{}, &Error{
+			return rep, &Error{
 				Cause: keyPath + " exists and is not Docker's signing key.",
 				Fix:   "Check that file, then run sudo basalith install again.",
 			}
@@ -333,7 +457,7 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 			Fix:   "Check that download.docker.com answers (curl -I https://download.docker.com/linux/" + osID + "/gpg), then run sudo basalith install again.",
 		}
 		if _, err := r.Run(ctx, system.Cmd{Name: "install", Args: []string{"-m", "0755", "-d", "/etc/apt/keyrings"}}); err != nil {
-			return DockerReport{}, fetch
+			return rep, fetch
 		}
 		rep.WroteKey = true
 		for _, c := range []system.Cmd{
@@ -341,74 +465,79 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 			{Name: "chmod", Args: []string{"a+r", keyPath}},
 		} {
 			if _, err := r.Run(ctx, c); err != nil {
-				return DockerReport{}, fetch
+				return rep, fetch
 			}
 		}
 		if !rightKey(ctx, r) {
 			if ctx.Err() != nil {
-				return DockerReport{}, ctx.Err()
+				return rep, ctx.Err()
 			}
-			return DockerReport{}, &Error{
+			return rep, &Error{
 				Cause: "The Docker repository key does not match the published fingerprint",
 				Fix:   "Check the fingerprint at https://docs.docker.com/engine/install/; if Docker changed its key, update Basalith.",
 			}
 		}
 	}
-	res, err := r.Run(ctx, system.Cmd{Name: "dpkg", Args: []string{"--print-architecture"}})
+	res, aerr := r.Run(ctx, system.Cmd{Name: "dpkg", Args: []string{"--print-architecture"}})
 	arch := strings.TrimSpace(string(res.Stdout))
-	if err != nil || !archRE.MatchString(arch) {
-		return DockerReport{}, &Error{
+	if aerr != nil || !archRE.MatchString(arch) {
+		return rep, &Error{
 			Cause: "Could not read the system architecture (dpkg --print-architecture).",
 			Fix:   "Run \"dpkg --print-architecture\" to see the error, then run sudo basalith install again.",
 		}
 	}
-	source := "Types: deb\nURIs: https://download.docker.com/linux/" + osID + "\nSuites: " + codename +
-		"\nComponents: stable\nArchitectures: " + arch + "\nSigned-By: " + keyPath + "\n"
+
+	// How apt-get update does before Basalith adds anything: a failure
+	// after the write is Basalith's only if apt worked before, or if it
+	// names Docker's repository.
+	_, berr := aptUpdate(ctx, r)
+	if ctx.Err() != nil {
+		return rep, ctx.Err()
+	}
 	if err := f.MkdirAll(sourcesDir, 0o755, "root", "root"); err != nil {
-		return DockerReport{}, &Error{Cause: "Could not prepare " + sourcesDir + ": " + err.Error(), Fix: "Check the disk space (df -h /etc), then run sudo basalith install again."}
+		return rep, &Error{Cause: "Could not prepare " + sourcesDir + ": " + err.Error(), Fix: "Check the disk space (df -h /etc), then run sudo basalith install again."}
 	}
 	rep.WroteSource = true
-	if err := f.Write(sourcesPath, []byte(source), 0o644, "root", "root"); err != nil {
-		return DockerReport{}, &Error{Cause: "Could not write " + sourcesPath + ": " + err.Error(), Fix: "Check the disk space (df -h /etc), then run sudo basalith install again."}
+	if err := f.Write(sourcesPath, []byte(ownSource(osID, codename, arch)), 0o644, "root", "root"); err != nil {
+		return rep, &Error{Cause: "Could not write " + sourcesPath + ": " + err.Error(), Fix: "Check the disk space (df -h /etc), then run sudo basalith install again."}
 	}
 
-	// After Basalith wrote a source, apt-get update must succeed. The
-	// repository does not always publish a recent codename: that is learned
-	// here too, before installing.
-	missing, err := aptUpdate(ctx, r)
+	// The repository does not always publish a recent codename: that is
+	// learned here too, before installing.
+	missing, uerr := aptUpdate(ctx, r)
 	switch {
 	case ctx.Err() != nil:
-		return DockerReport{}, ctx.Err()
+		return rep, ctx.Err()
 	case missing:
 		// The source is abandoned: removed at once, with the key fetched for it.
-		if err := rollback(f, &rep); err != nil {
-			return DockerReport{}, err
+		if left := rollback(f, &rep); left != "" {
+			rep.Notes = append(rep.Notes, left)
+		}
+		fresh, err := newPackages(ctx, r, []string{"docker.io"})
+		if err != nil {
+			return rep, err
 		}
 		if err := installDistroDocker(ctx, r, osID, codename); err != nil {
-			return DockerReport{}, err
+			return rep, err
 		}
-		done = true
-		return DockerReport{Packages: []string{"docker.io"}}, nil
-	case err != nil:
-		if rerr := rollback(f, &rep); rerr != nil {
-			return DockerReport{}, rerr
+		rep.Packages = fresh
+		return rep, nil
+	case uerr != nil && (berr == nil || updateMentionsDocker(updateOutput(uerr))):
+		if busy(uerr) {
+			return rep, aptBusy()
 		}
-		if busy(err) {
-			return DockerReport{}, aptBusy()
-		}
-		return DockerReport{}, &Error{
+		return rep, &Error{
 			Cause: "apt-get update failed with the Docker source Basalith added: Basalith removed it, apt is as before.",
 			Fix:   "Look at the log (/var/log/basalith/install.log) to see the error, then run sudo basalith install again.",
 		}
+	case uerr != nil:
+		rep.Notes = append(rep.Notes, "apt-get update already failed before Basalith added the Docker source: Basalith goes on, apt is no more broken than before.")
 	}
-	if err := system.AptInstall(ctx, r, dockerPackages...); err != nil {
-		if rerr := rollback(f, &rep); rerr != nil {
-			return DockerReport{}, rerr
-		}
-		return DockerReport{}, aptError(err)
+	pkgs, err := installPackages(ctx, r, dockerPackages)
+	if err != nil {
+		return rep, err
 	}
-	done = true
-	rep.Packages = dockerPackages
+	rep.Packages = pkgs
 	return rep, nil
 }
 
@@ -416,8 +545,10 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 var dockerPackages = []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"}
 
 // rollback removes the source and the key Basalith wrote (rep says which),
-// and marks them removed. An error says which file is left.
-func rollback(f system.Files, rep *DockerReport) error {
+// and marks them removed. A file that cannot be removed stays marked, and the
+// returned sentence names it ("" when all are removed).
+func rollback(f system.Files, rep *DockerReport) string {
+	var left []string
 	for _, w := range []struct {
 		wrote *bool
 		path  string
@@ -426,14 +557,12 @@ func rollback(f system.Files, rep *DockerReport) error {
 			continue
 		}
 		if err := f.Remove(w.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return &Error{
-				Cause: "Could not remove " + w.path + ", which Basalith wrote: " + err.Error(),
-				Fix:   "Remove that file by hand: Basalith wrote it and nothing else uses it. Then run sudo basalith install again.",
-			}
+			left = append(left, w.path+", which Basalith wrote, could not be removed ("+err.Error()+"): remove it by hand.")
+			continue
 		}
 		*w.wrote = false
 	}
-	return nil
+	return strings.Join(left, " ")
 }
 
 func busy(err error) bool {
@@ -441,8 +570,26 @@ func busy(err error) bool {
 	return errors.As(err, &ee) && strings.Contains(strings.ToLower(ee.Stderr), "lock")
 }
 
+// updateError is the error of a failed "apt-get update", with its output.
+type updateError struct {
+	err error
+	out string // lower case
+}
+
+func (e *updateError) Error() string { return e.err.Error() }
+func (e *updateError) Unwrap() error { return e.err }
+
+// updateOutput is the output of a failed "apt-get update" (lower case).
+func updateOutput(err error) string {
+	var ue *updateError
+	if errors.As(err, &ue) {
+		return ue.out
+	}
+	return ""
+}
+
 // aptUpdate runs "apt-get update" and says whether download.docker.com has
-// no Release file; err is the update's own error.
+// no Release file; err is the update's own error, with its output.
 func aptUpdate(ctx context.Context, r system.Runner) (missing bool, err error) {
 	res, err := r.Run(ctx, aptCmd("update"))
 	out := string(res.Stdout) + "\n" + string(res.Stderr)
@@ -451,7 +598,11 @@ func aptUpdate(ctx context.Context, r system.Runner) (missing bool, err error) {
 		out += "\n" + ee.Stderr
 	}
 	out = strings.ToLower(out)
-	return strings.Contains(out, "download.docker.com") && strings.Contains(out, "does not have a release file"), err
+	missing = strings.Contains(out, "download.docker.com") && strings.Contains(out, "does not have a release file")
+	if err != nil {
+		return missing, &updateError{err: err, out: out}
+	}
+	return missing, nil
 }
 
 // installDistroDocker installs the distribution's docker.io, once the

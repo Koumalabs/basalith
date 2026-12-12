@@ -77,6 +77,9 @@ const gpgShow = "gpg --batch --no-tty --show-keys --with-colons /etc/apt/keyring
 // distroQuery asks dpkg whether the distribution's Docker packages are there.
 const distroQuery = "dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n docker.io containerd runc"
 
+// pkgQuery asks dpkg which of Docker's packages are there before installing.
+const pkgQuery = "dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n docker-ce docker-ce-cli containerd.io docker-buildx-plugin"
+
 var dockerCE = []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"}
 
 // gpgOK answers gpg with the right fingerprint; arch answers dpkg.
@@ -120,6 +123,8 @@ func TestEnsureDocker_OfficialRepo(t *testing.T) {
 		gpgShow,
 		"dpkg --print-architecture",
 		aptLock + "update",
+		aptLock + "update",
+		pkgQuery,
 		aptLock + "install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin",
 		"systemctl enable --now docker",
 		dockerVersion,
@@ -148,7 +153,8 @@ func fallbackSim(candidate string, updateStdout bool) *dockerSim {
 		switch l {
 		case aptLock + "update":
 			updates++
-			if updates == 1 {
+			// The first one runs before the source is written.
+			if updates == 2 {
 				res := system.Result{Stderr: []byte(strings.ToUpper(noRelease[:1]) + noRelease[1:])}
 				if updateStdout {
 					res = system.Result{Stdout: []byte(noRelease)}
@@ -186,6 +192,8 @@ func TestEnsureDocker_FallbackDistroPackage(t *testing.T) {
 			gpgShow,
 			"dpkg --print-architecture",
 			aptLock + "update",
+			aptLock + "update",
+			"dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n docker.io",
 			aptLock + "update",
 			"apt-cache policy docker.io",
 			aptLock + "install -y --no-install-recommends docker.io",
@@ -403,6 +411,7 @@ func TestEnsureDocker_ExistingSourceIsUsedNotDuplicated(t *testing.T) {
 			dockerVersion,
 			distroQuery,
 			aptLock + "update",
+			pkgQuery,
 			aptLock + "install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin",
 			"systemctl enable --now docker",
 			dockerVersion,
@@ -436,7 +445,7 @@ func TestEnsureDocker_ExistingSourceUpdateFails(t *testing.T) {
 	d := &dockerSim{vers: []verResp{absent}, root: root}
 	d.answer = func(l string) (system.Result, error) {
 		if l == aptLock+"update" {
-			return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: The repository is not signed."}
+			return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: The repository 'https://download.docker.com/linux/ubuntu noble InRelease' is not signed."}
 		}
 		r, _ := d.base(l)
 		return r, nil
@@ -468,6 +477,8 @@ func TestEnsureDocker_ExistingRightKeyIsReused(t *testing.T) {
 		gpgShow,
 		"dpkg --print-architecture",
 		aptLock + "update",
+		aptLock + "update",
+		pkgQuery,
 		aptLock + "install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin",
 		"systemctl enable --now docker",
 		dockerVersion,
@@ -505,9 +516,13 @@ func TestEnsureDocker_UpdateFailureRemovesWhatBasalithWrote(t *testing.T) {
 			writeFile(t, root, "/etc/apt/keyrings/docker.asc", "user key")
 		}
 		d := &dockerSim{vers: []verResp{absent}, root: root}
+		updates := 0
 		d.answer = func(l string) (system.Result, error) {
 			if l == aptLock+"update" {
-				return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: Conflicting values set for option Signed-By"}
+				// Clean before Basalith's source, failing after.
+				if updates++; updates == 2 {
+					return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: Conflicting values set for option Signed-By"}
+				}
 			}
 			r, _ := d.base(l)
 			return r, nil
@@ -616,4 +631,165 @@ func TestEnsureDocker_AlreadyPresentReportsNothingInstalled(t *testing.T) {
 	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: t.TempDir()}, "ubuntu", "noble")
 	require.NoError(t, err)
 	assert.Equal(t, units.DockerReport{Status: "Docker 27.3.1 already installed"}, rep)
+}
+
+// A dead PPA makes apt-get update fail before Basalith adds anything and
+// after: apt is no more broken than before, so the installation goes on, and
+// the log says why.
+func TestEnsureDocker_UpdateAlreadyFailingGoesOn(t *testing.T) {
+	root := t.TempDir()
+	d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: root}
+	d.answer = func(l string) (system.Result, error) {
+		if l == aptLock+"update" {
+			return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: The repository 'https://ppa.launchpadcontent.net/dead/ppa/ubuntu noble Release' does not have a Release file."}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	require.NoError(t, err)
+	assert.Equal(t, dockerCE, rep.Packages)
+	assert.True(t, rep.WroteSource)
+	assert.False(t, absentFile(t, root, "/etc/apt/sources.list.d/docker.sources"))
+	assert.Equal(t, []string{"apt-get update already failed before Basalith added the Docker source: Basalith goes on, apt is no more broken than before."}, rep.Notes)
+}
+
+// apt-get update already failed, and now fails on Docker's repository too:
+// Basalith's source is part of the problem, it is removed.
+func TestEnsureDocker_UpdateFailingOnDockerAfterFailingBeforeRollsBack(t *testing.T) {
+	root := t.TempDir()
+	d := &dockerSim{vers: []verResp{absent}, root: root}
+	updates := 0
+	d.answer = func(l string) (system.Result, error) {
+		if l == aptLock+"update" {
+			if updates++; updates == 1 {
+				return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: dead PPA"}
+			}
+			return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: dead PPA\nE: Failed to fetch https://download.docker.com/linux/ubuntu/dists/noble/InRelease"}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	_, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	var ue *units.Error
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, "apt-get update failed with the Docker source Basalith added: Basalith removed it, apt is as before.", ue.Cause)
+	assert.True(t, absentFile(t, root, "/etc/apt/sources.list.d/docker.sources"))
+	assert.True(t, absentFile(t, root, "/etc/apt/keyrings/docker.asc"))
+}
+
+// The user's Docker source is fine but another repository fails: Basalith
+// goes on with it.
+func TestEnsureDocker_ExistingSourceOtherRepoFailingGoesOn(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "/etc/apt/sources.list.d/docker.list", userDockerList)
+	d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: root}
+	d.answer = func(l string) (system.Result, error) {
+		if l == aptLock+"update" {
+			return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: dead PPA"}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	require.NoError(t, err)
+	assert.Equal(t, dockerCE, rep.Packages)
+	assert.Len(t, rep.Notes, 1)
+}
+
+// Docker installed, then it does not start: the report still says what
+// Basalith installed, so that it is recorded.
+func TestEnsureDocker_StartFailureStillReports(t *testing.T) {
+	d := &dockerSim{vers: []verResp{absent}}
+	d.answer = func(l string) (system.Result, error) {
+		if l == "systemctl enable --now docker" {
+			return system.Result{}, &system.ExitError{Code: 1}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: t.TempDir()}, "ubuntu", "noble")
+	require.Error(t, err)
+	assert.Equal(t, dockerCE, rep.Packages)
+	assert.True(t, rep.WroteSource)
+	assert.True(t, rep.WroteKey)
+}
+
+// containerd.io already installed (a Kubernetes node): it is not Basalith's.
+func TestEnsureDocker_RecordsOnlyPackagesNotThereBefore(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		root := t.TempDir()
+		if existing {
+			writeFile(t, root, "/etc/apt/sources.list.d/docker.list", userDockerList)
+		}
+		d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: root}
+		d.answer = func(l string) (system.Result, error) {
+			if l == pkgQuery {
+				return ok("containerd.io ii \ndocker-ce rc \n"), &system.ExitError{Code: 1}
+			}
+			r, _ := d.base(l)
+			return r, nil
+		}
+		rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"docker-ce", "docker-ce-cli", "docker-buildx-plugin"}, rep.Packages, "existing source: %v", existing)
+	}
+}
+
+// A disabled deb822 stanza and a deb-src line are not a Docker source.
+func TestEnsureDocker_DisabledOrSourceOnlyIsNotUsed(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "/etc/apt/sources.list.d/docker-old.sources",
+		"Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\nComponents: stable\nEnabled: no\n\n"+
+			"Types: deb-src\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\nComponents: stable\n")
+	writeFile(t, root, "/etc/apt/sources.list", "deb-src https://download.docker.com/linux/ubuntu noble stable\n")
+	d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: root}
+	d.answer = func(l string) (system.Result, error) { r, _ := d.base(l); return r, nil }
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	require.NoError(t, err)
+	assert.True(t, rep.WroteSource, "Basalith writes its own")
+}
+
+// A docker.sources exactly as Basalith writes it is a leftover of a run that
+// was stopped: it is Basalith's, rewritten and recorded.
+func TestEnsureDocker_LeftoverOwnSourceIsBasaliths(t *testing.T) {
+	root := t.TempDir()
+	own := "Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/docker.asc\n"
+	writeFile(t, root, "/etc/apt/sources.list.d/docker.sources", own)
+	d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: root}
+	d.answer = func(l string) (system.Result, error) { r, _ := d.base(l); return r, nil }
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	require.NoError(t, err)
+	assert.True(t, rep.WroteSource)
+	assert.Equal(t, own, readFile(t, root, "/etc/apt/sources.list.d/docker.sources"))
+}
+
+// A file Basalith wrote cannot be removed: the error and the report say
+// which one is left.
+func TestEnsureDocker_RollbackFailureNamesTheFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files in a read-only folder")
+	}
+	root := t.TempDir()
+	d := &dockerSim{vers: []verResp{absent}, root: root}
+	updates := 0
+	d.answer = func(l string) (system.Result, error) {
+		if l == aptLock+"update" {
+			if updates++; updates == 2 {
+				require.NoError(t, os.Chmod(root+"/etc/apt/keyrings", 0o555))
+				return system.Result{}, &system.ExitError{Code: 100, Stderr: "E: Conflicting values set for option Signed-By"}
+			}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	t.Cleanup(func() { _ = os.Chmod(root+"/etc/apt/keyrings", 0o755) })
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	var ue *units.Error
+	require.ErrorAs(t, err, &ue)
+	assert.Contains(t, ue.Cause, "/etc/apt/keyrings/docker.asc, which Basalith wrote, could not be removed")
+	assert.True(t, rep.WroteKey, "still there: recorded")
+	assert.False(t, rep.WroteSource, "removed")
+	require.Len(t, rep.Notes, 1)
+	assert.Contains(t, rep.Notes[0], "/etc/apt/keyrings/docker.asc")
 }

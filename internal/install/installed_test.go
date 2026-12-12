@@ -101,3 +101,25 @@ func TestRun_KeepsDockerRecordOnRerun(t *testing.T) {
 	require.NotNil(t, fx.state().Installed)
 	assert.Equal(t, []string{"docker.io"}, fx.state().Installed.DockerPackages)
 }
+
+// Docker installed by Basalith, then it does not start: the run fails, and
+// the rerun (Docker there by then) still knows the packages are Basalith's.
+func TestRun_DockerRecordSurvivesStartFailure(t *testing.T) {
+	fx := newFixture(t)
+	fx.fake.On("apt-get", out(""), nil)
+	fx.fake.On("install -m 0755 -d /etc/apt/keyrings", out(""), nil)
+	fx.fake.On("curl", out(""), nil)
+	fx.fake.On("chmod a+r", out(""), nil)
+	fx.fake.On("gpg", out(dockerKeyColons), nil)
+	fx.fake.On("dpkg --print-architecture", out("amd64\n"), nil)
+	fx.fake.On("systemctl enable --now docker", system.Result{}, exitErr(1, "Job failed"))
+	fx.inst.Runner = &dockerAbsentRunner{Runner: fx.fake}
+
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.Error(t, err)
+	fx.fake.On("systemctl enable --now docker", out(""), nil)
+	_, err = fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	require.NotNil(t, fx.state().Installed)
+	assert.Equal(t, []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"}, fx.state().Installed.DockerPackages)
+}

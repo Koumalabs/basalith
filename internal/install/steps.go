@@ -135,10 +135,17 @@ func StepTitles() []string {
 func stepDocker(ctx context.Context, r *run) (string, error) {
 	rel := parseOSRelease(r.i.Files)
 	rep, err := units.EnsureDocker(ctx, r.i.Runner, r.i.Files, rel["ID"], rel["VERSION_CODENAME"])
-	if err != nil {
-		return "", err
+	for _, n := range rep.Notes {
+		r.i.logf("   %s", n)
 	}
-	if err := r.recordDocker(rep); err != nil {
+	// Recorded even when the step fails: Docker installed, then not
+	// starting, is still Basalith's on the rerun.
+	if rerr := r.recordDocker(rep, err != nil); rerr != nil && err == nil {
+		return "", rerr
+	} else if rerr != nil {
+		r.i.logf("   cannot record what Basalith installed: %s", shortErr(rerr))
+	}
+	if err != nil {
 		return "", err
 	}
 	detail := rep.Status
@@ -171,14 +178,17 @@ func stepDocker(ctx context.Context, r *run) (string, error) {
 // step 1 also records "nothing" when Docker was already there; a step redone
 // (update, settings changed) does not, because Docker may have been
 // installed by an earlier version, which kept no record (nil: unknown).
-func (r *run) recordDocker(rep units.DockerReport) error {
+//
+// failed: the step failed; only what the report says Basalith installed or
+// left is recorded, never "nothing".
+func (r *run) recordDocker(rep units.DockerReport, failed bool) error {
 	if r.st == nil {
 		return nil
 	}
 	in := r.st.Installed
 	changed := false
 	if in == nil {
-		if r.redoing && len(rep.Packages) == 0 && !rep.WroteSource && !rep.WroteKey {
+		if (r.redoing || failed) && len(rep.Packages) == 0 && !rep.WroteSource && !rep.WroteKey {
 			return nil
 		}
 		in = &Installed{}
