@@ -58,9 +58,30 @@ type State struct {
 	// Steps is the number of steps the numbering of Done counts. Absent: a
 	// state from before the cache step (8 steps); Load migrates it.
 	Steps int `json:"steps,omitempty"`
+	// Installed is what Basalith put on the server, file by file and
+	// package by package, so that uninstall names only that. Nil: a state
+	// from an earlier version, unknown.
+	Installed *Installed `json:"installed,omitempty"`
 
 	files system.Files
 	path  string
+}
+
+// Installed is what Basalith installed or wrote on the server. Empty fields:
+// nothing of that kind (Docker already there, for example).
+type Installed struct {
+	// DockerPackages are the Docker packages Basalith installed (docker-ce
+	// and its companions, or the distribution's docker.io).
+	DockerPackages []string `json:"dockerPackages,omitempty"`
+	// DockerSource, DockerKey: Basalith wrote /etc/apt/sources.list.d/docker.sources,
+	// /etc/apt/keyrings/docker.asc (a source or key already there is never
+	// Basalith's).
+	DockerSource bool `json:"dockerSource,omitempty"`
+	DockerKey    bool `json:"dockerKey,omitempty"`
+	// Packages are the other packages Basalith installed.
+	Packages []string `json:"packages,omitempty"`
+	// MemoryBase is the memory, in bytes, the settings are computed from.
+	MemoryBase uint64 `json:"memoryBase,omitempty"`
 }
 
 // Load reads the state; a missing file gives an empty state.

@@ -1,0 +1,103 @@
+package install
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/basalith/basalith/internal/system"
+)
+
+// dockerAbsentRunner answers that docker does not exist until the step has
+// installed docker-ce; everything else goes to the fixture's fake.
+type dockerAbsentRunner struct {
+	system.Runner
+	mu        sync.Mutex
+	installed bool
+}
+
+func (d *dockerAbsentRunner) Run(ctx context.Context, c system.Cmd) (system.Result, error) {
+	line := strings.Join(append([]string{c.Name}, c.Args...), " ")
+	d.mu.Lock()
+	if strings.HasPrefix(line, "apt-get") && strings.Contains(line, " docker-ce ") {
+		d.installed = true
+	}
+	installed := d.installed
+	d.mu.Unlock()
+	if strings.HasPrefix(line, "docker version") && !installed {
+		_, _ = d.Runner.Run(ctx, c) // recorded by the fake
+		return system.Result{}, notFound("docker")
+	}
+	return d.Runner.Run(ctx, c)
+}
+
+const dockerKeyColons = "pub:-:4096:1:8D81803C0EBFCD88:1:::-:::scESCA::::::23::0:\nfpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:\n"
+
+// Docker installed by Basalith: its packages, its source and its key are
+// recorded in the state, so that uninstall names exactly those.
+func TestRun_RecordsDockerInstalledByBasalith(t *testing.T) {
+	fx := newFixture(t)
+	fx.fake.On("apt-get", out(""), nil)
+	fx.fake.On("install -m 0755 -d /etc/apt/keyrings", out(""), nil)
+	fx.fake.On("curl", out(""), nil)
+	fx.fake.On("chmod a+r", out(""), nil)
+	fx.fake.On("gpg", out(dockerKeyColons), nil)
+	fx.fake.On("dpkg --print-architecture", out("amd64\n"), nil)
+	fx.inst.Runner = &dockerAbsentRunner{Runner: fx.fake}
+
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	assert.Equal(t, &Installed{
+		DockerPackages: []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"},
+		DockerSource:   true,
+		DockerKey:      true,
+	}, fx.state().Installed)
+}
+
+// Docker was already there: the state says Basalith installed nothing
+// (present and empty), unlike a state from an earlier version (nil: unknown).
+func TestRun_RecordsDockerAlreadyThere(t *testing.T) {
+	fx := newFixture(t)
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	require.NotNil(t, fx.state().Installed)
+	assert.Equal(t, Installed{}, *fx.state().Installed)
+
+	raw, err := os.ReadFile(filepath.Join(fx.root, StatePath))
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, map[string]any{}, got["installed"])
+}
+
+// An update of a server installed by an earlier version does not pretend to
+// know who installed Docker: the record stays unknown.
+func TestReconcile_LeavesInstalledUnknown(t *testing.T) {
+	fx := reconcileFixture(t)
+	_, err := fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, fx.state().Installed)
+}
+
+// A record made by a first run is kept when step 1 runs again (a run that
+// stopped after Docker was installed): Docker is there by then, but it is
+// still Basalith's.
+func TestRun_KeepsDockerRecordOnRerun(t *testing.T) {
+	fx := newFixture(t)
+	fx.writeState(map[string]any{
+		"version":   1,
+		"done":      map[string]any{},
+		"installed": map[string]any{"dockerPackages": []string{"docker.io"}},
+	})
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	require.NotNil(t, fx.state().Installed)
+	assert.Equal(t, []string{"docker.io"}, fx.state().Installed.DockerPackages)
+}

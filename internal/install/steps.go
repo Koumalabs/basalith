@@ -134,10 +134,14 @@ func StepTitles() []string {
 // which the next steps need.
 func stepDocker(ctx context.Context, r *run) (string, error) {
 	rel := parseOSRelease(r.i.Files)
-	detail, err := units.EnsureDocker(ctx, r.i.Runner, r.i.Files, rel["ID"], rel["VERSION_CODENAME"])
+	rep, err := units.EnsureDocker(ctx, r.i.Runner, r.i.Files, rel["ID"], rel["VERSION_CODENAME"])
 	if err != nil {
 		return "", err
 	}
+	if err := r.recordDocker(rep); err != nil {
+		return "", err
+	}
+	detail := rep.Status
 	r.detail("system accounts and folders")
 	if _, _, _, _, _, err := units.EnsureUsers(ctx, r.i.Runner); err != nil {
 		return "", err
@@ -159,6 +163,44 @@ func stepDocker(ctx context.Context, r *run) (string, error) {
 		return "", err
 	}
 	return detail, nil
+}
+
+// recordDocker keeps in the state what EnsureDocker installed or wrote,
+// before anything else can fail: a rerun finds Docker there and must still
+// know it is Basalith's. A record is only ever added to. The first run of
+// step 1 also records "nothing" when Docker was already there; a step redone
+// (update, settings changed) does not, because Docker may have been
+// installed by an earlier version, which kept no record (nil: unknown).
+func (r *run) recordDocker(rep units.DockerReport) error {
+	if r.st == nil {
+		return nil
+	}
+	in := r.st.Installed
+	changed := false
+	if in == nil {
+		if r.redoing && len(rep.Packages) == 0 && !rep.WroteSource && !rep.WroteKey {
+			return nil
+		}
+		in = &Installed{}
+		changed = true
+	}
+	for _, p := range rep.Packages {
+		if !slices.Contains(in.DockerPackages, p) {
+			in.DockerPackages = append(in.DockerPackages, p)
+			changed = true
+		}
+	}
+	if rep.WroteSource && !in.DockerSource {
+		in.DockerSource, changed = true, true
+	}
+	if rep.WroteKey && !in.DockerKey {
+		in.DockerKey, changed = true, true
+	}
+	if !changed {
+		return nil
+	}
+	r.st.Installed = in
+	return r.st.Save()
 }
 
 // removeCachePendingDir removes the folder of the pending cache deletes, which
