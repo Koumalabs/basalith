@@ -484,3 +484,27 @@ func TestCollect_NftablesTableUnreadable(t *testing.T) {
 	_, err := ports.Collect(context.Background(), hostcheck.Host{Runner: r, Files: f}, r, f, config.DefaultSettings())
 	require.Error(t, err)
 }
+
+// Port 80 serves Let's Encrypt only: without a domain (IP mode) nothing of
+// Basalith listens on it, so the rules do not open it. With a domain it
+// stays open as before; without the certificate module it stays closed.
+func TestSpecOf_HTTPOnlyWithDomain(t *testing.T) {
+	for name, c := range map[string]struct {
+		host      string
+		certOff   bool
+		wantClose bool
+	}{
+		"domain":                {"db.example.com", false, false},
+		"IP mode":               {"203.0.113.10", false, true},
+		"IPv6 IP mode":          {"[2001:db8::1]", false, true},
+		"domain, provided cert": {"db.example.com", true, true},
+	} {
+		set := config.DefaultSettings()
+		set.PublicHost = c.host
+		if c.certOff {
+			set.Modules[modules.Certificate] = false
+		}
+		assert.Equal(t, c.wantClose, ports.SpecOf(set, []int{22}).CloseHTTP, name)
+		assert.Equal(t, c.wantClose, ports.ClosesHTTP(set), name)
+	}
+}

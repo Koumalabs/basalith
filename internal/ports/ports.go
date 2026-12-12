@@ -6,6 +6,7 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"slices"
 	"strings"
 
@@ -285,6 +286,22 @@ func sortEntries(lists ...[]Entry) {
 	}
 }
 
+// IsIPHost says whether host (BASALITH_PUBLIC_HOST) is an IP address, with
+// or without brackets, and not a domain name.
+func IsIPHost(host string) bool {
+	host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+	return net.ParseIP(host) != nil
+}
+
+// ClosesHTTP says whether the rules leave port 80 closed: Basalith needs it
+// only for Let's Encrypt, so with the certificate module and a domain. In IP
+// mode (no domain) Basalith makes the certificate itself and nothing of it
+// listens on 80. The one rule for the firewall, the Ports page, the
+// pre-check and doctor.
+func ClosesHTTP(set config.Settings) bool {
+	return !set.Modules.On(modules.Certificate) || IsIPHost(set.PublicHost)
+}
+
 // SpecOf is what Basalith opens according to basalith.conf (the source of
 // truth), with these SSH ports: the same Spec install builds.
 func SpecOf(set config.Settings, ssh []int) firewall.Spec {
@@ -292,7 +309,7 @@ func SpecOf(set config.Settings, ssh []int) firewall.Spec {
 	s := firewall.Spec{SSHPorts: ssh, PoolerPort: d.PoolerPort, Tailscale: d.Tailscale,
 		PostgresPort: d.PostgresPort, ConsolePort: d.ConsolePort,
 		ExtraPorts: d.ExtraPorts, ExtraUDPPorts: d.ExtraUDPPorts,
-		CloseHTTP: !d.Modules.On(modules.Certificate)}
+		CloseHTTP: ClosesHTTP(d)}
 	if d.Modules.On(modules.Cache) {
 		s.CachePort = d.CachePort
 	}

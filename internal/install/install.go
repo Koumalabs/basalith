@@ -36,6 +36,7 @@ import (
 	"github.com/basalith/basalith/internal/pgsetup"
 	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/poolsettings"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
 )
@@ -925,10 +926,12 @@ func canonicalIP(s string) (string, bool) {
 
 // IsIPHost says whether host (BASALITH_PUBLIC_HOST) is an IP address and not
 // a domain name.
-func IsIPHost(host string) bool {
-	_, ok := canonicalIP(host)
-	return ok
-}
+func IsIPHost(host string) bool { return ports.IsIPHost(host) }
+
+// closesHTTP says whether the firewall leaves port 80 closed: without the
+// certificate module, or without a domain (IP mode), Basalith does not
+// listen on it (ports.ClosesHTTP, the one rule).
+func closesHTTP(s config.Settings) bool { return ports.ClosesHTTP(s) }
 
 // IPMode says whether the server runs in IP mode: its host is an IP address
 // and the certificate module is on (Basalith makes the certificate). With the
@@ -1231,6 +1234,21 @@ func (r *run) prepare() (State, error) {
 		}
 		if len(kept) > 0 {
 			i.logf("   %s", KeepLine(kept))
+			r.settings = settings
+			r.in = r.in.withSettings(settings)
+		}
+		// IP mode: 80 is no longer opened for Basalith; a site already on
+		// it stays reachable.
+		k, err := i.keepHTTP(r.ctx, &settings)
+		if err != nil && r.ctx.Err() != nil {
+			return State{}, err
+		}
+		if err != nil {
+			return State{}, &StepError{Cause: "Cannot check whether a program is using port 80: " + shortErr(err) + ".",
+				Fix: "Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run again."}
+		}
+		if k != nil {
+			i.logf("   %s", KeepHTTPLine(*k))
 			r.settings = settings
 			r.in = r.in.withSettings(settings)
 		}

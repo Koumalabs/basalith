@@ -100,7 +100,8 @@ func (i *Installer) checkSettings(in Inputs) config.Settings {
 }
 
 // wantedPorts are the ports Basalith will listen on: Postgres and the pooler
-// always, the console, port 80 and the cache depending on their modules.
+// always, the console, port 80 (certificate module with a domain) and the
+// cache depending on their modules.
 func wantedPorts(s config.Settings) []hostcheck.PortUse {
 	ports := []hostcheck.PortUse{
 		{Port: s.PostgresPort, What: hostcheck.WhatPostgres, Owner: "postgres"},
@@ -109,7 +110,7 @@ func wantedPorts(s config.Settings) []hostcheck.PortUse {
 	if s.Modules.On(modules.Console) {
 		ports = append(ports, hostcheck.PortUse{Port: s.ConsolePort, What: hostcheck.WhatConsole, Owner: "basalith"})
 	}
-	if s.Modules.On(modules.Certificate) {
+	if !closesHTTP(s) {
 		ports = append(ports, hostcheck.PortUse{Port: 80, What: hostcheck.WhatLetsEncrypt})
 	}
 	if s.Modules.On(modules.Cache) {

@@ -224,11 +224,11 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 }
 
 // basalithPort says whether Basalith opens port for itself: the pooler, the
-// cache (cache module) and 80 (certificate module).
+// cache (cache module) and 80 (certificate module with a domain).
 func basalithPort(d config.Settings, port int) bool {
 	return port == d.PoolerPort ||
 		(d.Modules.On(modules.Cache) && port == d.CachePort) ||
-		(d.Modules.On(modules.Certificate) && port == 80)
+		(!closesHTTP(d) && port == 80)
 }
 
 // RefreshFirewall adds the SSH ports sshd uses now to the saved rules and

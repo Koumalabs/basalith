@@ -271,7 +271,7 @@ func (i *Installer) ufwKeepsOpen(ctx context.Context, s config.Settings, again s
 		return err
 	}
 	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts, ExtraUDPPorts: s.ExtraUDPPorts,
-		CloseHTTP: !s.Modules.On(modules.Certificate), CachePort: cachePort(s)}
+		CloseHTTP: closesHTTP(s), CachePort: cachePort(s)}
 	ports, err := firewall.UFWUncovered(ctx, i.Runner, i.Files, spec)
 	if err != nil || len(ports) == 0 {
 		return err

@@ -1209,6 +1209,15 @@ const (
 	port80Fix = "Free port 80, or disable the certificate module and provide your certificate (sudo basalith module disable certificate --cert … --key …)."
 )
 
+// needsHTTP says whether Basalith uses port 80: the certificate module with
+// a domain (Let's Encrypt). In IP mode a program on 80 is the user's, and
+// the firewall does not open it (closesHTTP).
+func (d HealthDeps) needsHTTP(set modules.Set) bool {
+	s := d.Config.Settings
+	s.Modules = set
+	return !closesHTTP(s)
+}
+
 func (d HealthDeps) checkSockets(ctx context.Context, set modules.Set) hostcheck.Result {
 	const id, title = "sockets", "Listening ports"
 	ls, err := d.listeners(ctx)
@@ -1277,7 +1286,7 @@ func (d HealthDeps) checkSockets(ctx context.Context, set modules.Set) hostcheck
 			fixes = append(fixes, p.fix)
 		}
 	}
-	if set.On(modules.Certificate) {
+	if d.needsHTTP(set) {
 		held(httpPort, func(p string) string {
 			return p + " is listening on port 80: the certificate renewal (Let's Encrypt, port 80) will fail"
 		}, port80Fix)
@@ -1400,7 +1409,7 @@ func (d HealthDeps) knownPorts(ctx context.Context, set modules.Set) map[firewal
 	if set.On(modules.Console) {
 		known[tcp(portConsole)] = true
 	}
-	if set.On(modules.Certificate) {
+	if d.needsHTTP(set) {
 		known[tcp(httpPort)] = true
 	}
 	if p := d.cachePort(set); p != 0 {
@@ -1428,7 +1437,7 @@ func (d HealthDeps) knownPorts(ctx context.Context, set modules.Set) map[firewal
 func (d HealthDeps) expectedPorts(set modules.Set) (ports []int, what map[int]string) {
 	what = map[int]string{d.Config.PoolerPort: "the pooler port"}
 	ports = []int{d.Config.PoolerPort}
-	if set.On(modules.Certificate) {
+	if d.needsHTTP(set) {
 		what[httpPort] = "port 80 (certificate renewal)"
 		ports = append(ports, httpPort)
 	}

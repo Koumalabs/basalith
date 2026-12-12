@@ -3,7 +3,10 @@ package install
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"unicode"
@@ -14,6 +17,7 @@ import (
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/ports"
+	"github.com/basalith/basalith/internal/system"
 )
 
 // Keep is a port listening on a non-loopback address that stays open when
@@ -160,7 +164,7 @@ func (i *Installer) scanPorts(ctx context.Context, s config.Settings) ([]Keep, [
 var discovery = []firewall.PortProto{{Port: 5353, Proto: "udp"}, {Port: 5355, Proto: "tcp"}, {Port: 5355, Proto: "udp"}}
 
 // knownTCP is the TCP ports Basalith opens already or holds: SSH, the
-// pooler, 80 (certificate module), the cache and the TCP list.
+// pooler, 80 (certificate module with a domain), the cache and the TCP list.
 func (i *Installer) knownTCP(ctx context.Context, s config.Settings) (map[int]bool, error) {
 	ssh, err := hostcheck.SSHPorts(ctx, i.Runner, i.Files)
 	if err != nil {
@@ -178,7 +182,7 @@ func (i *Installer) knownTCP(ctx context.Context, s config.Settings) (map[int]bo
 		applied, _ := appliedPorts(b.conf, s)
 		known = append(known, applied)
 	}
-	if s.Modules.On(modules.Certificate) {
+	if !closesHTTP(s) {
 		known = append(known, 80)
 	}
 	// Valkey: the cache module opens its port itself (0 when off).
@@ -228,6 +232,78 @@ func (i *Installer) keepOpen(ctx context.Context, s *config.Settings, closePorts
 		}
 	}
 	return kept, nil
+}
+
+// keepHTTP keeps open a site already on port 80 when the rules stop opening
+// it for Basalith: in IP mode (no domain) Basalith no longer opens 80, but a
+// version before did. If Basalith's rules open 80 now and a program other
+// than Basalith listens on it publicly, 80 is added to the kept TCP ports
+// (s.ExtraPorts) before the rules are rebuilt: never closed under a running
+// site. Nothing on 80: it simply disappears. It changes s only; the caller
+// writes it. It returns the port kept, or nil.
+//
+// The first filtering is keepOpen's: 80 is a port to keep like any other
+// there (knownTCP no longer counts it in IP mode).
+func (i *Installer) keepHTTP(ctx context.Context, s *config.Settings) (*Keep, error) {
+	if !s.Modules.On(modules.Firewall) || !s.Modules.On(modules.Certificate) ||
+		!closesHTTP(*s) || slices.Contains(s.ExtraPorts, httpPort) {
+		return nil, nil
+	}
+	opened, err := i.rulesOpenHTTP(ctx)
+	if err != nil || !opened {
+		return nil, err
+	}
+	ls, err := i.Host.Listeners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range ls {
+		// A port published by Docker goes through the forward chain: the
+		// input rules do not close it.
+		if l.Proto != "tcp" || l.Port != httpPort || l.Loopback || l.Program == "docker-proxy" || l.Program == basalithProg {
+			continue
+		}
+		s.ExtraPorts = append(slices.Clone(s.ExtraPorts), httpPort)
+		return &Keep{PortProto: firewall.PortProto{Port: httpPort, Proto: "tcp"}, Program: l.Program}, nil
+	}
+	return nil, nil
+}
+
+// KeepHTTPLine is the log line when keepHTTP keeps 80.
+func KeepHTTPLine(k Keep) string {
+	return fmt.Sprintf("Port 80 stays open: %s is listening on it (kept open; close it with sudo basalith firewall close 80/tcp).",
+		programOf(hostcheck.Exposed{Port: k.Port, Program: k.Program}))
+}
+
+// rulesOpenHTTP says whether Basalith's current rules open port 80: with
+// UFW, a "basalith" rule on 80/tcp; with nftables, the saved rules
+// (firewall.json) or, without them, the loaded table. An unreadable or
+// invalid firewall.json counts as opening it: on a doubt, 80 is kept.
+func (i *Installer) rulesOpenHTTP(ctx context.Context) (bool, error) {
+	ufw, err := i.ufwActive(ctx)
+	if err != nil {
+		return false, err
+	}
+	if ufw {
+		_, ours, err := firewall.UFWAllowed(ctx, i.Runner)
+		return slices.Contains(ours, firewall.PortProto{Port: httpPort, Proto: "tcp"}), err
+	}
+	data, err := i.Files.Read(firewall.SpecPath)
+	switch {
+	case err == nil:
+		var saved firewall.Spec
+		if json.Unmarshal(data, &saved) != nil {
+			return true, nil
+		}
+		return !saved.CloseHTTP, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return true, nil
+	}
+	res, err := i.Runner.Run(ctx, system.Cmd{Name: "nft", Args: []string{"-n", "list", "table", "inet", "basalith"}})
+	if filtering, ferr := firewall.FilteringFrom(err); ferr != nil || !filtering {
+		return false, ferr
+	}
+	return firewall.AcceptPorts(string(res.Stdout), "tcp")[httpPort], nil
 }
 
 // ufwActive says whether UFW is active (mode of the Basalith firewall).
