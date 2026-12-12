@@ -187,6 +187,8 @@ func newFixture(t *testing.T) *fixture {
 			Resources: func() (int, uint64, uint64, string, error) {
 				return 4, testRAM, 76 << 30, "amd64", nil
 			},
+			// A dedicated machine: almost all its memory is free.
+			MemAvailable: func() (uint64, error) { return testRAM - 200<<20, nil },
 		},
 		Version: "1.0.0-test",
 		Events:  fx.events,

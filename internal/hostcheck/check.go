@@ -100,6 +100,10 @@ type Host struct {
 	// Resources returns cores, total RAM, free disk under /var/lib and
 	// architecture. When it is nil, the machine is measured (gopsutil).
 	Resources func() (cores int, ramBytes, freeDiskBytes uint64, arch string, err error)
+	// MemAvailable returns the memory available to new programs
+	// (MemAvailable of /proc/meminfo). When it is nil, the machine is
+	// measured (gopsutil).
+	MemAvailable func() (uint64, error)
 }
 
 func (h Host) resolver() Resolver {

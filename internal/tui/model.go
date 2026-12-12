@@ -77,7 +77,8 @@ type config struct {
 	// addresses of this server, named in the hint.
 	detectedIP string
 	otherIPs   []string
-	// ramGo is the RAM displayed during the Postgres step ("7.8").
+	// ramGo is the memory Postgres is sized from, displayed during the
+	// Postgres step ("7.8").
 	ramGo string
 	// probe listens on the pooler port (install.PoolerProbe). local: the
 	// server is installed on a private address, a connection from the local

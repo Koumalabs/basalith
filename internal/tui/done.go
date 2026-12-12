@@ -73,6 +73,9 @@ func (m Model) viewDone() string {
 		logDir = install.LogDir
 	}
 	lines = append(lines, padTo("  "+st.bold.Render("Logs"), labelColumn)+logDir)
+	if sum.Memory != "" {
+		lines = append(lines, m.wrapStyled(sum.Memory, "  ", "  ", lipgloss.NewStyle())...)
+	}
 	if sum.CertFingerprint != "" {
 		lines = append(lines, m.wrapStyled("Certificate: self-signed, fingerprint "+sum.CertFingerprint, "  ", "  ", lipgloss.NewStyle())...)
 	}

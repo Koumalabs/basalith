@@ -917,9 +917,12 @@ func currentCert(f system.Files, domain string, now time.Time) (time.Time, bool)
 	return notAfter, true
 }
 
-// Step 4: Postgres tuned from the RAM.
+// Step 4: Postgres tuned from the memory base (memoryBase).
 func stepPostgres(ctx context.Context, r *run) (string, error) {
-	ram, err := r.i.ram()
+	if err := r.recordMemoryBase(); err != nil {
+		return "", err
+	}
+	ram, err := r.memoryBase()
 	if err != nil {
 		return "", fmt.Errorf("measuring the RAM: %w", err)
 	}
@@ -940,7 +943,44 @@ func stepPostgres(ctx context.Context, r *run) (string, error) {
 	if err := purgeStatements(ctx, r); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Postgres 18 tuned for %s GB of RAM · %s", formatGo(ram), t.Summary()), nil
+	return fmt.Sprintf("Postgres 18 tuned for %s GB of memory · %s", formatGo(ram), t.Summary()), nil
+}
+
+// recordMemoryBase measures the base at the first install (Postgres not
+// sized yet, no base recorded) and records it in the state before Postgres
+// uses it, so that it never changes afterwards (pool, updates). Measured even
+// when BASALITH_POSTGRES_MEMORY is set: removing the setting goes back to
+// this measure. A base equal to the total RAM (almost empty server) is not
+// recorded: such a server follows its RAM, as before.
+func (r *run) recordMemoryBase() error {
+	if r.st == nil || r.st.IsDone(postgresStep) || (r.st.Installed != nil && r.st.Installed.MemoryBase > 0) {
+		return nil
+	}
+	base, total, err := r.i.measureBase()
+	if err != nil {
+		if r.settings.PostgresMemory > 0 {
+			return nil
+		}
+		return fmt.Errorf("measuring the RAM: %w", err)
+	}
+	if base == total {
+		return nil
+	}
+	r.i.logf("   other programs use part of the %s GB of RAM: Postgres and the cache are sized from %s GB", formatGo(total), formatGo(base))
+	if r.st.Installed == nil {
+		r.st.Installed = &Installed{}
+	}
+	r.st.Installed.MemoryBase = base
+	return r.st.Save()
+}
+
+// memoryBase is Installer.memoryBase for this run's state and settings.
+func (r *run) memoryBase() (uint64, error) {
+	st := State{}
+	if r.st != nil {
+		st = *r.st
+	}
+	return r.i.memoryBase(st, r.settings)
 }
 
 // purgeStatements clears pg_stat_statements once, when the marker of the
@@ -1307,14 +1347,15 @@ func englishDate(t time.Time) string {
 
 // Step 9: the shared Valkey cache (cache module, off by default). Without the
 // module, nothing is asked of Docker: "module disable cache" removes Valkey.
-// Its memory is BASALITH_CACHE_MAXMEMORY, or a tenth of the RAM.
+// Its memory is BASALITH_CACHE_MAXMEMORY, or a tenth of the memory base
+// (memoryBase).
 func stepCache(ctx context.Context, r *run) (string, error) {
 	if !r.settings.Modules.On(modules.Cache) {
 		return "skipped: module off", nil
 	}
 	mem := r.settings.CacheMaxMemory
 	if mem == 0 {
-		ram, err := r.i.ram()
+		ram, err := r.memoryBase()
 		if err != nil {
 			return "", &StepError{Cause: "The RAM could not be measured to size the cache: " + shortErr(err) + ".",
 				Fix: "Write a size in bytes in " + config.KeyCacheMaxMemory + " in " + config.DefaultFile + " (for example 268435456 for 256 MiB), then run sudo basalith install again. The log: " + LogPath + "."}

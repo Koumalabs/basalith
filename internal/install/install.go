@@ -127,6 +127,10 @@ type Summary struct {
 	// is private (local network, VPN): the end says who can connect
 	// (AddressPrivateLine). Empty otherwise.
 	PrivateAddress string
+	// Memory: what Postgres and the cache take, "Postgres memory: 1.0 GB
+	// (shared buffers), cache: 410 MB" (no cache part with the module off);
+	// empty when the memory could not be measured.
+	Memory string
 }
 
 // AddressUnprovenLine is the line at the end of the installation when the IP
@@ -344,8 +348,75 @@ func (i *Installer) ram() (uint64, error) {
 	return vm.Total, nil
 }
 
-// RAMGo returns the total RAM in GB, written as in the steps ("7.8").
+// memoryFloor is the smallest base measured at a first install on a busy
+// server.
+const memoryFloor uint64 = 512 << 20
+
+// postgresStep is the number of the Postgres step: done, Postgres was sized.
+const postgresStep = 4
+
+// memAvailable returns the memory available to new programs (MemAvailable).
+func (i *Installer) memAvailable() (uint64, error) {
+	if i.Host.MemAvailable != nil {
+		return i.Host.MemAvailable()
+	}
+	vm, err := mem.VirtualMemory()
+	if err != nil {
+		return 0, err
+	}
+	return vm.Available, nil
+}
+
+// measureBase measures the base of a first install: the total RAM on an
+// almost empty server (80 % of it or more available), otherwise what is
+// available, 512 MiB at least. The free memory unreadable: the total RAM,
+// as before. total is the RAM measured.
+func (i *Installer) measureBase() (base, total uint64, err error) {
+	if total, err = i.ram(); err != nil {
+		return 0, 0, err
+	}
+	avail, err := i.memAvailable()
+	if err != nil {
+		i.logf("   free memory unreadable (%s): Postgres is sized from the total RAM", shortErr(err))
+		return total, total, nil
+	}
+	if avail >= total/10*8 {
+		return total, total, nil
+	}
+	return min(max(avail, memoryFloor), total), total, nil
+}
+
+// memoryBase returns the memory, in bytes, Postgres and the cache are sized
+// from: BASALITH_POSTGRES_MEMORY when set; otherwise the base recorded at
+// the first install; otherwise, Postgres already sized (an installation
+// that recorded none: an earlier version, or a dedicated server), the total
+// RAM as before; otherwise (first install) the measure of measureBase.
+// Read only: stepPostgres records the measure (recordMemoryBase).
+func (i *Installer) memoryBase(st State, set config.Settings) (uint64, error) {
+	if set.PostgresMemory > 0 {
+		return uint64(set.PostgresMemory), nil
+	}
+	if st.Installed != nil && st.Installed.MemoryBase > 0 {
+		return st.Installed.MemoryBase, nil
+	}
+	if st.IsDone(postgresStep) {
+		return i.ram()
+	}
+	base, _, err := i.measureBase()
+	return base, err
+}
+
+// RAMGo returns the memory Postgres is sized from, in GB, written as in the
+// steps ("7.8"): that of memoryBase when the state and basalith.conf read,
+// the total RAM otherwise.
 func (i *Installer) RAMGo() (string, error) {
+	if b, err := i.base(); err == nil {
+		if set, err := parseSettings(withLegacy(b.conf, b.st)); err == nil {
+			if base, err := i.memoryBase(b.st, set); err == nil {
+				return formatGo(base), nil
+			}
+		}
+	}
 	ram, err := i.ram()
 	if err != nil {
 		return "", err
@@ -1640,10 +1711,37 @@ func (r *run) privateAddress() string {
 	return ip.String()
 }
 
+// memoryLine is Summary.Memory.
+func (r *run) memoryLine() string {
+	base, err := r.memoryBase()
+	if err != nil {
+		return ""
+	}
+	t := pgsetup.Tune(base, r.settings.Pool.MaxConnections)
+	line := "Postgres memory: " + sizeText(uint64(t.SharedBuffersMB)<<20) + " (shared buffers)"
+	if r.settings.Modules.On(modules.Cache) {
+		c := r.settings.CacheMaxMemory
+		if c == 0 {
+			c = config.CacheMaxMemoryFor(int64(base))
+		}
+		line += ", cache: " + sizeText(uint64(c))
+	}
+	return line
+}
+
+// sizeText writes a size as "410 MB", or "1.0 GB" from 1024 MB.
+func sizeText(b uint64) string {
+	mb := uint64(math.Round(float64(b) / (1 << 20)))
+	if mb < 1024 {
+		return strconv.FormatUint(mb, 10) + " MB"
+	}
+	return formatGo(b) + " GB"
+}
+
 func (r *run) summary(ctx context.Context) Summary {
 	if !r.settings.Modules.On(modules.Console) {
 		return Summary{ConsoleOff: true, LogDir: LogDir, ProvidedCert: !r.settings.Modules.On(modules.Certificate), CertFingerprint: r.certFingerprint(),
-			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress()}
+			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress(), Memory: r.memoryLine()}
 	}
 	user := r.h.getenv("SUDO_USER")
 	if user == "" {
@@ -1678,6 +1776,7 @@ func (r *run) summary(ctx context.Context) Summary {
 		CertFingerprint: r.certFingerprint(),
 		UnprovenAddress: r.unprovenAddress(),
 		PrivateAddress:  r.privateAddress(),
+		Memory:          r.memoryLine(),
 	}
 	if r.in.UseTailscale && r.tsIP != "" {
 		sum.TailscaleURL = "http://" + net.JoinHostPort(r.tsIP, strconv.Itoa(port))

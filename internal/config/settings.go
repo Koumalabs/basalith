@@ -46,6 +46,11 @@ const (
 	KeyCacheMaxMemory  = "BASALITH_CACHE_MAXMEMORY"
 	KeyCacheMaxClients = "BASALITH_CACHE_MAXCLIENTS"
 
+	// KeyPostgresMemory: the memory Postgres and the cache are sized from
+	// ("2G", "512M" or bytes). Unset: measured at the first install (the
+	// installer). Written only when set (Put).
+	KeyPostgresMemory = "BASALITH_POSTGRES_MEMORY"
+
 	moduleKeyPrefix = "BASALITH_MODULE_"
 )
 
@@ -64,6 +69,40 @@ func CacheMaxMemoryFor(ramBytes int64) int64 {
 	return max(ramBytes/10, cacheMinMemory)
 }
 
+// postgresMinMemory is the smallest BASALITH_POSTGRES_MEMORY accepted.
+const postgresMinMemory int64 = 256 << 20
+
+// parseMemory reads "2G", "512M" (either case) or a number of bytes.
+func parseMemory(v string) (int64, bool) {
+	unit := int64(1)
+	switch {
+	case strings.HasSuffix(v, "G"), strings.HasSuffix(v, "g"):
+		unit, v = 1<<30, v[:len(v)-1]
+	case strings.HasSuffix(v, "M"), strings.HasSuffix(v, "m"):
+		unit, v = 1<<20, v[:len(v)-1]
+	}
+	if v == "" || strings.TrimLeft(v, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n > (1<<62)/unit {
+		return 0, false
+	}
+	return n * unit, true
+}
+
+// formatMemory writes b as "2G" or "512M" when it is a whole number of
+// them, in bytes otherwise: parseMemory reads it back.
+func formatMemory(b int64) string {
+	switch {
+	case b%(1<<30) == 0:
+		return strconv.FormatInt(b>>30, 10) + "G"
+	case b%(1<<20) == 0:
+		return strconv.FormatInt(b>>20, 10) + "M"
+	}
+	return strconv.FormatInt(b, 10)
+}
+
 // Settings are the settings chosen at install and reread as is
 // afterwards: basalith.conf is authoritative, never the server state.
 type Settings struct {
@@ -73,9 +112,12 @@ type Settings struct {
 	ConsolePort                       int
 	// Cache: port of the Valkey TLS listener, memory limit in bytes (0: auto,
 	// see CacheMaxMemoryFor) and maximum number of clients.
-	CachePort               int
-	CacheMaxMemory          int64
-	CacheMaxClients         int
+	CachePort       int
+	CacheMaxMemory  int64
+	CacheMaxClients int
+	// PostgresMemory: the memory, in bytes, Postgres and the cache are sized
+	// from (KeyPostgresMemory); 0: the installer's own measure.
+	PostgresMemory          int64
 	Modules                 modules.Set
 	TLSCertFile, TLSKeyFile string
 	// ExtraPorts and ExtraUDPPorts: the TCP and UDP ports the firewall
@@ -158,6 +200,14 @@ func ParseSettings(vals map[string]string) (Settings, error) {
 			add(fmt.Sprintf("%s is \"%s\": it must be a number of bytes, 67108864 (64 MiB) or more", KeyCacheMaxMemory, quote(v)))
 		} else {
 			s.CacheMaxMemory = n
+		}
+	}
+	if v := vals[KeyPostgresMemory]; v != "" {
+		n, ok := parseMemory(v)
+		if !ok || n < postgresMinMemory {
+			add(fmt.Sprintf("%s is \"%s\": it must be a size such as 2G or 512M, 256M or more", KeyPostgresMemory, quote(v)))
+		} else {
+			s.PostgresMemory = n
 		}
 	}
 	if v := vals[KeyCacheMaxClients]; v != "" {
@@ -473,7 +523,7 @@ func validHour(h string) bool {
 
 // Put writes the setting keys into vals (the derived keys and the secrets
 // are not part of it). The updates module, BASALITH_UPDATES_TIME,
-// BASALITH_UPDATES_NETWORK and the five pool keys are only written if they
+// BASALITH_UPDATES_NETWORK, the cache keys, BASALITH_POSTGRES_MEMORY and the five pool keys are only written if they
 // differ from their default value, and are removed otherwise: a version that does not know them
 // refuses an unknown key, and a rollback must be able to reread the
 // file.
@@ -505,6 +555,7 @@ func (s Settings) Put(vals map[string]string) {
 		{KeyCachePort, strconv.Itoa(s.CachePort), strconv.Itoa(d.CachePort)},
 		{KeyCacheMaxMemory, strconv.FormatInt(s.CacheMaxMemory, 10), "0"},
 		{KeyCacheMaxClients, strconv.Itoa(s.CacheMaxClients), strconv.Itoa(d.CacheMaxClients)},
+		{KeyPostgresMemory, formatMemory(s.PostgresMemory), formatMemory(0)},
 		{KeyUpdatesTime, s.UpdatesHour, d.UpdatesHour},
 		{KeyUpdatesNetwork, onOff(s.UpdatesNetwork), onOff(d.UpdatesNetwork)},
 		{KeyPoolSize, strconv.Itoa(s.Pool.PoolSize), strconv.Itoa(d.Pool.PoolSize)},

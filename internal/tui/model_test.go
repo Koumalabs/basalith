@@ -319,7 +319,7 @@ func stepEvents(upTo int) []install.Event {
 		"Docker installed",
 		"80 and 6432 open · console local only",
 		"for db.example.com (valid until Feb 8, 2027)",
-		"Postgres 18 tuned for 7.8 GB of RAM · shared_buffers = 2GB · effective_cache_size = 6GB",
+		"Postgres 18 tuned for 7.8 GB of memory · shared_buffers = 2GB · effective_cache_size = 6GB",
 		"TLS on port 6432, transaction mode + migrations access",
 		"fail2ban watches port 6432",
 		"every night around 3:00, kept 14 days",

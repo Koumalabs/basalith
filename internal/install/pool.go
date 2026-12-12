@@ -128,7 +128,7 @@ func (p *poolRun) apply(ctx context.Context) poolsettings.State {
 	}
 	var tuning pgsetup.Tuning
 	if maxChanges {
-		ram, err := i.ram()
+		ram, err := i.memoryBase(b.st, settings)
 		if err != nil {
 			return p.done(poolsettings.StateFailed, "the machine's RAM could not be measured: nothing is changed")
 		}

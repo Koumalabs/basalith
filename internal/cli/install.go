@@ -607,6 +607,9 @@ func printSummary(w io.Writer, s install.Summary) {
 		fmt.Fprintf(w, "\nAdministrator account  %s\n", account)
 	}
 	fmt.Fprintf(w, "Logs                   %s\n", s.LogDir)
+	if s.Memory != "" {
+		fmt.Fprintln(w, s.Memory)
+	}
 	if s.CertFingerprint != "" {
 		fmt.Fprintf(w, "Certificate: self-signed, fingerprint %s\n", s.CertFingerprint)
 	}
