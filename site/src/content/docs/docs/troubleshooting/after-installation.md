@@ -719,7 +719,7 @@ doctor: Console · requests folder refused: /run/basalith/domain is not a 1730 r
 
 **Why.** The folder the console drops its requests in does not have the expected type, owner or mode.
 
-**What to do.** Follow the action `doctor` gives: `ls -ld`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`, which resets the type, owner and mode of a folder of root and creates a missing one. Only a link, a file or a folder of another account is moved aside first (`sudo mv -T <path> <path>.old`, never deleted for you): `doctor` names it.
+**What to do.** Follow the action `doctor` gives: `ls -ld`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`, which resets the owner and mode of a folder of root and creates a missing one. Only a link, a file or a folder of another account is moved aside first (`sudo mv -T <path> <path>.old`, never deleted for you): `doctor` names it.
 
 #### The domain request command
 
