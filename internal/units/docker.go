@@ -327,10 +327,40 @@ func leftoverOwnSource(f system.Files, osID, codename string) bool {
 	return archRE.MatchString(c[len(pre) : len(c)-len(post)])
 }
 
-// updateMentionsDocker says whether an "apt-get update" error names Docker's
-// repository or Basalith's source.
+// updateMentionsDocker says whether an error line of "apt-get update" names
+// Docker's repository or Basalith's source. apt prints a "Hit:" or "Get:"
+// line for every repository, Docker's included: only error lines count.
 func updateMentionsDocker(out string) bool {
-	return strings.Contains(out, "download.docker.com") || strings.Contains(out, "docker.sources")
+	for _, l := range aptErrorLines(out) {
+		if strings.Contains(l, "download.docker.com") || strings.Contains(l, "docker.sources") {
+			return true
+		}
+	}
+	return false
+}
+
+// aptErrorLines returns the error lines of an "apt-get update" output (lower
+// case): "err:" lines with their indented continuation lines, "e:" lines,
+// and the "w: failed to fetch" and "w: gpg error" warnings.
+func aptErrorLines(out string) []string {
+	var lines []string
+	inErr := false
+	for _, raw := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(l, "err:"):
+			inErr = true
+		case inErr && l != "" && (strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t")):
+			// The detail of the "err:" line above.
+		case strings.HasPrefix(l, "e:"), strings.HasPrefix(l, "w: failed to fetch"), strings.HasPrefix(l, "w: gpg error"):
+			inErr = false
+		default:
+			inErr = false
+			continue
+		}
+		lines = append(lines, l)
+	}
+	return lines
 }
 
 // newPackages returns those of pkgs that dpkg does not list as installed
@@ -420,12 +450,19 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 	}
 	// Whatever stops the installation from here removes what Basalith wrote;
 	// a file that cannot be removed stays in the report and is named.
+	// rolledBack: the rollback already ran (abandoned source); left: the
+	// files it could not remove. It runs once.
+	rolledBack, left := false, ""
 	defer func() {
 		if err == nil {
 			return
 		}
-		if left := rollback(f, &rep); left != "" {
-			rep.Notes = append(rep.Notes, left)
+		if !rolledBack {
+			if left = rollback(f, &rep); left != "" {
+				rep.Notes = append(rep.Notes, left)
+			}
+		}
+		if left != "" {
 			var ue *Error
 			if errors.As(err, &ue) {
 				err = &Error{Cause: ue.Cause + " " + left, Fix: ue.Fix}
@@ -509,8 +546,10 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 	case ctx.Err() != nil:
 		return rep, ctx.Err()
 	case missing:
-		// The source is abandoned: removed at once, with the key fetched for it.
-		if left := rollback(f, &rep); left != "" {
+		// The source is abandoned: removed at once, with the key fetched for
+		// it, and only once (not again on a later error).
+		rolledBack = true
+		if left = rollback(f, &rep); left != "" {
 			rep.Notes = append(rep.Notes, left)
 		}
 		fresh, err := newPackages(ctx, r, []string{"docker.io"})
@@ -598,7 +637,13 @@ func aptUpdate(ctx context.Context, r system.Runner) (missing bool, err error) {
 		out += "\n" + ee.Stderr
 	}
 	out = strings.ToLower(out)
-	missing = strings.Contains(out, "download.docker.com") && strings.Contains(out, "does not have a release file")
+	// One error line names both: another repository without a Release file
+	// is not Docker's.
+	for _, l := range aptErrorLines(out) {
+		if strings.Contains(l, "download.docker.com") && strings.Contains(l, "does not have a release file") {
+			missing = true
+		}
+	}
 	if err != nil {
 		return missing, &updateError{err: err, out: out}
 	}

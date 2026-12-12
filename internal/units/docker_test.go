@@ -793,3 +793,89 @@ func TestEnsureDocker_RollbackFailureNamesTheFile(t *testing.T) {
 	require.Len(t, rep.Notes, 1)
 	assert.Contains(t, rep.Notes[0], "/etc/apt/keyrings/docker.asc")
 }
+
+// Real apt prints a "Hit:" or "Get:" line for every repository, Docker's
+// included: only its error lines count. A dead PPA, with Docker's repository
+// answering, never blames Docker's source.
+const deadPPAOut = "Hit:1 https://download.docker.com/linux/ubuntu noble InRelease\n" +
+	"Get:2 http://archive.ubuntu.com/ubuntu noble InRelease [256 kB]\n" +
+	"Err:3 http://ppa.launchpadcontent.net/x/y/ubuntu noble Release\n  404  Not Found [IP: 185.125.190.80 80]\n"
+
+const deadPPAErr = "E: The repository 'http://ppa.launchpadcontent.net/x/y/ubuntu noble Release' does not have a Release file.\n"
+
+func deadPPA() (system.Result, error) {
+	return system.Result{Stdout: []byte(deadPPAOut)}, &system.ExitError{Code: 100, Stderr: deadPPAErr}
+}
+
+func TestEnsureDocker_DeadPPAWithDockerHitGoesOn(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		root := t.TempDir()
+		if existing {
+			writeFile(t, root, "/etc/apt/sources.list.d/docker.list", userDockerList)
+		}
+		d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: root}
+		d.answer = func(l string) (system.Result, error) {
+			if l == aptLock+"update" {
+				return deadPPA()
+			}
+			r, _ := d.base(l)
+			return r, nil
+		}
+		rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+		require.NoError(t, err, "existing source: %v", existing)
+		assert.Equal(t, dockerCE, rep.Packages, "existing source: %v", existing)
+		assert.Equal(t, !existing, rep.WroteSource, "no fallback to docker.io, source kept")
+		assert.NotContains(t, d.lines, "apt-cache policy docker.io")
+		assert.Len(t, rep.Notes, 1)
+	}
+}
+
+// Docker's own repository fails after the write (apt already failing on a
+// dead PPA before): Basalith's source is removed.
+func TestEnsureDocker_DockerErrLineRollsBack(t *testing.T) {
+	root := t.TempDir()
+	d := &dockerSim{vers: []verResp{absent}, root: root}
+	updates := 0
+	d.answer = func(l string) (system.Result, error) {
+		if l == aptLock+"update" {
+			if updates++; updates == 1 {
+				return deadPPA()
+			}
+			return system.Result{Stdout: []byte(deadPPAOut + "Err:4 https://download.docker.com/linux/ubuntu noble InRelease\n  Could not resolve 'download.docker.com'\n")},
+				&system.ExitError{Code: 100, Stderr: deadPPAErr + "W: Failed to fetch https://download.docker.com/linux/ubuntu/dists/noble/InRelease  Could not resolve 'download.docker.com'\n"}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	_, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "noble")
+	var ue *units.Error
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, "apt-get update failed with the Docker source Basalith added: Basalith removed it, apt is as before.", ue.Cause)
+	assert.True(t, absentFile(t, root, "/etc/apt/sources.list.d/docker.sources"))
+}
+
+// The fallback stops after its own rollback could not remove a file: that
+// file is named once.
+func TestEnsureDocker_FallbackRollbackNamedOnce(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files in a read-only folder")
+	}
+	root := t.TempDir()
+	d := fallbackSim("20.10.24+dfsg1-1", false)
+	d.root = root
+	inner := d.answer
+	updates := 0
+	d.answer = func(l string) (system.Result, error) {
+		if l == aptLock+"update" {
+			if updates++; updates == 2 {
+				require.NoError(t, os.Chmod(root+"/etc/apt/keyrings", 0o555))
+			}
+		}
+		return inner(l)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root+"/etc/apt/keyrings", 0o755) })
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: root}, "ubuntu", "resolute")
+	require.Error(t, err)
+	assert.Len(t, rep.Notes, 1, "%v", rep.Notes)
+	assert.True(t, rep.WroteKey)
+}
