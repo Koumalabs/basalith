@@ -195,6 +195,7 @@ LISTEN 0 511 *:443 *:* users:(("nginx",pid=1,fd=7))
 // up to the width of the process column (taken from the plan 5 VM).
 func TestConflicts_ResumedOwnPortsOK_PaddedSS(t *testing.T) {
 	h, f := quietHost(t)
+	cgroup(t, h, 10, dockerCgroup)
 	f.On("ss -ltnpH", out("LISTEN 0      200        127.0.0.1:5432  0.0.0.0:* users:((\"postgres\",pid=10,fd=7))                    \n"+
 		"LISTEN 0      128          0.0.0.0:6432  0.0.0.0:* users:((\"pgbouncer\",pid=11,fd=6))                   \n"+
 		"LISTEN 0      4096       127.0.0.1:7400  0.0.0.0:* users:((\"basalith\",pid=12,fd=8))                    \n"), nil)
@@ -208,6 +209,7 @@ func TestConflicts_ResumedOwnPortsOK_PaddedSS(t *testing.T) {
 
 func TestConflicts_ResumedOwnPortsOK(t *testing.T) {
 	h, f := quietHost(t)
+	cgroup(t, h, 10, dockerCgroup)
 	f.On("ss -ltnpH", out(`LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:(("postgres",pid=10,fd=3))
 LISTEN 0 128 0.0.0.0:6432 0.0.0.0:* users:(("pgbouncer",pid=11,fd=3))
 LISTEN 0 128 127.0.0.1:7400 0.0.0.0:* users:(("basalith",pid=12,fd=3))
@@ -1311,5 +1313,78 @@ func TestCandidateSSHPorts_GuessIsNothing(t *testing.T) {
 	got, err := hostcheck.CandidateSSHPorts(context.Background(), f, procs(t, nil))
 	if err != nil || len(got) != 0 {
 		t.Errorf("got %v %v", got, err)
+	}
+}
+
+// Cgroups as /proc/<pid>/cgroup gives them: Basalith's Postgres runs in a
+// Docker container, an apt Postgres in its systemd unit.
+const (
+	dockerCgroup = "0::/system.slice/docker-3f2a9c0d1e.scope\n"
+	aptCgroup    = "0::/system.slice/system-postgresql.slice/postgresql@16-main.service\n"
+)
+
+// cgroup writes /proc/<pid>/cgroup under the root of h.
+func cgroup(t *testing.T, h hostcheck.Host, pid int, content string) {
+	t.Helper()
+	dir := filepath.Join(h.Files.Root, "proc", strconv.Itoa(pid))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// On resume, a process named postgres on Basalith's port is Basalith's only
+// when it runs in a container: an apt Postgres has the same name.
+func TestConflicts_ResumedAptPostgresIsNotBasalith(t *testing.T) {
+	const ss = `LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+`
+	for _, c := range []struct {
+		name, cgroup string
+		owned        bool
+	}{
+		{"apt Postgres", aptCgroup, false},
+		{"cgroup unreadable", "", false},
+		{"Basalith's container (systemd driver)", dockerCgroup, true},
+		{"Basalith's container (cgroupfs driver)", "12:memory:/docker/3f2a9c0d1e\n0::/docker/3f2a9c0d1e\n", true},
+	} {
+		h, f := quietHost(t)
+		f.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+		f.On("systemctl is-active postgresql", out("active\n"), nil)
+		f.On("ss -ltnpH", out(ss), nil)
+		if c.cgroup != "" {
+			cgroup(t, h, 10, c.cgroup)
+		}
+		r := h.Conflicts(context.Background(), ports, true)
+		if c.owned {
+			if r.Status != hostcheck.OK {
+				t.Errorf("%s: %+v", c.name, r)
+			}
+			continue
+		}
+		if r.Status != hostcheck.Failed || r.Detail != "Port 5432 is used by postgres." ||
+			!reflect.DeepEqual(r.PostgresPortTaken, &hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}) {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+}
+
+// No free port to suggest: the fix gives the option with a placeholder,
+// never port 0.
+func TestConflicts_NoFreePortToSuggest(t *testing.T) {
+	h, f := quietHost(t)
+	f.On("ss -ltnpH", out(`LISTEN 0 244 127.0.0.1:65535 0.0.0.0:* users:(("postgres",pid=10,fd=3))
+`), nil)
+	own := []hostcheck.PortUse{{Port: 65535, What: hostcheck.WhatPostgres, Owner: "postgres"}}
+	r := h.Conflicts(context.Background(), own, false)
+	if r.PostgresPortTaken == nil || r.PostgresPortTaken.Free != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r.Fix != "Choose another port: sudo basalith install --postgres-port <port>" {
+		t.Errorf("fix = %q", r.Fix)
+	}
+	if q := hostcheck.PostgresPortQuestion(*r.PostgresPortTaken); q != "Port 65535 is used by postgres. Postgres port for Basalith:" {
+		t.Errorf("question = %q", q)
 	}
 }

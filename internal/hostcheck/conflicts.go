@@ -55,12 +55,18 @@ func PostgresPortCause(t TakenPort) string {
 
 // PostgresPortFix is the action of a refusal on a taken Postgres port.
 func PostgresPortFix(free int) string {
+	if free == 0 {
+		return "Choose another port: sudo basalith install --postgres-port <port>"
+	}
 	return fmt.Sprintf("Choose another port: sudo basalith install --postgres-port %d", free)
 }
 
 // PostgresPortQuestion is the question asked when the Postgres port is
 // taken; an empty answer takes the suggested port.
 func PostgresPortQuestion(t TakenPort) string {
+	if t.Free == 0 {
+		return fmt.Sprintf("Port %d is used by %s. Postgres port for Basalith:", t.Port, t.Program)
+	}
 	return fmt.Sprintf("Port %d is used by %s. Postgres port for Basalith [%d]:", t.Port, t.Program, t.Free)
 }
 
@@ -138,7 +144,8 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		if use.What == WhatPostgres && !collidesWithLoopback(s.addr) {
 			continue
 		}
-		if resumed && use.Owner != "" && ownedBy(s.procs, use.Owner) {
+		if resumed && use.Owner != "" && ownedBy(s.procs, use.Owner) &&
+			(use.What != WhatPostgres || h.inContainers(s.procs)) {
 			continue
 		}
 		foreign[s.port] = s
@@ -217,6 +224,26 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 	}
 	return ok(id, title, "no Postgres, no service on "+strings.Join(strs, ", "))
 }
+
+// inContainers says whether every process runs in a Docker container
+// (/proc/<pid>/cgroup): Basalith's Postgres does, an apt Postgres, with the
+// same process name, runs in its systemd unit. Unreadable: no.
+func (h Host) inContainers(procs []proc) bool {
+	if len(procs) == 0 {
+		return false
+	}
+	for _, p := range procs {
+		b, err := h.Files.Read("/proc/" + strconv.Itoa(p.pid) + "/cgroup")
+		if err != nil || !dockerCgroup.Match(b) {
+			return false
+		}
+	}
+	return true
+}
+
+// dockerCgroup matches the cgroup of a Docker container: "docker-<id>.scope"
+// (systemd driver) or "/docker/<id>" (cgroupfs driver).
+var dockerCgroup = regexp.MustCompile(`(?m)(/docker-[0-9a-f]+\.scope|/docker/[0-9a-f]+)\s*$`)
 
 // ownedBy says whether the socket is held only by the process named owner. Without a
 // known process (doubtful line), it belongs to nobody.

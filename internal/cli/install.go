@@ -28,6 +28,8 @@ import (
 // (*install.Installer satisfies it).
 type InstallService interface {
 	Checks(ctx context.Context, in install.Inputs) []hostcheck.Result
+	// Recheck runs again only the checks of prev that did not succeed.
+	Recheck(ctx context.Context, in install.Inputs, prev []hostcheck.Result) []hostcheck.Result
 	Run(ctx context.Context, in install.Inputs) (install.Summary, error)
 	// Saved returns the choices read from basalith.conf and the number of steps
 	// done.
@@ -354,8 +356,8 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 
 	fmt.Fprintln(out, "Checks")
 	results := svc.Checks(ctx, in)
-	// The Postgres port is taken: another port is asked, then the checks
-	// run again. --yes, or no answer: the refusal says the option to add;
+	// The Postgres port is taken: another port is asked, then the failed
+	// checks run again (not the DNS or Let's Encrypt tests that passed). --yes, or no answer: the refusal says the option to add;
 	// nothing is chosen alone.
 	for taken := install.PostgresPortTaken(results); taken != nil && !fl.yes && ctx.Err() == nil; taken = install.PostgresPortTaken(results) {
 		port, ok := askPostgresPort(out, answers, svc, in, *taken)
@@ -363,7 +365,7 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 			break
 		}
 		in.PostgresPort = port
-		results = svc.Checks(ctx, in)
+		results = svc.Recheck(ctx, in, results)
 	}
 	if ctx.Err() != nil {
 		finish()

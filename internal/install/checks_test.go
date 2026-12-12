@@ -143,6 +143,7 @@ func TestChecks_Port80Explained(t *testing.T) {
 func TestChecks_ResumedOwnPortsOK(t *testing.T) {
 	fx := newFixture(t)
 	fx.markDone(1, 2, 3, 4, 5)
+	procCgroup(t, fx.root, 10, "0::/system.slice/docker-3f2a9c0d1e.scope\n")
 	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"+
 		"LISTEN 0 244 0.0.0.0:6432 0.0.0.0:* users:((\"pgbouncer\",pid=11,fd=3))\n"), nil)
 	res := fx.inst.Checks(context.Background(), fx.inputs())
@@ -589,4 +590,49 @@ func TestChecks_IPWithCertificateOffUsesProvidedCert(t *testing.T) {
 	res := fx.inst.Checks(context.Background(), in)
 	assert.Equal(t, "address", res[3].ID)
 	assert.Equal(t, "provided-cert", res[4].ID)
+}
+
+// procCgroup writes /proc/<pid>/cgroup under root.
+func procCgroup(t *testing.T, root string, pid int, content string) {
+	t.Helper()
+	dir := filepath.Join(root, "proc", strconv.Itoa(pid))
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cgroup"), []byte(content), 0o644))
+}
+
+// Resumed install, an apt Postgres started on Basalith's port: same process
+// name as Basalith's own, but not in a container, so the port is taken.
+func TestChecks_ResumedAptPostgresOnBasalithPort(t *testing.T) {
+	fx := newFixture(t)
+	fx.markDone(1, 2, 3)
+	fx.fake.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	fx.fake.On("systemctl is-active postgresql", out("active\n"), nil)
+	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"), nil)
+	procCgroup(t, fx.root, 10, "0::/system.slice/system-postgresql.slice/postgresql@16-main.service\n")
+	res := fx.inst.Checks(context.Background(), fx.inputs())
+	assert.Equal(t, hostcheck.Failed, res[1].Status, res[1].Detail)
+	assert.Equal(t, "Port 5432 is used by postgres.", res[1].Detail)
+	assert.Equal(t, &hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}, res[1].PostgresPortTaken)
+
+	// Basalith's own Postgres, in its container: not taken.
+	procCgroup(t, fx.root, 10, "0::/system.slice/docker-3f2a9c0d1e.scope\n")
+	res = fx.inst.Checks(context.Background(), fx.inputs())
+	assert.NotEqual(t, hostcheck.Failed, res[1].Status, res[1].Detail)
+	assert.Nil(t, res[1].PostgresPortTaken)
+}
+
+func TestParsePostgresPort(t *testing.T) {
+	n, err := ParsePostgresPort("", 5433)
+	assert.NoError(t, err)
+	assert.Equal(t, 5433, n)
+	n, err = ParsePostgresPort(" 6000 ", 5433)
+	assert.NoError(t, err)
+	assert.Equal(t, 6000, n)
+	for _, a := range []string{"abc", "0", "65536", "-1"} {
+		_, err = ParsePostgresPort(a, 5433)
+		assert.EqualError(t, err, MsgPortNumber, a)
+	}
+	// No free port was found: an empty answer is not port 0.
+	_, err = ParsePostgresPort("", 0)
+	assert.EqualError(t, err, MsgPortNumber)
 }

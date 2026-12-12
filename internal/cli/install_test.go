@@ -49,6 +49,21 @@ type fakeInstall struct {
 	checksFor func(install.Inputs) []hostcheck.Result
 	// previewCheck, if given, refuses some choices in Preview.
 	previewCheck func(install.Inputs) error
+	// checkCalls and recheckCalls count the runs; gotRecheckPrev is the
+	// last prev given to Recheck.
+	checkCalls, recheckCalls int
+	gotRecheckPrev           []hostcheck.Result
+}
+
+// Recheck plays Installer.Recheck: the results for these choices.
+func (f *fakeInstall) Recheck(_ context.Context, in install.Inputs, prev []hostcheck.Result) []hostcheck.Result {
+	f.recheckCalls++
+	f.gotRecheckPrev = prev
+	f.gotChk = &in
+	if f.checksFor != nil {
+		return f.checksFor(in)
+	}
+	return f.checks
 }
 
 func (f *fakeInstall) Reserved(context.Context, install.Inputs) ([]install.Reserved, error) {
@@ -61,6 +76,7 @@ func (f *fakeInstall) KeepCandidates(_ context.Context, in install.Inputs) ([]in
 }
 
 func (f *fakeInstall) Checks(_ context.Context, in install.Inputs) []hostcheck.Result {
+	f.checkCalls++
 	f.gotChk = &in
 	if f.checksFor != nil {
 		return f.checksFor(in)
@@ -756,6 +772,10 @@ func TestInstallCommand_PostgresPortTaken(t *testing.T) {
 		assert.Equal(t, 5433, f.gotRun.PostgresPort)
 		assert.Contains(t, r.out, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.")
 		assert.NotContains(t, r.out, "✗")
+		// Only the failed checks run again (no new DNS or Let's Encrypt test).
+		assert.Equal(t, 1, f.checkCalls)
+		assert.Equal(t, 1, f.recheckCalls)
+		assert.Equal(t, portChecks(install.Inputs{}), f.gotRecheckPrev)
 	})
 
 	t.Run("a typed port, after a wrong answer", func(t *testing.T) {
