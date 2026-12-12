@@ -3,12 +3,14 @@ package install
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/acme"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
@@ -181,4 +183,89 @@ func TestHealth_IPModePort80NotBasalith(t *testing.T) {
 	r = fx.d.checkSockets(context.Background(), set)
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.Contains(t, r.Fix, "Free port 80")
+}
+
+// Review fix 1: the binary is updated but no update ran yet (firewall.json
+// still opens 80), nginx on 80: "firewall open 8080" rebuilds the rules
+// from basalith.conf and keeps 80, never closes it under the site.
+func TestSetFirewallPort_IPModeKeepsSiteOn80(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedIP()
+	fx.savedOpenHTTP()
+	fx.fake.On("ss -ltnupH", out(nginxOn80), nil)
+	require.NoError(t, fx.setPort("8080", true))
+	assert.Equal(t, "80,8080", fx.conf()[config.KeyExtraPorts])
+	assert.Contains(t, fx.read(firewall.NftPath), "tcp dport { 80, 6432, 8080 } accept")
+	assert.Contains(t, fx.log.String(), "Port 80 stays open: nginx is listening on it")
+	fx.digestInLine()
+}
+
+// In the same state, "firewall close 80/tcp" closes it: the loaded rules
+// open it, so it is not "not open", and it is not kept.
+func TestSetFirewallPort_IPModeClose80(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedIP()
+	fx.savedOpenHTTP()
+	fx.fake.On("ss -ltnupH", out(nginxOn80), nil)
+	require.NoError(t, fx.setPort("80/tcp", false))
+	assert.Empty(t, fx.conf()[config.KeyExtraPorts])
+	assert.NotContains(t, fx.read(firewall.NftPath), " 80")
+	assert.True(t, fx.savedFirewall().CloseHTTP)
+
+	// Now closed: a second close says so.
+	assert.ErrorIs(t, fx.setPort("80/tcp", false), ErrPortNotOpen)
+}
+
+// Review fix 2: install --close 80/tcp is honoured, 80 is not kept.
+func TestRun_IPModeClosePorts80NotKept(t *testing.T) {
+	fx := newFixture(t)
+	fx.installedIP()
+	fx.savedOpenHTTP()
+	fx.fake.On("ss -ltnupH", out(nginxOn80), nil)
+	in := fx.ipInputs()
+	// A changed setting: the firewall step is replayed.
+	in.ExtraPorts = []int{8443}
+	in.ClosePorts = []firewall.PortProto{{Port: 80, Proto: "tcp"}}
+	_, err := fx.inst.Run(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "8443", fx.conf()[config.KeyExtraPorts])
+	assert.Contains(t, fx.read(firewall.NftPath), "tcp dport { 6432, 8443 } accept")
+
+	// Without --close, the same run keeps it.
+	in.ClosePorts = nil
+	in.ExtraPorts = []int{8444}
+	fx.savedOpenHTTP()
+	_, err = fx.inst.Run(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "80,8444", fx.conf()[config.KeyExtraPorts])
+}
+
+// Review fix 3: switching from IP mode to a domain ("domain set") opens
+// 80 again in the rules, before Let's Encrypt tests it.
+func TestAddDomain_ReopensHTTP(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	require.NotContains(t, fx.read(firewall.NftPath), " 80")
+	fx.inst.hooks.reachable = func(context.Context, acme.Options, string) error {
+		assert.Contains(t, fx.read(firewall.NftPath), "tcp dport { 80, 6432 } accept", "80 open for the test")
+		return nil
+	}
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, fx.read(firewall.NftPath), "tcp dport { 80, 6432 } accept")
+	assert.False(t, fx.savedFirewall().CloseHTTP)
+	assert.Empty(t, fx.conf()[config.KeyExtraPorts])
+}
+
+// The switch fails: the rules go back to IP mode, 80 closed.
+func TestAddDomain_FailureClosesHTTPAgain(t *testing.T) {
+	fx := newFixture(t)
+	fx.ipServer()
+	fx.inst.hooks.reachable = func(context.Context, acme.Options, string) error {
+		return errors.New("urn:ietf:params:acme:error:connection: timeout during connect")
+	}
+	_, err := fx.inst.AddDomain(context.Background(), testDomain, DomainOptions{})
+	require.Error(t, err)
+	assert.NotContains(t, fx.read(firewall.NftPath), " 80")
+	assert.True(t, fx.savedFirewall().CloseHTTP)
 }

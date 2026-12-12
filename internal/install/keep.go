@@ -239,14 +239,15 @@ func (i *Installer) keepOpen(ctx context.Context, s *config.Settings, closePorts
 // version before did. If Basalith's rules open 80 now and a program other
 // than Basalith listens on it publicly, 80 is added to the kept TCP ports
 // (s.ExtraPorts) before the rules are rebuilt: never closed under a running
-// site. Nothing on 80: it simply disappears. It changes s only; the caller
-// writes it. It returns the port kept, or nil.
+// site. Nothing on 80, or 80/tcp in closePorts (the user closes it): it
+// simply disappears. It changes s only; the caller writes it. It returns
+// the port kept, or nil.
 //
 // The first filtering is keepOpen's: 80 is a port to keep like any other
 // there (knownTCP no longer counts it in IP mode).
-func (i *Installer) keepHTTP(ctx context.Context, s *config.Settings) (*Keep, error) {
+func (i *Installer) keepHTTP(ctx context.Context, s *config.Settings, closePorts []firewall.PortProto) (*Keep, error) {
 	if !s.Modules.On(modules.Firewall) || !s.Modules.On(modules.Certificate) ||
-		!closesHTTP(*s) || slices.Contains(s.ExtraPorts, httpPort) {
+		!closesHTTP(*s) || slices.Contains(s.ExtraPorts, httpPort) || slices.Contains(closePorts, http80) {
 		return nil, nil
 	}
 	opened, err := i.rulesOpenHTTP(ctx)
@@ -264,10 +265,14 @@ func (i *Installer) keepHTTP(ctx context.Context, s *config.Settings) (*Keep, er
 			continue
 		}
 		s.ExtraPorts = append(slices.Clone(s.ExtraPorts), httpPort)
+		slices.Sort(s.ExtraPorts)
 		return &Keep{PortProto: firewall.PortProto{Port: httpPort, Proto: "tcp"}, Program: l.Program}, nil
 	}
 	return nil, nil
 }
+
+// http80 is port 80 in TCP.
+var http80 = firewall.PortProto{Port: httpPort, Proto: "tcp"}
 
 // KeepHTTPLine is the log line when keepHTTP keeps 80.
 func KeepHTTPLine(k Keep) string {

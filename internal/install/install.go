@@ -1239,7 +1239,7 @@ func (r *run) prepare() (State, error) {
 		}
 		// IP mode: 80 is no longer opened for Basalith; a site already on
 		// it stays reachable.
-		k, err := i.keepHTTP(r.ctx, &settings)
+		k, err := i.keepHTTP(r.ctx, &settings, r.in.ClosePorts)
 		if err != nil && r.ctx.Err() != nil {
 			return State{}, err
 		}

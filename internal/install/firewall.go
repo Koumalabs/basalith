@@ -137,7 +137,15 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 			changed = true
 		}
 	} else {
-		if !listed && !inSaved && !slices.Contains(ufwOurs, p) {
+		// IP mode: 80 is no longer Basalith's, but rules loaded by a
+		// version before may still open it: closing it reloads them.
+		httpLoaded := false
+		if p == http80 && closesHTTP(d) && mode != "ufw" {
+			if httpLoaded, err = i.rulesOpenHTTP(ctx); err != nil {
+				return err
+			}
+		}
+		if !listed && !inSaved && !httpLoaded && !slices.Contains(ufwOurs, p) {
 			return ErrPortNotOpen
 		}
 		*list = slices.DeleteFunc(slices.Clone(*list), func(n int) bool { return n == p.Port })
@@ -164,6 +172,20 @@ func (i *Installer) SetFirewallPort(ctx context.Context, p firewall.PortProto, o
 	}
 	cmd := "sudo basalith firewall " + verb + " " + p.String()
 	i.logf("%s", cmd)
+	// IP mode: rules loaded by a version before may open 80 for a site
+	// already running on it (the update did not run yet): it is kept, unless
+	// this command closes it.
+	var closing []firewall.PortProto
+	if !open {
+		closing = []firewall.PortProto{p}
+	}
+	if k, err := i.keepHTTP(ctx, &next, closing); err != nil {
+		return &StepError{Cause: "Cannot check whether a program is using port 80: " + shortErr(err) + ".",
+			Fix: "Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run " + cmd + " again."}
+	} else if k != nil {
+		i.logf("   %s", KeepHTTPLine(*k))
+		changed = true
+	}
 	ssh := append(slices.Clone(sshNow), saved...)
 	slices.Sort(ssh)
 	spec := ports.SpecOf(next, slices.Compact(ssh))
