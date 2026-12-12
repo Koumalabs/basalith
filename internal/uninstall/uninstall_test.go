@@ -1365,6 +1365,7 @@ const (
 // data.
 func TestUninstall_LeftOnThisServer_Recorded(t *testing.T) {
 	m := full(t)
+	m.dpkg = map[string]bool{"fail2ban": true, "python3-systemd": true, "nftables": true}
 	m.put(dockerSource, "Types: deb\n")
 	m.put(dockerKey, "key")
 	m.put("/var/lib/basalith/install-state.json", `{"version":1,"inputs":{"domain":"`+domain+`"},"done":{},`+
@@ -1380,7 +1381,26 @@ func TestUninstall_LeftOnThisServer_Recorded(t *testing.T) {
 	assert.True(t, m.exists(dockerSource), "never removed while Docker stays")
 	assert.True(t, m.exists(dockerKey))
 	assert.NotContains(t, strings.Join(leftList(t, out), "\n"), "nftables", "already there before Basalith: not Basalith's")
-	assert.Equal(t, -1, m.has("dpkg-query"), "the record is enough")
+}
+
+// A recorded package the user has removed since is not offered for removal
+// again; a recorded package still there is.
+func TestUninstall_LeftOnThisServer_RecordedSinceRemoved(t *testing.T) {
+	m := full(t)
+	m.dpkg = map[string]bool{"python3-systemd": true}
+	m.put("/var/lib/basalith/install-state.json", `{"version":1,"inputs":{"domain":"`+domain+`"},"done":{},`+
+		`"installed":{"dockerChecked":true,"packages":["fail2ban","python3-systemd"],"packagesChecked":true}}`)
+	out, err := run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.Contains(t, leftList(t, out), "python3-systemd: installed by Basalith. To remove: sudo apt-get purge python3-systemd")
+	assert.NotContains(t, out, "purge fail2ban")
+
+	m = full(t)
+	m.put("/var/lib/basalith/install-state.json", `{"version":1,"inputs":{"domain":"`+domain+`"},"done":{},`+
+		`"installed":{"dockerChecked":true,"packages":["fail2ban"],"packagesChecked":true}}`)
+	out, err = run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.Equal(t, []string{"Docker was already there before Basalith: left as is."}, leftList(t, out))
 }
 
 // State from an earlier version: the packages are named without any

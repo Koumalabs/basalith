@@ -22,9 +22,9 @@ func newLogsCommand(deps Deps) *cobra.Command {
 			if deps.TrimLogs == nil {
 				return errors.New("log cleanup is not available")
 			}
-			names, err := deps.TrimLogs(cmd.Context())
-			for _, n := range names {
-				fmt.Fprintf(cmd.OutOrStdout(), "Log emptied: %s\n", n)
+			lines, err := deps.TrimLogs(cmd.Context())
+			for _, l := range lines {
+				fmt.Fprintln(cmd.OutOrStdout(), l)
 			}
 			if err != nil {
 				return &ExitError{Code: 1, Msg: "Error: " + err.Error()}

@@ -85,8 +85,8 @@ type Deps struct {
 	// root: see ModuleViewFrom. stale: basalith.conf is newer than
 	// modules.json.
 	ModuleView func() (view modules.View, stale bool, err error)
-	// TrimLogs empties the Postgres logs that are too big (basalith logs trim) and
-	// returns the names it emptied.
+	// TrimLogs caps the logs that are too big (basalith logs trim) and
+	// returns one line per log it emptied or shortened.
 	TrimLogs func(ctx context.Context) ([]string, error)
 	// Alerts prepares "basalith alerts" (channels, test, timer
 	// check); AlertsChannels is its channels part.

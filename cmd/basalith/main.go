@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -68,13 +69,18 @@ func trimLogs(ctx context.Context) ([]string, error) {
 	return trimLogsIn(ctx, system.NewExecRunner(io.Discard), system.Files{}, time.Now())
 }
 
+// trimLogsIn returns one line per log emptied or shortened.
 func trimLogsIn(ctx context.Context, r system.Runner, f system.Files, now time.Time) ([]string, error) {
 	names, err := status.Trim(ctx, r, f, pgsetup.HostLogDir, status.MaxLogFileBytes, now)
+	var lines []string
+	for _, n := range names {
+		lines = append(lines, "Log emptied: "+n)
+	}
 	dropped, perr := status.TrimPoolerLog(f, units.PoolerLogPath, status.MaxPoolerLogBytes)
 	if dropped > 0 {
-		names = append(names, filepath.Base(units.PoolerLogPath))
+		lines = append(lines, fmt.Sprintf("Log shortened: %s (kept the last %d MiB)", filepath.Base(units.PoolerLogPath), status.MaxPoolerLogBytes>>20))
 	}
-	return names, errors.Join(err, perr)
+	return lines, errors.Join(err, perr)
 }
 
 // openProjects creates the engine on demand, when a `project` command runs.

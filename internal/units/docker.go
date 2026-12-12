@@ -45,11 +45,14 @@ var (
 // are lines for the install log. On an error, the report still says what
 // Basalith installed or left, so that it is recorded.
 type DockerReport struct {
-	Status      string
-	Packages    []string
-	WroteSource bool
-	WroteKey    bool
-	Notes       []string
+	Status   string
+	Packages []string
+	// PackagesUnknown: dpkg could not tell what was there before the
+	// install; Packages is then empty and claims nothing.
+	PackagesUnknown bool
+	WroteSource     bool
+	WroteKey        bool
+	Notes           []string
 }
 
 // EnsureDocker is step 1. Docker 24 or later already present: nothing is
@@ -370,41 +373,33 @@ func aptErrorLines(out string) []string {
 	return lines
 }
 
-// newPackages returns those of pkgs that dpkg does not list as installed
-// ("ii"): only those are Basalith's once installed. dpkg-query exits 1 when
-// one is unknown, and prints the others: its output is read whatever the
-// exit code.
-func newPackages(ctx context.Context, r system.Runner, pkgs []string) ([]string, error) {
-	res, err := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f=${Package} ${db:Status-Abbrev}\n"}, pkgs...)})
-	if err != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+// newPackages returns those of pkgs that dpkg lists as absent
+// (system.Packages.Absent): only those are Basalith's once installed. known
+// is false when dpkg could not tell: nothing is then claimed.
+func newPackages(ctx context.Context, r system.Runner, pkgs []string) (fresh []string, known bool, err error) {
+	before, err := system.QueryPackages(ctx, r, pkgs)
+	if err != nil {
+		return nil, false, err
 	}
-	there := map[string]bool{}
-	for _, l := range strings.Split(string(res.Stdout), "\n") {
-		if fields := strings.Fields(l); len(fields) >= 2 && fields[1] == "ii" {
-			there[fields[0]] = true
-		}
-	}
-	var out []string
 	for _, p := range pkgs {
-		if !there[p] {
-			out = append(out, p)
+		if before.Absent(p) {
+			fresh = append(fresh, p)
 		}
 	}
-	return out, nil
+	return fresh, before.Known, nil
 }
 
 // installPackages installs Docker's packages and returns those Basalith
 // installed (not there before).
-func installPackages(ctx context.Context, r system.Runner, pkgs []string) ([]string, error) {
-	fresh, err := newPackages(ctx, r, pkgs)
+func installPackages(ctx context.Context, r system.Runner, pkgs []string) ([]string, bool, error) {
+	fresh, known, err := newPackages(ctx, r, pkgs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := system.AptInstall(ctx, r, pkgs...); err != nil {
-		return nil, aptError(err)
+		return nil, false, aptError(err)
 	}
-	return fresh, nil
+	return fresh, known, nil
 }
 
 // installDocker installs Docker from its repository. A source that the server
@@ -444,11 +439,11 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 			}
 			rep.Notes = append(rep.Notes, "apt-get update fails, but not on Docker's repository ("+src+"): Basalith goes on.")
 		}
-		pkgs, err := installPackages(ctx, r, dockerPackages)
+		pkgs, known, err := installPackages(ctx, r, dockerPackages)
 		if err != nil {
 			return rep, err
 		}
-		rep.Packages = pkgs
+		rep.Packages, rep.PackagesUnknown = pkgs, !known
 		return rep, nil
 	}
 
@@ -559,14 +554,14 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 		if left = rollback(f, &rep); left != "" {
 			rep.Notes = append(rep.Notes, left)
 		}
-		fresh, err := newPackages(ctx, r, []string{"docker.io"})
+		fresh, known, err := newPackages(ctx, r, []string{"docker.io"})
 		if err != nil {
 			return rep, err
 		}
 		if err := installDistroDocker(ctx, r, osID, codename); err != nil {
 			return rep, err
 		}
-		rep.Packages = fresh
+		rep.Packages, rep.PackagesUnknown = fresh, !known
 		return rep, nil
 	case uerr != nil && (berr == nil || updateMentionsDocker(updateOutput(uerr))):
 		if busy(uerr) {
@@ -579,11 +574,11 @@ func installDocker(ctx context.Context, r system.Runner, f system.Files, osID, c
 	case uerr != nil:
 		rep.Notes = append(rep.Notes, "apt-get update already failed before Basalith added the Docker source: Basalith goes on, apt is no more broken than before.")
 	}
-	pkgs, err := installPackages(ctx, r, dockerPackages)
+	pkgs, known, err := installPackages(ctx, r, dockerPackages)
 	if err != nil {
 		return rep, err
 	}
-	rep.Packages = pkgs
+	rep.Packages, rep.PackagesUnknown = pkgs, !known
 	return rep, nil
 }
 

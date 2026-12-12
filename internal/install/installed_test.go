@@ -165,3 +165,25 @@ func TestReconcile_RecordsOnlyWhatItInstalls(t *testing.T) {
 	assert.Equal(t, []string{"nftables"}, fx.state().Installed.Packages)
 	assert.False(t, fx.state().Installed.PackagesChecked, "fail2ban may come from the earlier version")
 }
+
+// dpkg-query cannot tell what was there: Docker is installed all the same,
+// but the record stays unknown (never "Basalith installed nothing", never
+// "Basalith installed everything").
+func TestRun_DockerUnknownWhenDpkgFails(t *testing.T) {
+	fx := newFixture(t)
+	fx.fake.On("apt-get", out(""), nil)
+	fx.fake.On("install -m 0755 -d /etc/apt/keyrings", out(""), nil)
+	fx.fake.On("curl", out(""), nil)
+	fx.fake.On("chmod a+r", out(""), nil)
+	fx.fake.On("gpg", out(dockerKeyColons), nil)
+	fx.fake.On("dpkg --print-architecture", out("amd64\n"), nil)
+	fx.fake.On("dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n docker-ce", system.Result{}, exitErr(2, "dpkg: error: database broken"))
+	fx.inst.Runner = &dockerAbsentRunner{Runner: fx.fake}
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	in := fx.state().Installed
+	require.NotNil(t, in, "the source and key Basalith wrote are recorded")
+	assert.False(t, in.DockerChecked)
+	assert.Empty(t, in.DockerPackages)
+	assert.True(t, in.DockerSource)
+}

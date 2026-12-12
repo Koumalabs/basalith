@@ -185,6 +185,7 @@ func TestEnsure_ReturnsOnlyThePackagesItInstalled(t *testing.T) {
 		{"none there", "", []string{"fail2ban", "python3-systemd", "nftables"}},
 		{"nftables there", "nftables ii \n", []string{"fail2ban", "python3-systemd"}},
 		{"fail2ban removed, config left", "fail2ban rc \nnftables ii \n", []string{"fail2ban", "python3-systemd"}},
+		{"fail2ban held by the user", "fail2ban hi \nnftables un \n", []string{"python3-systemd", "nftables"}},
 		{"all there", "fail2ban ii \npython3-systemd ii \nnftables ii \n", nil},
 	}
 	for _, c := range cases {
@@ -196,6 +197,14 @@ func TestEnsure_ReturnsOnlyThePackagesItInstalled(t *testing.T) {
 		require.NoError(t, err, c.name)
 		assert.Equal(t, c.want, got, c.name)
 	}
+	// dpkg-query cannot tell (broken database): installed as before, but
+	// nothing is claimed.
+	fk0 := ensureFake(t).On("dpkg-query", system.Result{}, &system.ExitError{Code: 2, Stderr: "dpkg: error: database broken"})
+	got0, err0 := guard.Ensure(context.Background(), fk0, system.Files{Root: t.TempDir()}, 6432)
+	require.NoError(t, err0)
+	assert.Empty(t, got0)
+	assert.Contains(t, fk0.Lines(), aptI)
+
 	// apt fails: nothing is reported as installed.
 	fk := ensureFake(t).On(aptU, system.Result{}, nil).On(aptI, system.Result{}, &system.ExitError{Code: 100, Stderr: "E: broken"})
 	got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)

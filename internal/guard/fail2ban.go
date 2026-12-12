@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/basalith/basalith/internal/system"
@@ -186,33 +185,29 @@ var packages = []string{"fail2ban", "python3-systemd", "nftables"}
 func Packages() []string { return slices.Clone(packages) }
 
 // installPackages skips apt-get when everything is already installed, and
-// returns the packages it installed: those dpkg did not list as installed
-// ("ii") before. dpkg-query exits 1 when one is unknown and prints the
-// others: its output is read whatever the exit code.
+// returns the packages it installed: those dpkg listed as absent before
+// (system.Packages.Absent). When dpkg cannot tell, it installs as before but
+// claims nothing.
 func installPackages(ctx context.Context, r system.Runner) ([]string, error) {
-	res, _ := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f=${Package} ${db:Status-Abbrev}\n"}, packages...)})
-	if err := ctx.Err(); err != nil {
+	before, err := system.QueryPackages(ctx, r, packages)
+	if err != nil {
 		return nil, err
 	}
-	there := map[string]bool{}
-	for _, l := range strings.Split(string(res.Stdout), "\n") {
-		if fields := strings.Fields(l); len(fields) >= 2 && fields[1] == "ii" {
-			there[fields[0]] = true
-		}
-	}
-	var missing []string
+	var fresh []string
+	all := true
 	for _, p := range packages {
-		if !there[p] {
-			missing = append(missing, p)
+		all = all && before.Installed(p)
+		if before.Absent(p) {
+			fresh = append(fresh, p)
 		}
 	}
-	if len(missing) == 0 {
+	if all {
 		return nil, nil
 	}
 	if err := system.AptInstall(ctx, r, packages...); err != nil {
 		return nil, err
 	}
-	return missing, nil
+	return fresh, nil
 }
 
 func writeErr(path string) error {

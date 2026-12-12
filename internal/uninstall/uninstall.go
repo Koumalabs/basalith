@@ -1295,45 +1295,45 @@ func packagesLeft(ctx context.Context, r system.Runner, f system.Files, in *inst
 	if in != nil {
 		recorded = in.Packages
 	}
-	if len(recorded) > 0 {
-		lines = append(lines, strings.Join(recorded, ", ")+": installed by Basalith. To remove: sudo apt-get purge "+strings.Join(recorded, " "))
-	}
-	if in != nil && in.PackagesChecked {
-		return lines // the others were already there: the user's
-	}
 	var others []string
 	for _, p := range guard.Packages() {
 		if !slices.Contains(recorded, p) {
 			others = append(others, p)
 		}
 	}
-	if present := installedPackages(ctx, r, others); len(present) > 0 {
+	checked := in != nil && in.PackagesChecked
+	var ask []string
+	ask = append(ask, recorded...)
+	if !checked {
+		ask = append(ask, others...)
+	}
+	var now system.Packages
+	if len(ask) > 0 {
+		now, _ = system.QueryPackages(ctx, r, ask) // canceled: nothing known
+	}
+	// The recorded ones still installed (dpkg unable to tell: all of them).
+	var mine []string
+	for _, p := range recorded {
+		if !now.Known || now.Installed(p) {
+			mine = append(mine, p)
+		}
+	}
+	if len(mine) > 0 {
+		lines = append(lines, strings.Join(mine, ", ")+": installed by Basalith. To remove: sudo apt-get purge "+strings.Join(mine, " "))
+	}
+	if checked {
+		return lines // the others were already there: the user's
+	}
+	var present []string
+	for _, p := range others {
+		if now.Installed(p) {
+			present = append(present, p)
+		}
+	}
+	if len(present) > 0 {
 		lines = append(lines, strings.Join(present, ", ")+": left installed. Basalith cannot tell whether it installed them.")
 	}
 	return lines
-}
-
-// installedPackages returns those of pkgs that dpkg lists as installed
-// ("ii"). dpkg-query exits 1 when one is unknown and prints the others: its
-// output is read whatever the exit code.
-func installedPackages(ctx context.Context, r system.Runner, pkgs []string) []string {
-	if len(pkgs) == 0 {
-		return nil
-	}
-	res, _ := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f=${Package} ${db:Status-Abbrev}\n"}, pkgs...)})
-	there := map[string]bool{}
-	for _, l := range strings.Split(string(res.Stdout), "\n") {
-		if fields := strings.Fields(l); len(fields) >= 2 && fields[1] == "ii" {
-			there[fields[0]] = true
-		}
-	}
-	var out []string
-	for _, p := range pkgs {
-		if there[p] {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func exists(f system.Files, p string) bool {

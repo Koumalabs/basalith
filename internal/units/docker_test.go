@@ -736,6 +736,37 @@ func TestEnsureDocker_RecordsOnlyPackagesNotThereBefore(t *testing.T) {
 	}
 }
 
+// A held package ("hi") is the user's; a dpkg-query that cannot tell
+// (broken database) installs as before but claims nothing (unknown).
+func TestEnsureDocker_HeldOrUnknownIsNotClaimed(t *testing.T) {
+	d := &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: t.TempDir()}
+	d.answer = func(l string) (system.Result, error) {
+		if l == pkgQuery {
+			return ok("containerd.io hi \n"), &system.ExitError{Code: 1}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	rep, err := units.EnsureDocker(context.Background(), d, system.Files{Root: d.root}, "ubuntu", "noble")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"docker-ce", "docker-ce-cli", "docker-buildx-plugin"}, rep.Packages)
+	assert.False(t, rep.PackagesUnknown)
+
+	d = &dockerSim{vers: []verResp{absent, {out: "27.3.1\n"}}, root: t.TempDir()}
+	d.answer = func(l string) (system.Result, error) {
+		if l == pkgQuery {
+			return system.Result{}, &system.ExitError{Code: 2, Stderr: "dpkg: error: database broken"}
+		}
+		r, _ := d.base(l)
+		return r, nil
+	}
+	rep, err = units.EnsureDocker(context.Background(), d, system.Files{Root: d.root}, "ubuntu", "noble")
+	require.NoError(t, err)
+	assert.Empty(t, rep.Packages)
+	assert.True(t, rep.PackagesUnknown)
+	assert.Contains(t, d.lines, aptLock+"install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin")
+}
+
 // A disabled deb822 stanza and a deb-src line are not a Docker source.
 func TestEnsureDocker_DisabledOrSourceOnlyIsNotUsed(t *testing.T) {
 	root := t.TempDir()

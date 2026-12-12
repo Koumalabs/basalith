@@ -37,8 +37,8 @@ func TestTrimLogs_CapsThePoolerLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(names) != 1 || names[0] != "pgbouncer.log" {
-		t.Errorf("names = %v, want [pgbouncer.log]", names)
+	if want := "Log shortened: pgbouncer.log (kept the last 50 MiB)"; len(names) != 1 || names[0] != want {
+		t.Errorf("lines = %q, want [%q]", names, want)
 	}
 	st, err := os.Stat(full)
 	if err != nil {

@@ -188,7 +188,7 @@ func (r *run) recordDocker(rep units.DockerReport, failed bool) error {
 	in := r.st.Installed
 	changed := false
 	if in == nil {
-		if (r.redoing || failed) && len(rep.Packages) == 0 && !rep.WroteSource && !rep.WroteKey {
+		if (r.redoing || failed || rep.PackagesUnknown) && len(rep.Packages) == 0 && !rep.WroteSource && !rep.WroteKey {
 			return nil
 		}
 		in = &Installed{}
@@ -197,7 +197,8 @@ func (r *run) recordDocker(rep units.DockerReport, failed bool) error {
 	// DockerChecked: DockerPackages is the whole answer (the first run
 	// that succeeded, or packages Basalith did install). A redone or
 	// failed step with no package leaves it unknown.
-	if !in.DockerChecked && (len(rep.Packages) > 0 || (!r.redoing && !failed)) {
+	// dpkg could not tell what was there (PackagesUnknown): unknown.
+	if !in.DockerChecked && !rep.PackagesUnknown && (len(rep.Packages) > 0 || (!r.redoing && !failed)) {
 		in.DockerChecked, changed = true, true
 	}
 	for _, p := range rep.Packages {
