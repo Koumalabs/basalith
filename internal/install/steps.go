@@ -194,6 +194,12 @@ func (r *run) recordDocker(rep units.DockerReport, failed bool) error {
 		in = &Installed{}
 		changed = true
 	}
+	// DockerChecked: DockerPackages is the whole answer (the first run
+	// that succeeded, or packages Basalith did install). A redone or
+	// failed step with no package leaves it unknown.
+	if !in.DockerChecked && (len(rep.Packages) > 0 || (!r.redoing && !failed)) {
+		in.DockerChecked, changed = true, true
+	}
 	for _, p := range rep.Packages {
 		if !slices.Contains(in.DockerPackages, p) {
 			in.DockerPackages = append(in.DockerPackages, p)

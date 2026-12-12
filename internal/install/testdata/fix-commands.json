@@ -117,12 +117,16 @@
   ]
  },
  {
-  "fix": "Look at ls -ld /run/basalith, then run sudo basalith install again, which replaces what is not a folder of root.",
+  "fix": "Look at ls -ld /run/basalith /run/basalith/pool; move aside what is not a folder of root (sudo mv -T /run/basalith/pool /run/basalith/pool.old and sudo mv -T /run/basalith /run/basalith.old), then run sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf.",
   "commands": [
-   "sudo basalith install"
+   "sudo mv -T /run/basalith/pool /run/basalith/pool.old",
+   "sudo mv -T /run/basalith /run/basalith.old",
+   "sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf"
   ],
   "vars": [
-   "/run/basalith"
+   "/run/basalith/pool",
+   "/run/basalith",
+   "/etc/tmpfiles.d/basalith-requests.conf"
   ]
  },
  {

@@ -55,6 +55,7 @@ func TestRun_RecordsDockerInstalledByBasalith(t *testing.T) {
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
 	assert.Equal(t, &Installed{
+		DockerChecked:  true,
 		DockerPackages: []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"},
 		DockerSource:   true,
 		DockerKey:      true,
@@ -68,13 +69,13 @@ func TestRun_RecordsDockerAlreadyThere(t *testing.T) {
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
 	require.NotNil(t, fx.state().Installed)
-	assert.Equal(t, Installed{}, *fx.state().Installed)
+	assert.Equal(t, Installed{DockerChecked: true}, *fx.state().Installed)
 
 	raw, err := os.ReadFile(filepath.Join(fx.root, StatePath))
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(raw, &got))
-	assert.Equal(t, map[string]any{}, got["installed"])
+	assert.Equal(t, map[string]any{"dockerChecked": true}, got["installed"])
 }
 
 // An update of a server installed by an earlier version does not pretend to

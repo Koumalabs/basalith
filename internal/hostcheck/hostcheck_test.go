@@ -163,7 +163,8 @@ func TestConflicts_PortBusy(t *testing.T) {
 	if r.Detail != "nginx is listening on 80, wanted by Let's Encrypt (certificate module)" {
 		t.Errorf("detail = %q", r.Detail)
 	}
-	if r.Fix != "Stop it (sudo systemctl disable --now nginx), or install without the certificate module (--without certificate) with your own certificate (--cert, --key)." {
+	// Never "stop it": the user's site stays; Basalith moves out of its way.
+	if r.Fix != genericLEFix {
 		t.Errorf("fix = %q", r.Fix)
 	}
 	// A configurable port: the fix gives the option that changes it.
@@ -171,7 +172,7 @@ func TestConflicts_PortBusy(t *testing.T) {
 `), nil)
 	r = h.Conflicts(context.Background(), ports, false)
 	if r.Detail != "nginx is listening on 6432, wanted by the pooler" ||
-		r.Fix != "Stop it (sudo systemctl disable --now nginx), or choose another port for the pooler (--pooler-port)." {
+		r.Fix != "Find the program with sudo ss -ltnup. To keep it, choose another port for the pooler (--pooler-port)." {
 		t.Errorf("%+v", r)
 	}
 }
@@ -428,7 +429,7 @@ func TestDocker(t *testing.T) {
 		if r.Status != c.status || r.Blocking != c.blocking || r.Detail != c.detail || r.Title != "Docker" {
 			t.Errorf("%s: %+v", c.name, r)
 		}
-		if c.status == hostcheck.Failed && r.Fix != "Update Docker with your package manager, then press Enter." {
+		if c.status == hostcheck.Failed && r.Fix != "Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again." {
 			t.Errorf("%s: fix = %q", c.name, r.Fix)
 		}
 	}
@@ -874,7 +875,8 @@ LISTEN 0 128 0.0.0.0:7777 0.0.0.0:* users:(("systemd",pid=555,fd=3))
 	}
 }
 
-const genericLEFix = "Stop this program, or install without the certificate module (--without certificate) with your own certificate (--cert, --key)."
+// The fix never carries the program name: an unsafe one cannot reach a command.
+const genericLEFix = "Find the program with sudo ss -ltnup. Let's Encrypt needs port 80 for the certificate: to keep your program on it, install without a domain (leave out --domain), or without the certificate module (--without certificate) with your own certificate (--cert, --key)."
 
 func TestConflicts_UnsafeNamesGetGenericFix(t *testing.T) {
 	h, f := quietHost(t)

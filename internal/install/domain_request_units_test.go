@@ -90,5 +90,5 @@ func TestHealth_DomainSpoolRefused(t *testing.T) {
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.False(t, r.Blocking)
 	assert.Contains(t, r.Detail, units.DomainDropDir+" is not a 1730 root:basalith folder; the Domain page cannot apply anything")
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.DomainDropDir+" "+units.DomainSpoolDir+", then run sudo basalith install again")
+	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.DomainDropDir+" "+units.DomainSpoolDir+"; move aside what is not a folder of root (sudo mv -T "+units.DomainDropDir+" "+units.DomainDropDir+".old)")
 }

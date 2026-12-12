@@ -452,8 +452,9 @@ func TestHealth_ProblemsAreJoinedWithSemicolon(t *testing.T) {
 		require.NoError(t, os.Chmod(filepath.Join(fx.root, units.AlertsDropDir), 0o777))
 		r := byID(t, Health(context.Background(), fx.d), "console")
 		assert.Contains(t, r.Detail, "basalith-console.service is failed; requests folder refused: ")
-		// No rm: Basalith's own install replaces what is not a folder of root.
-		assert.Contains(t, r.Fix, ", then run sudo basalith install again, which replaces what is not a folder of root.")
+		// No rm: the refused path is moved aside (-T: never into a planted
+		// link), then tmpfiles recreates it.
+		assert.Contains(t, r.Fix, "(sudo mv -T "+units.AlertsDropDir+" "+units.AlertsDropDir+".old), then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".")
 		assert.NotContains(t, r.Fix, "sudo rm")
 		assert.NotContains(t, r.Detail, " ; ")
 	})
@@ -810,8 +811,8 @@ func TestFixRewrites_RealEmitters(t *testing.T) {
 			"Wait a moment, then run the command again; if it keeps happening, run sudo basalith doctor.",
 			"Wait a moment, then " + again + "; if it keeps happening, run sudo basalith doctor."},
 		{"hostcheck docker", docker.Fix,
-			"Update Docker with your package manager, then run sudo basalith doctor again.",
-			"Update Docker with your package manager, then " + again + "."},
+			"Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.",
+			"Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then " + again + "."},
 		{"units", ue.Fix,
 			"Run \"sudo systemctl daemon-reload\" to see the error, then run sudo basalith install again.",
 			"Run \"sudo systemctl daemon-reload\" to see the error, then " + again + "."},

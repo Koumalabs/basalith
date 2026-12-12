@@ -239,7 +239,7 @@ func TestEnsureDocker_TooOldPresentIsNotReinstalled(t *testing.T) {
 	require.ErrorAs(t, err, &ue)
 	// An explanation, never a command that removes the user's Docker.
 	assert.Equal(t, "Docker 20.10.24 is installed; Basalith needs version 24 or later.", ue.Cause)
-	assert.Equal(t, "Update Docker with your package manager, then run sudo basalith install again.", ue.Fix)
+	assert.Equal(t, "Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.", ue.Fix)
 	assert.Equal(t, []string{dockerVersion}, d.lines)
 }
 

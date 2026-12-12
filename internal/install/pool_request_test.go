@@ -106,8 +106,9 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	assert.Contains(t, r.Detail, "the Pool page cannot apply anything")
 	assert.NotContains(t, r.Detail, "Alerts")
 	assert.NotContains(t, r.Detail, fx.root)
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.PoolDropDir+" "+units.PoolSpoolDir+", then run sudo basalith install again")
-	assert.Contains(t, r.Fix, "run sudo basalith install again, which replaces what is not a folder of root.")
+	assert.Equal(t, "Look at ls -ld /run/basalith "+units.PoolDropDir+" "+units.PoolSpoolDir+
+		"; move aside what is not a folder of root (sudo mv -T "+units.PoolSpoolDir+" "+units.PoolSpoolDir+".old)"+
+		", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".", r.Fix)
 
 	// /run/basalith refused: every page, named once.
 	fx = newHealthFix(t)
@@ -117,6 +118,7 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	assert.False(t, r.Blocking)
 	assert.Contains(t, r.Detail, "the Alerts, Pool and Domain pages cannot apply anything")
 	assert.Equal(t, 1, strings.Count(r.Detail, "requests folder refused"))
+	assert.Equal(t, 1, strings.Count(r.Fix, "sudo mv -T /run/basalith /run/basalith.old"), r.Fix)
 
 	// Both refused for different reasons: each its own.
 	fx = newHealthFix(t)
@@ -125,7 +127,8 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "console")
 	assert.Contains(t, r.Detail, units.AlertsDropDir+" is not a 1730 root:basalith folder; the Alerts page cannot apply anything")
 	assert.Contains(t, r.Detail, units.PoolDropDir+" is not a 1730 root:basalith folder; the Pool page cannot apply anything")
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+", then run sudo basalith install again")
+	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+
+		"; move aside what is not a folder of root (sudo mv -T "+units.AlertsDropDir+" "+units.AlertsDropDir+".old and sudo mv -T "+units.PoolDropDir+" "+units.PoolDropDir+".old), then")
 
 	// Console disabled: not read.
 	fx = newHealthFix(t)

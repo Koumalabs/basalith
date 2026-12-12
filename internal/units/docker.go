@@ -91,7 +91,7 @@ func EnsureDocker(ctx context.Context, r system.Runner, f system.Files, osID, co
 		if major(ver) < minDockerMajor {
 			return DockerReport{}, &Error{
 				Cause: fmt.Sprintf("Docker %s is installed; Basalith needs version %d or later.", ver, minDockerMajor),
-				Fix:   "Update Docker with your package manager, then run sudo basalith install again.",
+				Fix:   "Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.",
 			}
 		}
 		return DockerReport{Status: "Docker " + ver + " already installed"}, nil

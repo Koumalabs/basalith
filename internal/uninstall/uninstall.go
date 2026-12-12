@@ -1230,10 +1230,12 @@ func (u *run) summary(keep bool, kept, locked []string) {
 
 // dockerAdvice names a removal command only for the Docker packages
 // Basalith recorded installing: a Docker already there, or one it cannot
-// know about (state from an earlier version), is never offered for removal.
+// know about (state from an earlier version, or Installed created by
+// something other than step 1: DockerChecked false), is never offered
+// for removal.
 func dockerAdvice(in *install.Installed) string {
 	switch {
-	case in == nil:
+	case in == nil || !in.DockerChecked:
 		return "Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager."
 	case len(in.DockerPackages) == 0:
 		return "Docker was already there before Basalith: left as is."

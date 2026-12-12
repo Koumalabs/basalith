@@ -1,6 +1,7 @@
 package install
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,40 +10,49 @@ import (
 	"testing"
 )
 
-// Basalith never advises a command that removes something it does not know it
-// installed: an account, a package, the user's images, files. The texts the
-// user reads (fixes, causes, the uninstall summary) are the string literals of
-// these packages, and the console table.
-var adviceSources = []string{
-	".", "../uninstall", "../hostcheck", "../units", "../guard", "../cli",
-	"../cachesetup", "../poolersetup", "../engine",
-}
+// Basalith never advises a command that removes or stops something it does
+// not know it installed: an account, a package, the user's images, files, a
+// service. The texts the user reads (fixes, causes, the uninstall summary)
+// are the string literals of every package, and the console table.
+var adviceRoots = []string{"..", "../../cmd"}
 
-// destructive: the commands that remove something.
+// destructive: the commands that remove or stop something.
 var destructive = []string{
-	"userdel", "apt-get purge", "apt-get remove", "docker image prune",
-	"docker system prune", "rm -rf", "sudo rm",
+	"userdel", "deluser", "groupdel",
+	"apt-get purge", "apt-get remove", "apt-get autoremove", "apt purge", "apt remove", "apt autoremove",
+	"docker image prune", "docker system prune", "docker rmi", "docker volume rm", "docker network rm",
+	"rm -r", "sudo rm", "systemctl disable", "systemctl stop",
 }
 
 // destructiveAllowed: the only literals (or runs of literals) that may hold one
-// of them, each with why it removes only what Basalith installed.
+// of them, each with why it removes or stops only what Basalith installed.
 var destructiveAllowed = map[string]string{
 	"userdel": "the name of the command Basalith runs on its own accounts (units.RemoveUsers), never shown as advice",
 	"Basalith installed Docker. To remove it: sudo apt-get purge ": "uninstall summary, written only when install-state.json lists Installed.DockerPackages, followed by exactly those packages",
+	"DELUSER":                           "a Valkey ACL command Basalith sends to its own cache (cache.Admin), for a cache user the console created, not a system account",
+	"Run sudo systemctl disable --now ": "removeUnitsError (install/steps.go): followed by a Basalith unit of a module being disabled",
+	"Warning: %s %s; run sudo systemctl disable --now %s.\n": "upgrade rollback (stopOnRollback): the units of StoppedOnRollback, all Basalith's",
 }
 
+// adviceFiles: every non-test Go file under internal/ and cmd/.
 func adviceFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	for _, dir := range adviceSources {
-		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, root := range adviceRoots {
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && (d.Name() == "testdata" || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+				files = append(files, p)
+			}
+			return nil
+		})
 		if err != nil {
 			t.Fatal(err)
-		}
-		for _, n := range names {
-			if !strings.HasSuffix(n, "_test.go") {
-				files = append(files, n)
-			}
 		}
 	}
 	sort.Strings(files)
@@ -61,8 +71,8 @@ func destructiveIn(s string) string {
 
 func TestNoDestructiveAdvice(t *testing.T) {
 	files := adviceFiles(t)
-	if len(files) < len(adviceSources) {
-		t.Fatalf("only %d source files found: %v", len(files), files)
+	if !slices.Contains(files, "../uninstall/uninstall.go") || !slices.Contains(files, "health.go") && !slices.Contains(files, "../install/health.go") {
+		t.Fatalf("the sources were not found: %d files", len(files))
 	}
 	_, chunks := goStrings(t, files)
 	used := map[string]bool{}

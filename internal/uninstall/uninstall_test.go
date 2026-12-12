@@ -1292,10 +1292,14 @@ func TestUninstall_DockerAdviceFromInstalledState(t *testing.T) {
 	cases := []struct {
 		name, installed, want string
 	}{
-		{"installed by Basalith", `,"installed":{"dockerPackages":["docker-ce","docker-ce-cli","containerd.io"]}`,
+		{"installed by Basalith", `,"installed":{"dockerChecked":true,"dockerPackages":["docker-ce","docker-ce-cli","containerd.io"]}`,
 			"Basalith installed Docker. To remove it: sudo apt-get purge docker-ce docker-ce-cli containerd.io"},
-		{"already there", `,"installed":{"packages":["fail2ban"]}`,
+		{"already there", `,"installed":{"dockerChecked":true,"packages":["fail2ban"]}`,
 			"Docker was already there before Basalith: left as is."},
+		// Installed created by MemoryBase or fail2ban on a v0.2.0 server:
+		// step 1 never checked Docker, so nothing is known about it.
+		{"record without Docker check", `,"installed":{"memoryBase":1024,"packages":["fail2ban"]}`,
+			"Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager."},
 		{"unknown", "",
 			"Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager."},
 	}
@@ -1307,7 +1311,7 @@ func TestUninstall_DockerAdviceFromInstalledState(t *testing.T) {
 			out, err := run(m, "", false, uninstall.Options{KeepData: keep, DeleteData: !keep, Yes: true})
 			require.NoError(t, err, out)
 			assert.Contains(t, out, c.want+"\n", "%s keep=%v", c.name, keep)
-			if c.installed == "" || !strings.Contains(c.installed, "docker") {
+			if !strings.Contains(c.installed, "dockerPackages") {
 				assert.NotContains(t, out, "purge", "%s keep=%v", c.name, keep)
 			}
 		}

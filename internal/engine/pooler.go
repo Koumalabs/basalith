@@ -518,7 +518,7 @@ func readProjectsFile(path string) (projectsContent, error) {
 
 func notRegular(path string) error {
 	return fmt.Errorf("%s is not a regular file (symbolic link or special file): Basalith refuses to read it. "+
-		"Basalith never creates a file like this: look at what put it there (ls -l %s), move it aside (sudo mv %s %s.old), then run \"sudo basalith install\" again, which creates an empty one", path, path, path, path)
+		"Basalith never creates a file like this: look at what put it there (ls -l %s), move it aside (sudo mv -T %s %s.old), then run \"sudo basalith install\" again, which creates an empty one", path, path, path, path)
 }
 
 func writeAtomic(path string, content []byte, mode os.FileMode) (err error) {

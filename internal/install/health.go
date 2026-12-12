@@ -713,6 +713,7 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 	var reasons []string
 	pages := map[string][]string{}
 	look := []string{"/run/basalith"}
+	var refused []string // the paths to move aside, once each
 	for _, sp := range consoleSpools {
 		err := idErr
 		if err == nil {
@@ -726,6 +727,9 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 		var se *units.SpoolError
 		if errors.As(err, &se) {
 			reason = se.Reason
+			if se.Path != "" && !slices.Contains(refused, se.Path) {
+				refused = append(refused, se.Path)
+			}
 		}
 		if _, seen := pages[reason]; !seen {
 			reasons = append(reasons, reason)
@@ -746,10 +750,23 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 		parts = append(parts, "requests folder refused: "+reason+"; "+which)
 	}
 	detail := strings.Join(parts, "; ")
-	// No rm: what occupies these paths may not be Basalith's; install
-	// (EnsureSpool) replaces only what is not a folder of root, under /run/basalith.
-	fix := "Look at ls -ld " + strings.Join(look, " ") +
-		", then run sudo basalith install again, which replaces what is not a folder of root."
+	// No rm: what occupies these paths may not be Basalith's, it is moved
+	// aside. -T: a planted <path>.old link to a folder is never followed
+	// (mv would move the path into it). sudo basalith install would not
+	// help: on a finished installation it skips step 1 (EnsureSpool).
+	fix := "Look at ls -ld " + strings.Join(look, " ")
+	if len(refused) == 0 {
+		fix += ", then run sudo systemd-tmpfiles --create " + units.SpoolTmpfilesPath + "."
+	} else {
+		for i, p := range refused {
+			if i == 0 {
+				fix += "; move aside what is not a folder of root (sudo mv -T " + p + " " + p + ".old"
+			} else {
+				fix += " and sudo mv -T " + p + " " + p + ".old"
+			}
+		}
+		fix += "), then run sudo systemd-tmpfiles --create " + units.SpoolTmpfilesPath + "."
+	}
 	if r.Status == hostcheck.OK {
 		r = bad(r.ID, r.Title, detail, fix)
 		r.Blocking = false

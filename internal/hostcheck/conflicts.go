@@ -161,6 +161,7 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		return 0
 	}
 	var taken *TakenPort
+	found := false // "Find the program" said once
 	for _, p := range ports {
 		s := foreign[p.Port]
 		if s == nil {
@@ -168,25 +169,28 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 		}
 		delete(foreign, p.Port) // a single message per port
 		use := wanted[p.Port]
-		who, stop := "a program", "Stop it"
+		who := "a program"
 		if len(s.procs) > 0 {
-			name := s.procs[0].name
-			who, stop = display(name), "Stop this program"
-			if safeName.MatchString(name) {
-				stop = fmt.Sprintf("Stop it (sudo systemctl disable --now %s)", name)
-			}
+			who = display(s.procs[0].name)
 		}
 		if use.What == WhatPostgres {
 			taken = &TakenPort{Port: s.port, Program: who, Free: free(s.port)}
 			add(PostgresPortCause(*taken), PostgresPortFix(taken.Free))
 			continue
 		}
-		fix := stop + ", or install without the certificate module (--without certificate) with your own certificate (--cert, --key)."
+		// Never "stop it": the program is not Basalith's (a site on 80,
+		// another service); Basalith moves out of its way.
+		fix := "Let's Encrypt needs port 80 for the certificate: to keep your program on it, install without a domain (leave out --domain), " +
+			"or without the certificate module (--without certificate) with your own certificate (--cert, --key)."
 		if opt, ok := portOption[use.What]; ok {
-			fix = fmt.Sprintf("%s, or choose another port for %s (%s).", stop, use.What, opt)
+			fix = fmt.Sprintf("To keep it, choose another port for %s (%s).", use.What, opt)
 		}
 		if use.What == WhatCache {
-			fix = stop + ", or choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf)."
+			fix = "To keep it, choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf)."
+		}
+		if !found {
+			fix = "Find the program with sudo ss -ltnup. " + fix
+			found = true
 		}
 		add(fmt.Sprintf("%s is listening on %d, wanted by %s", who, s.port, use.What), fix)
 	}

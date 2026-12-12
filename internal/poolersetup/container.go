@@ -259,7 +259,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, auth
 	} else if !st.Mode().IsRegular() {
 		return res, &StartError{
 			Cause: ProjectsPath + " is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.",
-			Fix:   "Look at what put it there (ls -l " + ProjectsPath + "), move it aside (sudo mv " + ProjectsPath + " " + ProjectsPath + ".old), then run sudo basalith install again, which recreates an empty one.",
+			Fix:   "Look at what put it there (ls -l " + ProjectsPath + "), move it aside (sudo mv -T " + ProjectsPath + " " + ProjectsPath + ".old), then run sudo basalith install again, which recreates an empty one.",
 		}
 	}
 

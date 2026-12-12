@@ -73,6 +73,11 @@ type Installed struct {
 	// DockerPackages are the Docker packages Basalith installed (docker-ce
 	// and its companions, or the distribution's docker.io).
 	DockerPackages []string `json:"dockerPackages,omitempty"`
+	// DockerChecked: written only by step 1 (recordDocker) once it knows
+	// which Docker packages Basalith installed; DockerPackages empty then
+	// means Docker was already there. False: unknown (the record was
+	// created by something else, such as MemoryBase, on an older server).
+	DockerChecked bool `json:"dockerChecked,omitempty"`
 	// DockerSource, DockerKey: Basalith wrote /etc/apt/sources.list.d/docker.sources,
 	// /etc/apt/keyrings/docker.asc (a source or key already there is never
 	// Basalith's).

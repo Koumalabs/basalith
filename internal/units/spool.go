@@ -64,8 +64,9 @@ func SpoolOwners(f system.Files) (SpoolIDs, error) {
 }
 
 // SpoolError: a request folder that was refused. Reason is a fixed sentence
-// that cites only the known paths.
-type SpoolError struct{ Reason string }
+// that cites only the known paths; Path is the refused one (a fixed path,
+// empty when none is in question).
+type SpoolError struct{ Reason, Path string }
 
 func (e *SpoolError) Error() string { return e.Reason }
 
@@ -105,31 +106,32 @@ func OpenSpool(f system.Files, ids SpoolIDs) (*Spool, error) {
 // are not /run/basalith/<name>/<name> are refused without opening anything.
 func OpenSpoolAt(f system.Files, ids SpoolIDs, p SpoolPaths) (*Spool, error) {
 	s := &Spool{}
-	fail := func(reason string) (*Spool, error) {
+	fail := func(at, reason string) (*Spool, error) {
 		s.Close()
-		return nil, &SpoolError{Reason: reason}
+		return nil, &SpoolError{Reason: at + reason, Path: at}
 	}
 	if !p.valid() {
-		return fail("unknown request folder: it must be a subfolder of " + spoolRoot)
+		s.Close()
+		return nil, &SpoolError{Reason: "unknown request folder: it must be a subfolder of " + spoolRoot}
 	}
 	var err error
 	if s.root, err = f.OpenDir(spoolRoot); err != nil {
-		return fail(spoolRoot + " is missing or is not a folder (link?)")
+		return fail(spoolRoot, " is missing or is not a folder (link?)")
 	}
 	if !conforming(s.root, ids.Root, ids.RootGroup, spoolDirMode) {
-		return fail(spoolRoot + " is not a 0755 folder owned by root")
+		return fail(spoolRoot, " is not a 0755 folder owned by root")
 	}
 	if s.Temp, err = s.root.OpenDir(path.Base(p.Temp)); err != nil {
-		return fail(p.Temp + " is missing or is not a folder (link?)")
+		return fail(p.Temp, " is missing or is not a folder (link?)")
 	}
 	if !conforming(s.Temp, ids.Root, ids.Group, dropDirMode) {
-		return fail(p.Temp + " is not a 1730 root:basalith folder")
+		return fail(p.Temp, " is not a 1730 root:basalith folder")
 	}
 	if s.Requests, err = s.Temp.OpenDir(path.Base(p.Requests)); err != nil {
-		return fail(p.Requests + " is missing or is not a folder (link?)")
+		return fail(p.Requests, " is missing or is not a folder (link?)")
 	}
 	if !conforming(s.Requests, ids.Root, ids.Group, dropDirMode) {
-		return fail(p.Requests + " is not a 1730 root:basalith folder")
+		return fail(p.Requests, " is not a 1730 root:basalith folder")
 	}
 	return s, nil
 }
@@ -174,7 +176,7 @@ func EnsureSpool(ctx context.Context, r system.Runner, f system.Files) error {
 		}
 		if err := f.RemoveAll(p); err != nil {
 			return &Error{Cause: "Could not remove " + p + ", which is not owned by root: " + err.Error(),
-				Fix: "Look at \"ls -ld " + p + "\", move it aside (sudo mv " + p + " " + p + ".old), then " + again}
+				Fix: "Look at \"ls -ld " + p + "\", move it aside (sudo mv -T " + p + " " + p + ".old), then " + again}
 		}
 	}
 	if err := f.MkdirAll(path.Dir(SpoolTmpfilesPath), 0o755, "root", "root"); err != nil {

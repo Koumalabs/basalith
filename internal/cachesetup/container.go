@@ -104,7 +104,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	} else if !st.Mode().IsRegular() {
 		return false, &StartError{
 			Cause: ACLFile + " is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.",
-			Fix:   "Look at what put it there (ls -l " + ACLFile + "), move it aside (sudo mv " + ACLFile + " " + ACLFile + ".old), then run sudo basalith install again, which recreates it.",
+			Fix:   "Look at what put it there (ls -l " + ACLFile + "), move it aside (sudo mv -T " + ACLFile + " " + ACLFile + ".old), then run sudo basalith install again, which recreates it.",
 		}
 	}
 

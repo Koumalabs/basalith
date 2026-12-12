@@ -148,7 +148,7 @@ func (h Host) Docker(ctx context.Context) Result {
 		// Never "apt-get remove": that Docker is not Basalith's, other
 		// containers may depend on it.
 		return fail(id, title, fmt.Sprintf("Docker %s is installed; Basalith needs version 24 or later", version),
-			"Update Docker with your package manager, then press Enter.")
+			"Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.")
 	}
 	return ok(id, title, fmt.Sprintf("Docker %s is installed", version))
 }
