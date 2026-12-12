@@ -16,11 +16,27 @@ import (
 // Cap per file; the folder is pgsetup.HostLogDir.
 const (
 	MaxLogFileBytes = 256 << 20
-	trimOwner       = units.PostgresUID
 
 	trimKeepFor     = 7 * 24 * time.Hour
 	trimKeepEntries = 500
 )
+
+// lookupPostgresUID reads the uid of an account (replaced in the tests).
+var lookupPostgresUID = func(name string) (int, error) {
+	uid, _, err := system.LookupIDs(name, "")
+	return uid, err
+}
+
+// trimOwner is the uid of the log files: that of units.PostgresAccount,
+// which is units.PostgresUID only when that uid was free at install time.
+// Without the account (server installed before it existed), the uid of the
+// image.
+func trimOwner() int {
+	if uid, err := lookupPostgresUID(units.PostgresAccount); err == nil {
+		return uid
+	}
+	return units.PostgresUID
+}
 
 // rotateWait: wait after pg_rotate_logfile(). Nothing signals the
 // end of the rotation to the same name (same file, same inode, nothing in
@@ -68,12 +84,13 @@ func Trim(ctx context.Context, r system.Runner, f system.Files, dir string, maxB
 	var done []string
 	var errs []error
 	var entries []TrimEntry
+	owner := trimOwner()
 	for _, n := range cands {
 		var before func() error
 		if n == current {
 			before = func() error { return rotateLog(ctx, r) }
 		}
-		dropped, err := f.TruncateOversize(dir+"/"+n, maxBytes, trimOwner, before)
+		dropped, err := f.TruncateOversize(dir+"/"+n, maxBytes, owner, before)
 		if err != nil {
 			errs = append(errs, err)
 			continue

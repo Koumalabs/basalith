@@ -69,19 +69,32 @@ func (e *StartError) Error() string { return e.Cause }
 // RunArgs returns the "docker run" arguments of the Postgres container.
 // PGPORT gives the port to the commands run by "docker exec" (psql,
 // pg_dump, pg_isready): they go through the Unix socket, whose name depends on
-// the port.
-func RunArgs(confPath, dataDir, envFile string, shmMB, port int) []string {
-	return []string{
+// the port. With uid ImageUID the arguments are those of every earlier
+// version (an update must not recreate the container); with any other uid,
+// the container runs as uid:gid (--user), the owner of the data. That uid has
+// no name in the image: PGUSER names the role for the commands run by
+// "docker exec" (pg_isready, psql, pg_dump, pg_restore), which inherit the
+// container's environment and cannot otherwise guess a user name.
+func RunArgs(confPath, dataDir, envFile string, shmMB, port, uid, gid int) []string {
+	args := []string{
 		"run", "-d", "--name", Container, "--restart", "unless-stopped",
 		"--network", "host",
 		"--shm-size", strconv.Itoa(shmMB) + "m",
 		"--env-file", envFile,
 		"--env", "PGPORT=" + strconv.Itoa(port),
-		"-v", dataDir + ":/var/lib/postgresql",
-		"-v", confPath + ":/etc/postgresql/basalith.conf:ro",
-		ImageDigest, "-c", "config_file=/etc/postgresql/basalith.conf",
 	}
+	if uid != ImageUID {
+		args = append(args, "--user", userSpec(uid, gid), "--env", "PGUSER=postgres")
+	}
+	return append(args,
+		"-v", dataDir+":/var/lib/postgresql",
+		"-v", confPath+":/etc/postgresql/basalith.conf:ro",
+		ImageDigest, "-c", "config_file=/etc/postgresql/basalith.conf",
+	)
 }
+
+// userSpec is the --user value, as docker inspect gives it back.
+func userSpec(uid, gid int) string { return strconv.Itoa(uid) + ":" + strconv.Itoa(gid) }
 
 // initdbEnv returns the content of the container's environment file.
 // By default the image configures "trust" for 127.0.0.1: with --network
@@ -129,7 +142,8 @@ const pauseBlockedCause = "Postgres was not restarted: transactions through PgBo
 // if it is stopped, then waits for Postgres to accept connections. It is
 // idempotent: a running container is restarted only if its configuration
 // changed, and it is recreated (once, without touching the data) if it
-// runs on another image than ImageDigest or another port than t.Port.
+// runs on another image than ImageDigest, another port than t.Port, or
+// (uid other than ImageUID only) another user than t.UID:t.GID.
 // It never does it twice.
 //
 // Before stopping or restarting Postgres, p (nil: none) pauses its clients;
@@ -274,6 +288,16 @@ func ensure(ctx context.Context, r system.Runner, f system.Files, t Tuning, supe
 			}
 			stale = port != t.Port
 		}
+		// A server on ImageUID runs without --user, as with every earlier
+		// version: nothing more is read. Another uid exists only on servers
+		// installed by this version.
+		if !stale && t.UID != ImageUID {
+			user, err := containerUser(ctx, r)
+			if err != nil {
+				return res, err
+			}
+			stale = user != userSpec(t.UID, t.GID)
+		}
 	}
 	var down time.Time // start of the outage (restart, recreation)
 	switch {
@@ -389,6 +413,15 @@ func containerImage(ctx context.Context, r system.Runner) (string, error) {
 	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
+// containerUser returns the --user of the container ("" without one).
+func containerUser(ctx context.Context, r system.Runner) (string, error) {
+	res, err := docker(ctx, r, "inspect", "-f", "{{.Config.User}}", Container)
+	if err != nil {
+		return "", fmt.Errorf("Docker is not responding: %w", err)
+	}
+	return strings.TrimSpace(string(res.Stdout)), nil
+}
+
 // containerPort returns the port given to the container by PGPORT; without PGPORT
 // (container of a previous version), that of the image. The environment
 // also contains the superuser password: the output is neither
@@ -475,7 +508,7 @@ func restoreConf(f system.Files, old []byte, readErr error) error {
 }
 
 func create(ctx context.Context, r system.Runner, f system.Files, t Tuning, pw, locale string) (err error) {
-	if err := ensureDataDir(f); err != nil {
+	if err := ensureDataDir(f, t.UID); err != nil {
 		return err
 	}
 	// The file is deleted even in case of failure.
@@ -489,7 +522,7 @@ func create(ctx context.Context, r system.Runner, f system.Files, t Tuning, pw, 
 	}
 	if _, err = r.Run(ctx, system.Cmd{
 		Name:    "docker",
-		Args:    RunArgs(ConfPath, DataDir, envPath, t.ShmMB, t.Port),
+		Args:    RunArgs(ConfPath, DataDir, envPath, t.ShmMB, t.Port, t.UID, t.GID),
 		Secrets: []string{pw},
 	}); err != nil {
 		return runFailure{err}
@@ -500,20 +533,53 @@ func create(ctx context.Context, r system.Runner, f system.Files, t Tuning, pw, 
 // ensureDataDir creates DataDir (0711 root:root) if it is missing. An
 // existing folder keeps its owner; we only add the traverse
 // permission if the others do not have it.
-func ensureDataDir(f system.Files) error {
+//
+// With a uid other than ImageUID, the container does not start as root and
+// cannot create the data folder (pgdataSub) in DataDir: it is created
+// here, empty, 0700 and owned by basalith-postgres, under pgdataParent
+// (0711 root:root, as the image makes it). An existing data folder (kept
+// data) is not touched.
+func ensureDataDir(f system.Files, uid int) error {
 	st, err := os.Stat(filepath.Join(f.Root, DataDir))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return f.MkdirAll(DataDir, 0o711, "root", "root")
+		if err := f.MkdirAll(DataDir, 0o711, "root", "root"); err != nil {
+			return err
+		}
 	case err != nil:
 		return fmt.Errorf("reading %s: %w", DataDir, err)
 	case !st.IsDir():
 		return fmt.Errorf("%s exists but is not a folder", DataDir)
 	case st.Mode().Perm()&0o001 == 0:
-		return f.MkdirAll(DataDir, 0o711, "", "")
+		if err := f.MkdirAll(DataDir, 0o711, "", ""); err != nil {
+			return err
+		}
 	}
-	return nil
+	if uid == ImageUID {
+		return nil
+	}
+	parent, data := DataDir+"/"+pgdataParent, DataDir+"/"+pgdataSub
+	if _, err := os.Lstat(filepath.Join(f.Root, data)); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("reading %s: %w", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.Root, parent)); errors.Is(err, fs.ErrNotExist) {
+		if err := f.MkdirAll(parent, 0o711, "root", "root"); err != nil {
+			return err
+		}
+	}
+	return f.MkdirAll(data, 0o700, account, account)
 }
+
+// The data folder of the image (PGDATA=/var/lib/postgresql/18/docker), in
+// DataDir; account owns it (units.PostgresAccount, which this package cannot
+// import).
+const (
+	pgdataParent = "18"
+	pgdataSub    = pgdataParent + "/docker"
+	account      = "basalith-postgres"
+)
 
 // fsFailure handles a file system error: a full disk gives
 // the same *StartError as a container that did not start for lack of space;

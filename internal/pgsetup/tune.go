@@ -11,6 +11,11 @@ import (
 // of a container created without PGPORT by a previous version.
 const defaultPort = 5432
 
+// ImageUID is the uid of postgres in the image (units.PostgresUID): a
+// container that runs as it gets no --user, as on every server installed
+// before Basalith could use another uid.
+const ImageUID = 999
+
 // Tuning holds the Postgres settings computed from the RAM. The
 // sizes are in whole MB.
 type Tuning struct {
@@ -24,6 +29,10 @@ type Tuning struct {
 	ShmMB int
 	// Port is the Postgres port, on 127.0.0.1 only.
 	Port int
+	// UID and GID are those of basalith-postgres (units.PostgresAccountUID),
+	// which owns the data: Tune gives ImageUID; any other uid makes the
+	// container run with --user UID:GID.
+	UID, GID int
 }
 
 // Tune computes the settings for a machine with ramBytes bytes of RAM, with
@@ -40,6 +49,8 @@ func Tune(ramBytes uint64, maxConnections int) Tuning {
 		MaxConnections:       maxConnections,
 		ShmMB:                min(256, r/4),
 		Port:                 defaultPort,
+		UID:                  ImageUID,
+		GID:                  ImageUID,
 	}
 }
 

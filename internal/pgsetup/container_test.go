@@ -45,7 +45,7 @@ func fast(t *testing.T) {
 }
 
 func TestRunArgs_HostNetworkNoPublish(t *testing.T) {
-	args := pgsetup.RunArgs("/c/basalith.conf", "/d", "/e/initdb.env", 256, 5432)
+	args := pgsetup.RunArgs("/c/basalith.conf", "/d", "/e/initdb.env", 256, 5432, 999, 999)
 	joined := strings.Join(args, " ")
 	assert.Contains(t, joined, "--network host")
 	assert.Contains(t, joined, "--shm-size 256m")
@@ -578,7 +578,7 @@ func TestEnsure_NewImageRecreatesKeepingData(t *testing.T) {
 
 func TestEnsure_ImageIsPinnedByDigest(t *testing.T) {
 	assert.Contains(t, pgsetup.ImageDigest, "@sha256:")
-	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5432)
+	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5432, 999, 999)
 	found := false
 	for _, a := range args {
 		if strings.HasPrefix(a, "postgres:") {
@@ -590,7 +590,7 @@ func TestEnsure_ImageIsPinnedByDigest(t *testing.T) {
 }
 
 func TestRunArgs_PGPORT(t *testing.T) {
-	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5433)
+	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5433, 999, 999)
 	joined := strings.Join(args, " ")
 	assert.Contains(t, joined, "--env PGPORT=5433 ")
 	img := slices.Index(args, pgsetup.ImageDigest)

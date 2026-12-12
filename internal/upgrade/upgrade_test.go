@@ -100,6 +100,7 @@ type env struct {
 	onApply     func()     // called at the start of the fake apply
 	preflight   error      // refusal of the current installation (Deps.Preflight)
 	ipMode      bool       // the server has no domain (Deps.IPMode)
+	pgUID       int        // uid of basalith-postgres (Deps.PostgresUID)
 }
 
 func newEnv(t *testing.T) *env {
@@ -108,6 +109,7 @@ func newEnv(t *testing.T) *env {
 		root:      t.TempDir(),
 		versions:  map[string]string{oldBin: "v0.3.0", newBin: "v0.4.0"},
 		applyErr:  map[string]error{},
+		pgUID:     999,
 		release:   release.Release{Version: "v0.4.0", Binary: []byte(newBin)},
 		writeFail: map[string]error{},
 		noApply:   map[string]bool{},
@@ -239,8 +241,9 @@ func (e *env) deps() Deps {
 			e.calls = append(e.calls, "preflight")
 			return e.preflight
 		},
-		IPMode:   func() (bool, error) { e.calls = append(e.calls, "ipmode"); return e.ipMode, nil },
-		ProbeDir: filepath.Join(e.root, "/var/lib/basalith"),
+		IPMode:      func() (bool, error) { e.calls = append(e.calls, "ipmode"); return e.ipMode, nil },
+		PostgresUID: func() (int, error) { e.calls = append(e.calls, "pguid"); return e.pgUID, nil },
+		ProbeDir:    filepath.Join(e.root, "/var/lib/basalith"),
 		ForgetUnits: func(context.Context) error {
 			e.calls = append(e.calls, "forget-units")
 			return e.forgetErr
@@ -1669,6 +1672,48 @@ func TestUpgrade_RefusesDowngradeBelowIPMode(t *testing.T) {
 		e.applyErr[newBin] = errors.New("new failure")
 		require.Error(t, e.run(Options{File: e.file, Yes: true}))
 		assert.Equal(t, oldBin, e.get(BinaryPath))
+	})
+}
+
+// A server whose Postgres runs as another uid than 999 (uid 999 was held
+// by another account at install time) cannot go back to a version that runs
+// Postgres without --user: the container would run as 999, which does not
+// own the data.
+func TestUpgrade_RefusesDowngradeBelowCustomPostgresUID(t *testing.T) {
+	const msg = "This server's Postgres runs with a user id other than 999, which versions before 0.3.0 cannot start. Stay on this version."
+	assert.Equal(t, "0.3.0", MinVersionCustomPostgresUID)
+	setup := func(t *testing.T, uid int, target string) *env {
+		e := newEnv(t)
+		e.versions[oldBin] = "v0.4.0"
+		e.versions[newBin] = target
+		e.pgUID = uid
+		e.file = filepath.Join(t.TempDir(), "basalith")
+		require.NoError(t, os.WriteFile(e.file, []byte(newBin), 0o755))
+		return e
+	}
+	t.Run("uid 998, v0.2.0: refused before any change", func(t *testing.T) {
+		e := setup(t, 998, "v0.2.0")
+		err := e.run(Options{File: e.file, AllowDowngrade: true, Yes: true})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), msg)
+		assert.ErrorIs(t, err, ErrNothingChanged)
+		assert.Empty(t, only(e.calls, "backup", "write:", "apply:", "preflight"))
+		assert.Equal(t, oldBin, e.get(BinaryPath))
+	})
+	t.Run("uid 999, v0.2.0: allowed as before", func(t *testing.T) {
+		e := setup(t, 999, "v0.2.0")
+		require.NoError(t, e.run(Options{File: e.file, AllowDowngrade: true, Yes: true}))
+		assert.Equal(t, newBin, e.get(BinaryPath))
+	})
+	t.Run("uid 998, version that knows --user: allowed", func(t *testing.T) {
+		e := setup(t, 998, "v"+MinVersionCustomPostgresUID)
+		require.NoError(t, e.run(Options{File: e.file, AllowDowngrade: true, Yes: true}))
+		assert.Equal(t, newBin, e.get(BinaryPath))
+	})
+	t.Run("uid 998, development version: not refused", func(t *testing.T) {
+		e := setup(t, 998, "dev")
+		require.NoError(t, e.run(Options{File: e.file, Yes: true}))
+		assert.Equal(t, newBin, e.get(BinaryPath))
 	})
 }
 

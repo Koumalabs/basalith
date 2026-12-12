@@ -145,6 +145,9 @@ func newFixture(t *testing.T) *fixture {
 	fake.On("getent passwd 999", out("basalith-postgres:x:999:985::/nonexistent:/usr/sbin/nologin\n"), nil)
 	fake.On("id -u basalith", out("998\n"), nil)
 	fake.On("id -u basalith-pgbouncer", out("997\n"), nil)
+	// basalith-postgres on uid 999 (free at install time): no --user.
+	fake.On("id -u basalith-postgres", out("999\n"), nil)
+	fake.On("id -g basalith-postgres", out("985\n"), nil)
 	fake.On("getent group basalith", out("basalith:x:998:\n"), nil)
 	fake.On("getent group basalith-pgbouncer", out("basalith-pgbouncer:x:997:\n"), nil)
 	fake.On("systemd-tmpfiles", out(""), nil)

@@ -27,7 +27,7 @@ import (
 // run. All are read only.
 var checkWhitelist = []string{
 	"ss ", "dpkg-query ", "systemctl is-active ", "docker ps ", "docker version ", "docker --version",
-	"tailscale status", "getent passwd 999",
+	"tailscale status",
 }
 
 // isReadOnly adds to the checks the reading of the SSH ports (summary)

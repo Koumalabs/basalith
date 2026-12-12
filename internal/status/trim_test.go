@@ -182,3 +182,19 @@ func TestTrim_RecordsTruncations(t *testing.T) {
 		assert.NotEqual(t, "old", x.File)
 	}
 }
+
+// The files to trim belong to basalith-postgres, whose uid is 999 only when
+// it was free at install time (units.PostgresAccountUID).
+func TestTrimOwner_IsThePostgresAccount(t *testing.T) {
+	old := lookupPostgresUID
+	t.Cleanup(func() { lookupPostgresUID = old })
+	var asked string
+	lookupPostgresUID = func(name string) (int, error) { asked = name; return 998, nil }
+	assert.Equal(t, 998, trimOwner())
+	assert.Equal(t, units.PostgresAccount, asked)
+
+	// No such account (server installed before it was reserved): the uid
+	// of the image, as before.
+	lookupPostgresUID = func(string) (int, error) { return 0, os.ErrNotExist }
+	assert.Equal(t, units.PostgresUID, trimOwner())
+}

@@ -350,10 +350,12 @@ func TestEnsureUsers_Idempotent(t *testing.T) {
 		On("id -u basalith-pgbouncer", ok("998\n"), nil).
 		On("id -u basalith-logs", ok("995\n"), nil).
 		On("getent group basalith", ok("basalith:x:997:\n"), nil).
-		On("getent group basalith-pgbouncer", ok("basalith-pgbouncer:x:996:\n"), nil)
-	b, p, g, err := units.EnsureUsers(context.Background(), f)
+		On("getent group basalith-pgbouncer", ok("basalith-pgbouncer:x:996:\n"), nil).
+		On("id -u basalith-postgres", ok("999\n"), nil).
+		On("id -g basalith-postgres", ok("985\n"), nil)
+	b, p, g, pu, pg, err := units.EnsureUsers(context.Background(), f)
 	require.NoError(t, err)
-	assert.Equal(t, [3]int{997, 998, 996}, [3]int{b, p, g})
+	assert.Equal(t, [5]int{997, 998, 996, 999, 985}, [5]int{b, p, g, pu, pg})
 	for _, l := range f.Lines() {
 		assert.NotContains(t, l, "useradd")
 		assert.NotContains(t, l, "groupadd")
@@ -375,8 +377,10 @@ func TestEnsureUsers_Creates(t *testing.T) {
 	r := funcRunner(func(c system.Cmd) (system.Result, error) {
 		line := c.Name + " " + join(c.Args)
 		switch line {
-		case "getent passwd 999":
-			return ok("basalith-postgres:x:999:985::/nonexistent:/usr/sbin/nologin\n"), nil
+		case "id -u basalith-postgres":
+			return ok("999\n"), nil
+		case "id -g basalith-postgres":
+			return ok("985\n"), nil
 		case "id -u basalith":
 			if !created["basalith"] {
 				return system.Result{}, missing
@@ -411,7 +415,7 @@ func TestEnsureUsers_Creates(t *testing.T) {
 		t.Errorf("unexpected command: %s", line)
 		return system.Result{}, errors.New("x")
 	})
-	b, p, g, err := units.EnsureUsers(context.Background(), r)
+	b, p, g, _, _, err := units.EnsureUsers(context.Background(), r)
 	require.NoError(t, err)
 	assert.Equal(t, [3]int{990, 991, 991}, [3]int{b, p, g})
 	assert.True(t, created["basalith"] && created["basalith-pgbouncer"] && created["basalith-logs"])
@@ -430,7 +434,7 @@ func TestEnsureUsers_NeverDockerGroup(t *testing.T) {
 		}
 		return ok("5\n"), nil
 	})
-	_, _, _, err := units.EnsureUsers(context.Background(), r)
+	_, _, _, _, _, err := units.EnsureUsers(context.Background(), r)
 	require.NoError(t, err)
 }
 

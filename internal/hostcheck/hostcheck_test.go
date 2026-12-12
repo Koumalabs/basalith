@@ -134,7 +134,6 @@ func quietHost(t *testing.T) (hostcheck.Host, *systemtest.Fake) {
 	f.On("systemctl is-active postgresql", out("inactive\n"), errExit)
 	f.On("docker --version", out("Docker version 27.3.1, build ce12230\n"), nil)
 	f.On("docker ps", out(""), nil)
-	f.On("getent passwd 999", system.Result{ExitCode: 2}, &system.ExitError{Code: 2})
 	return hostcheck.Host{Runner: f, Files: system.Files{Root: t.TempDir()}}, f
 }
 
@@ -637,7 +636,6 @@ func TestChecksAreReadOnly(t *testing.T) {
 	f.On("docker", out("Docker version 27.0.0, build x\nredis\n"), nil)
 	f.On("tailscale", out("{}"), nil)
 	f.On("sshd", out("port 22\n"), nil)
-	f.On("getent passwd 999", out("ollama:x:999:999::/usr/share/ollama:/bin/false\n"), nil)
 	h := hostcheck.Host{Runner: f, Files: osRoot(t, "os-release-debian-12"), Resources: res(4, 8*GiB, 76*GiB, "amd64"),
 		Resolver: fakeResolver{}, Interfaces: ifaces("203.0.113.10/24")}
 	ctx := context.Background()
@@ -648,7 +646,7 @@ func TestChecksAreReadOnly(t *testing.T) {
 	_, _ = hostcheck.SSHPorts(ctx, f, system.Files{Root: t.TempDir()})
 	hostcheck.Tailscale(ctx, f)
 
-	allowed := []string{"ss -ltnpH", "dpkg-query -W", "systemctl is-active", "systemctl is-enabled", "systemctl show", "docker ps", "docker --version", "tailscale status", "sshd -T", "getent passwd 999"}
+	allowed := []string{"ss -ltnpH", "dpkg-query -W", "systemctl is-active", "systemctl is-enabled", "systemctl show", "docker ps", "docker --version", "tailscale status", "sshd -T"}
 	for _, l := range f.Lines() {
 		okLine := false
 		for _, a := range allowed {
@@ -860,42 +858,23 @@ func TestConflicts_SSErrorIsQuoted(t *testing.T) {
 	}
 }
 
-// The Postgres container writes the database files under uid 999: a
-// host account that has this uid owns them (I1 of the final review).
-func TestConflicts_PostgresUIDHeld(t *testing.T) {
+// An account that has uid 999 (dnsmasq of docker.io, ollama...) is not a
+// conflict: basalith-postgres takes another uid (units.PostgresAccountUID).
+// The check does not even look, and never suggests userdel.
+func TestConflicts_PostgresUIDHeldIsNotAConflict(t *testing.T) {
 	h, f := quietHost(t)
-	f.On("getent passwd 999", out("ollama:x:999:999::/usr/share/ollama:/bin/false\n"), nil)
+	f.On("getent passwd 999", out("dnsmasq:x:999:65534::/var/lib/misc:/usr/sbin/nologin\n"), nil)
 	r := h.Conflicts(context.Background(), ports, false)
-	if r.Status != hostcheck.Failed || !r.Blocking {
+	if r.Status != hostcheck.OK {
 		t.Fatalf("%+v", r)
 	}
-	if !strings.Contains(r.Detail, "ollama") || !strings.Contains(r.Detail, "999") || !strings.Contains(r.Detail, "database files") {
-		t.Errorf("detail = %q", r.Detail)
+	for _, l := range f.Lines() {
+		if strings.HasPrefix(l, "getent passwd") {
+			t.Errorf("uid 999 is not checked any more: %s", l)
+		}
 	}
-	if !strings.Contains(r.Fix, "sudo userdel ollama") || !strings.Contains(r.Fix, "clean server") {
-		t.Errorf("fix = %q", r.Fix)
-	}
-
-	// The account that Basalith created itself is not a conflict.
-	h, f = quietHost(t)
-	f.On("getent passwd 999", out("basalith-postgres:x:999:985::/nonexistent:/usr/sbin/nologin\n"), nil)
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.OK {
-		t.Errorf("basalith-postgres: %+v", r)
-	}
-
-	// Dangerous name: displayed between quotes, no command proposed.
-	h, f = quietHost(t)
-	f.On("getent passwd 999", out("a$(id):x:999:999::/:/bin/false\n"), nil)
-	r = h.Conflicts(context.Background(), ports, false)
-	if r.Status != hostcheck.Failed || strings.Contains(r.Fix, "userdel") || !strings.Contains(r.Detail, `"a$(id)"`) {
-		t.Errorf("dangerous name: %+v", r)
-	}
-
-	// getent that fails other than "absent": we do not know, we block.
-	h, f = quietHost(t)
-	f.On("getent passwd 999", system.Result{}, &system.ExitError{Code: 3})
-	if r := h.Conflicts(context.Background(), ports, false); r.Status != hostcheck.Failed || !strings.Contains(r.Detail, "999") {
-		t.Errorf("getent failing: %+v", r)
+	if strings.Contains(r.Detail+r.Fix, "userdel") {
+		t.Errorf("%+v", r)
 	}
 }
 

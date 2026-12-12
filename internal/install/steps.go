@@ -139,7 +139,7 @@ func stepDocker(ctx context.Context, r *run) (string, error) {
 		return "", err
 	}
 	r.detail("system accounts and folders")
-	if _, _, _, err := units.EnsureUsers(ctx, r.i.Runner); err != nil {
+	if _, _, _, _, _, err := units.EnsureUsers(ctx, r.i.Runner); err != nil {
 		return "", err
 	}
 	if err := units.EnsureLayout(ctx, r.i.Files); err != nil {
@@ -873,6 +873,11 @@ func stepPostgres(ctx context.Context, r *run) (string, error) {
 	}
 	t := pgsetup.Tune(ram, r.settings.Pool.MaxConnections)
 	t.Port = r.in.PostgresPort
+	// The account already exists (step 1); resolved again for a run that
+	// resumes here. Not 999: the container runs as this uid (--user).
+	if t.UID, t.GID, err = units.PostgresAccountUID(ctx, r.i.Runner); err != nil {
+		return "", err
+	}
 	r.detail(t.Summary())
 	res, err := pgsetup.Ensure(ctx, r.i.Runner, r.i.Files, t, r.secrets.postgres, r.cfg.ICULocale, r.h.pauser(r.i.Runner, r.i.Files))
 	if err != nil {
@@ -926,7 +931,7 @@ func stepPooler(ctx context.Context, r *run) (string, error) {
 	if err := r.h.bootstrap(ctx, r.cfg.AdminDSN, engine.Secrets{AuthPassword: r.secrets.auth, ExplorerPassword: r.secrets.explorer}); err != nil {
 		return "", err
 	}
-	_, uid, gid, err := units.EnsureUsers(ctx, r.i.Runner)
+	_, uid, gid, _, _, err := units.EnsureUsers(ctx, r.i.Runner)
 	if err != nil {
 		return "", err
 	}

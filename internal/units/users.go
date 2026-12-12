@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,33 +21,36 @@ import (
 // aliases/ (basalith:basalith-pgbouncer) through its account. It is never
 // in the docker group (decision 5).
 //
-// First of all, uid 999 (PostgresUID) is reserved for an account with no rights,
-// "basalith-postgres": otherwise useradd --system often gives it to the first
-// account created, the console, which would then own the database files.
-func EnsureUsers(ctx context.Context, r system.Runner) (basalithUID, pgbouncerUID, pgbouncerGID int, err error) {
-	if err = reservePostgresUID(ctx, r); err != nil {
-		return 0, 0, 0, err
+// First of all, the Postgres account "basalith-postgres" (no rights) is
+// resolved (PostgresAccountUID), and its uid and gid are returned: it
+// takes uid 999 when it is free, otherwise useradd --system often gives 999
+// to the first account created, the console, which would then own the
+// database files.
+func EnsureUsers(ctx context.Context, r system.Runner) (basalithUID, pgbouncerUID, pgbouncerGID, postgresUID, postgresGID int, err error) {
+	fail := func(err error) (int, int, int, int, int, error) { return 0, 0, 0, 0, 0, err }
+	if postgresUID, postgresGID, err = PostgresAccountUID(ctx, r); err != nil {
+		return fail(err)
 	}
 	for _, name := range []string{userConsole, userPgbouncer, userLogs, userValkey} {
 		if err = ensureUser(ctx, r, name); err != nil {
-			return 0, 0, 0, err
+			return fail(err)
 		}
 	}
 	// The "basalith" group is created by useradd --user-group; it is
 	// checked anyway, for an account already there whose group has disappeared.
 	if _, err = ensureGroup(ctx, r, userConsole); err != nil {
-		return 0, 0, 0, err
+		return fail(err)
 	}
 	if basalithUID, err = uid(ctx, r, userConsole); err != nil {
-		return 0, 0, 0, err
+		return fail(err)
 	}
 	if pgbouncerUID, err = uid(ctx, r, userPgbouncer); err != nil {
-		return 0, 0, 0, err
+		return fail(err)
 	}
 	if pgbouncerGID, err = ensureGroup(ctx, r, userPgbouncer); err != nil {
-		return 0, 0, 0, err
+		return fail(err)
 	}
-	return basalithUID, pgbouncerUID, pgbouncerGID, nil
+	return basalithUID, pgbouncerUID, pgbouncerGID, postgresUID, postgresGID, nil
 }
 
 func userError(name string, err error) *Error {
@@ -123,50 +125,89 @@ func groupID(ctx context.Context, r system.Runner, name string) (int, error) {
 
 // PostgresUID is the uid of postgres in the postgres:18.7 image: the container
 // writes the database files under this uid, on the host
-// (/var/lib/basalith/postgres/18/docker).
+// (/var/lib/basalith/postgres/18/docker), unless it runs with --user (see
+// PostgresAccountUID).
 const PostgresUID = 999
 
-// userPostgres reserves PostgresUID on the host: no shell, no rights.
-const userPostgres = "basalith-postgres"
+// PostgresAccount owns the database files: no shell, no rights. Its uid is
+// PostgresUID when that was free at install time, otherwise another one.
+const PostgresAccount = "basalith-postgres"
 
-// safeAccount: an account name that can be quoted in a command to copy.
-var safeAccount = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*$`)
+const userPostgres = PostgresAccount
 
-// reservePostgresUID creates basalith-postgres with uid 999 if it is free.
-// Any other account that already has it is refused: it would own the files of
-// the database. hostcheck.Conflicts refuses it too before the install; this refusal
-// covers what the checks do not see (account created in the meantime).
-func reservePostgresUID(ctx context.Context, r system.Runner) error {
-	id := strconv.Itoa(PostgresUID)
-	res, err := r.Run(ctx, system.Cmd{Name: "getent", Args: []string{"passwd", id}})
+// PostgresAccountUID returns the uid and gid that Postgres runs as, those of
+// basalith-postgres, creating the account if it is missing:
+//
+//   - it exists (reinstall after "uninstall --keep-data", update): its ids,
+//     those of the files it owns;
+//   - otherwise, with uid 999 when it is free: the container runs without
+//     --user, as on every server installed so far;
+//   - otherwise (uid 999 held by another account, dnsmasq of docker.io for
+//     example), as a system account whose uid the system chooses: the
+//     container runs with --user.
+//
+// The account that holds 999 is never touched, and nothing is refused.
+func PostgresAccountUID(ctx context.Context, r system.Runner) (uid, gid int, err error) {
+	uid, gid, err = accountIDs(ctx, r, userPostgres)
 	if err == nil {
-		owner, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), ":")
-		if owner == userPostgres {
-			return nil
-		}
-		fix := "Use a clean server, or delete this account if it is not needed, then run sudo basalith install again."
-		switch {
-		case owner == userConsole || owner == userPgbouncer:
-			fix = "Delete it (sudo userdel " + owner + "), then run sudo basalith install again: it will be recreated with another ID."
-		case safeAccount.MatchString(owner):
-			fix = "Use a clean server, or delete this account if it is not needed (sudo userdel " + owner + "), then run sudo basalith install again."
-		}
-		return &Error{
-			Cause: "The system account " + strconv.Quote(owner) + " has ID " + id + ", the one Postgres uses in its container: it would own the database files.",
-			Fix:   fix,
-		}
+		return uid, gid, nil
 	}
 	var ee *system.ExitError
 	if !errors.As(err, &ee) {
-		return userError(userPostgres, err)
+		return 0, 0, userError(userPostgres, err)
 	}
-	if _, err := r.Run(ctx, system.Cmd{Name: "useradd", Args: []string{
-		"--system", "--uid", id, "--user-group", "--no-create-home",
-		"--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", userPostgres,
-	}}); err != nil {
-		return userError(userPostgres, err)
+	args := []string{"--system", "--user-group", "--no-create-home",
+		"--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", userPostgres}
+	free, err := uidFree(ctx, r, PostgresUID)
+	if err != nil {
+		return 0, 0, userError(userPostgres, err)
 	}
-	return nil
+	if free {
+		args = append([]string{"--system", "--uid", strconv.Itoa(PostgresUID)}, args[1:]...)
+	}
+	if _, err := r.Run(ctx, system.Cmd{Name: "useradd", Args: args}); err != nil {
+		return 0, 0, userError(userPostgres, err)
+	}
+	if uid, gid, err = accountIDs(ctx, r, userPostgres); err != nil {
+		return 0, 0, userError(userPostgres, err)
+	}
+	return uid, gid, nil
+}
+
+// uidFree says whether no account has id (getent passwd: exit 2, absent).
+func uidFree(ctx context.Context, r system.Runner, id int) (bool, error) {
+	_, err := r.Run(ctx, system.Cmd{Name: "getent", Args: []string{"passwd", strconv.Itoa(id)}})
+	if err == nil {
+		return false, nil
+	}
+	var ee *system.ExitError
+	if errors.As(err, &ee) && ee.Code == 2 {
+		return true, nil
+	}
+	return false, err
+}
+
+// accountIDs reads the uid and gid of name (id -u, id -g). An absent
+// account gives the *system.ExitError of id.
+func accountIDs(ctx context.Context, r system.Runner, name string) (uid, gid int, err error) {
+	read := func(flag string) (int, error) {
+		res, err := r.Run(ctx, system.Cmd{Name: "id", Args: []string{flag, name}})
+		if err != nil {
+			return 0, err
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(res.Stdout)))
+		if err != nil {
+			return 0, fmt.Errorf("unreadable ID of %s: %w", name, err)
+		}
+		return n, nil
+	}
+	if uid, err = read("-u"); err != nil {
+		return 0, 0, err
+	}
+	if gid, err = read("-g"); err != nil {
+		return 0, 0, err
+	}
+	return uid, gid, nil
 }
 
 // Accounts lists the system accounts created by EnsureUsers.
@@ -175,8 +216,8 @@ func Accounts() []string {
 }
 
 // KeptAccounts are the accounts that own files kept by
-// "uninstall --keep-data": basalith-postgres (the database folder, uid
-// 999), basalith (backups group) and basalith-valkey (the cache ACL
+// "uninstall --keep-data": basalith-postgres (the database folder; a
+// reinstall finds its uid again, PostgresAccountUID), basalith (backups group) and basalith-valkey (the cache ACL
 // folder). Deleting them would free their uid and gid for a future account.
 func KeptAccounts() []string { return []string{userPostgres, userConsole, userValkey} }
 

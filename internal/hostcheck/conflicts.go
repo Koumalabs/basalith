@@ -2,7 +2,6 @@ package hostcheck
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,8 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/basalith/basalith/internal/system"
 )
 
 // Postgres server package: postgresql or postgresql-16. The client
@@ -116,12 +113,6 @@ func (h Host) Conflicts(ctx context.Context, ports []PortUse, resumed bool) Resu
 			"Use a clean server, or remove it after backing up your data (sudo apt-get purge 'postgresql*'), then press Enter.")
 	}
 
-	if d, f, err := h.postgresUIDHeld(ctx); err != nil {
-		return timeoutFail(id, title, err)
-	} else if d != "" {
-		add(d, f)
-	}
-
 	if len(details) > 0 {
 		return fail(id, title, strings.Join(details, "; "), strings.Join(fixes, " "))
 	}
@@ -181,39 +172,4 @@ func (h Host) existingPostgres(ctx context.Context) (string, error) {
 		return "folder /var/lib/postgresql not empty", nil
 	}
 	return "", nil
-}
-
-// postgresUID is the uid of postgres in the postgres:18.7 image (see
-// units.PostgresUID); postgresAccount is the account that Basalith reserves for it.
-const (
-	postgresUID     = "999"
-	postgresAccount = "basalith-postgres"
-)
-
-// postgresUIDHeld returns a conflict (detail, fix) if an account other than
-// basalith-postgres has uid 999: the Postgres container writes the database files
-// under this uid, that account would own them. Only a timeout is
-// an error.
-func (h Host) postgresUIDHeld(ctx context.Context) (detail, fix string, err *timeoutError) {
-	res, rerr := run(ctx, h.Runner, "getent", "passwd", postgresUID)
-	if te, isTimeout := asTimeout(rerr); isTimeout {
-		return "", "", te
-	}
-	var ee *system.ExitError
-	if errors.As(rerr, &ee) && ee.Code == 2 {
-		return "", "", nil // no account: the uid is free
-	}
-	if rerr != nil {
-		return "could not check who has ID " + postgresUID + " (getent passwd " + postgresUID + ")",
-			"Run \"getent passwd " + postgresUID + "\" to see the error, then press Enter.", nil
-	}
-	owner, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), ":")
-	if owner == "" || owner == postgresAccount {
-		return "", "", nil
-	}
-	fix = "Use a clean server, or delete this account if it is not needed, then press Enter."
-	if safeName.MatchString(owner) {
-		fix = fmt.Sprintf("Use a clean server, or delete this account if it is not needed (sudo userdel %s), then press Enter.", owner)
-	}
-	return fmt.Sprintf("the system account %s has ID %s, the one Postgres uses in its container: it would have access to the database files", display(owner), postgresUID), fix, nil
 }

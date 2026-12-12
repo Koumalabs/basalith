@@ -59,6 +59,10 @@ func openUpgrade() (upgrade.Deps, func(), error) {
 			s, err := readSettings(files)
 			return install.IPMode(s), err
 		},
+		PostgresUID: func() (int, error) {
+			uid, _, err := system.LookupIDs(units.PostgresAccount, "")
+			return uid, err
+		},
 		ProbeDir: "/var/lib/basalith",
 		ForgetUnits: func(ctx context.Context) error {
 			return units.RemoveUnits(ctx, r, files, upgrade.ForgottenUnits...)

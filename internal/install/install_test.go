@@ -175,6 +175,36 @@ func TestInstall_SecondRunDoesNothing(t *testing.T) {
 	}
 }
 
+// Uid 999 held by another account (dnsmasq of docker.io), or a kept
+// basalith-postgres on another uid (reinstall after "uninstall --keep-data"):
+// the install goes through, Postgres runs as basalith-postgres, and nothing
+// suggests deleting an account.
+func TestInstall_PostgresRunsAsItsAccountWhenNot999(t *testing.T) {
+	for name, uid := range map[string]string{"999 held by dnsmasq": "998", "kept account": "997"} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.fake.On("getent passwd 999", out("dnsmasq:x:999:65534::/var/lib/misc:/usr/sbin/nologin\n"), nil)
+			fx.fake.On("id -u basalith-postgres", out(uid+"\n"), nil)
+			fx.fake.On("id -g basalith-postgres", out(uid+"\n"), nil)
+			_, err := fx.inst.Run(context.Background(), fx.inputs())
+			require.NoError(t, err)
+			runs := 0
+			for _, l := range fx.fake.Lines() {
+				assert.NotContains(t, l, "userdel")
+				if strings.HasPrefix(l, "docker run -d --name basalith-postgres ") {
+					runs++
+					assert.Contains(t, l, "--user "+uid+":"+uid+" ")
+				}
+			}
+			assert.Equal(t, 1, runs)
+			st, err := os.Stat(filepath.Join(fx.root, pgsetup.DataDir, "18/docker"))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), st.Mode().Perm())
+			assert.NotContains(t, fx.log.String(), "userdel")
+		})
+	}
+}
+
 func TestInstall_ResumeSkipsDone(t *testing.T) {
 	fx := newFixture(t)
 	fx.markDone(1, 2, 3)
@@ -183,7 +213,9 @@ func TestInstall_ResumeSkipsDone(t *testing.T) {
 
 	lines := fx.fake.Lines()
 	require.NotEmpty(t, lines)
-	assert.Equal(t, "docker inspect -f {{.State.Status}} basalith-postgres", lines[0], "the first command belongs to step 4")
+	// Step 4 reads the uid of basalith-postgres (read only), then the container.
+	assert.Equal(t, []string{"id -u basalith-postgres", "id -g basalith-postgres", "docker inspect -f {{.State.Status}} basalith-postgres"},
+		lines[:3], "the first commands belong to step 4")
 	for _, l := range lines {
 		if l == "ufw status" {
 			continue // reading of the summary: where SSH comes in
