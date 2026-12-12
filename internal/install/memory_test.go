@@ -44,6 +44,8 @@ func TestMemoryBase(t *testing.T) {
 	set2G := config.DefaultSettings()
 	set2G.PostgresMemory = 2 << 30
 	def := config.DefaultSettings()
+	set20G := config.DefaultSettings()
+	set20G.PostgresMemory = 20 << 30
 
 	for _, c := range []struct {
 		name  string
@@ -66,6 +68,7 @@ func TestMemoryBase(t *testing.T) {
 		{"recorded base", 7 << 30, recorded(3<<30, 1, 2, 3, 4), def, 3 << 30},
 		{"setting", 7 << 30, recorded(3<<30, 1, 2, 3, 4), set2G, 2 << 30},
 		{"setting on an existing server", 7 << 30, doneState(1, 2, 3, 4), set2G, 2 << 30},
+		{"setting beyond the RAM: the RAM", 7 << 30, doneState(1, 2, 3, 4), set20G, 8 << 30},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fx := newFixture(t)
@@ -157,10 +160,11 @@ func TestReconcile_ExistingServerKeepsTotalRAM(t *testing.T) {
 	assert.Equal(t, digest, fx.state().SettingsDigest)
 }
 
-// The setting wins; it is never written into the state.
+// The setting wins; it is never written into the state, where the first
+// install still records its own measure (used if the setting goes).
 func TestRun_PostgresMemorySetting(t *testing.T) {
 	fx := newFixture(t)
-	fx.busy(7 << 30)
+	fx.busy(3 << 30)
 	fx.writeConf(confWith(fx.settings(), map[string]string{config.KeyPostgresMemory: "2G"}))
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
@@ -168,9 +172,22 @@ func TestRun_PostgresMemorySetting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "shared_buffers = 512MB\n")
 	assert.Equal(t, "2G", fx.conf()[config.KeyPostgresMemory])
-	if in := fx.state().Installed; in != nil {
-		assert.Zero(t, in.MemoryBase)
-	}
+	in := fx.state().Installed
+	require.NotNil(t, in)
+	assert.Equal(t, uint64(3<<30), in.MemoryBase, "the measure, not the setting")
+}
+
+// A setting beyond the machine's RAM is capped at it, with one line in the log.
+func TestRun_PostgresMemoryCappedAtRAM(t *testing.T) {
+	fx := newFixture(t)
+	fx.busy(7 << 30)
+	fx.writeConf(confWith(fx.settings(), map[string]string{config.KeyPostgresMemory: "20G"}))
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	raw, err := os.ReadFile(filepath.Join(fx.root, pgsetup.ConfPath))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "shared_buffers = 2048MB\n")
+	assert.Contains(t, fx.log.String(), "BASALITH_POSTGRES_MEMORY (20 GB) is more than this machine's memory (8.0 GB): Basalith uses 8.0 GB.")
 }
 
 func TestRun_PostgresMemoryInvalidRefused(t *testing.T) {

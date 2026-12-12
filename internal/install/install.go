@@ -387,14 +387,22 @@ func (i *Installer) measureBase() (base, total uint64, err error) {
 }
 
 // memoryBase returns the memory, in bytes, Postgres and the cache are sized
-// from: BASALITH_POSTGRES_MEMORY when set; otherwise the base recorded at
+// from: BASALITH_POSTGRES_MEMORY when set (at most the total RAM); otherwise the base recorded at
 // the first install; otherwise, Postgres already sized (an installation
 // that recorded none: an earlier version, or a dedicated server), the total
 // RAM as before; otherwise (first install) the measure of measureBase.
 // Read only: stepPostgres records the measure (recordMemoryBase).
 func (i *Installer) memoryBase(st State, set config.Settings) (uint64, error) {
 	if set.PostgresMemory > 0 {
-		return uint64(set.PostgresMemory), nil
+		// Never beyond the machine: shared_buffers past the RAM keeps
+		// Postgres from starting (a "20G" typo on an 8 GB server).
+		want := uint64(set.PostgresMemory)
+		total, err := i.ram()
+		if err != nil || want <= total {
+			return want, nil
+		}
+		i.logf("   %s (%s) is more than this machine's memory (%s): Basalith uses %s.", config.KeyPostgresMemory, sizeText(want), sizeText(total), sizeText(total))
+		return total, nil
 	}
 	if st.Installed != nil && st.Installed.MemoryBase > 0 {
 		return st.Installed.MemoryBase, nil
