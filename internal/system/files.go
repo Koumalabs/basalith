@@ -1,6 +1,7 @@
 package system
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -532,4 +533,111 @@ func (f Files) TruncateOversize(path string, maxBytes int64, owner int, before f
 		return 0, fmt.Errorf("truncating %s: %w", full, err)
 	}
 	return st.Size(), nil
+}
+
+// KeepTail shortens path, if it exceeds maxBytes, to its last maxBytes at
+// most, cut at a line boundary (the partial first line is dropped), and
+// returns the number of bytes removed (0: nothing was done). The kept tail
+// is copied to the start of the same file and the file is then cut to that
+// length, on the same inode: a writer that opened it in append mode
+// (O_APPEND) goes on at the new end. Bytes appended while the tail is copied
+// are copied too; only those written between the last copy and the cut are
+// lost. Same checks as TruncateOversize (no symbolic link, no FIFO, regular
+// file, one link, owner), on the open descriptor; a file that fails them is
+// ignored without error.
+func (f Files) KeepTail(path string, maxBytes int64, owner int) (int64, error) {
+	full, err := f.resolve(path)
+	if err != nil {
+		return 0, err
+	}
+	file, err := os.OpenFile(full, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EISDIR) || errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("opening %s: %w", full, err)
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", full, err)
+	}
+	if !st.Mode().IsRegular() {
+		return 0, nil
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+		want := uint32(owner)
+		if f.Root != "" {
+			want = uint32(os.Geteuid())
+		}
+		if sys.Uid != want || sys.Nlink != 1 {
+			return 0, nil
+		}
+	}
+	size := st.Size()
+	if size <= maxBytes {
+		return 0, nil
+	}
+	cut, err := lineStart(file, size-maxBytes, size)
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", full, err)
+	}
+	// Copy [cut, end) to [0, end-cut), then whatever was appended meanwhile
+	// (a few rounds at most: the writer is a log copy, not a flood).
+	buf := make([]byte, 1<<20)
+	src, end := cut, size
+	for round := 0; round < 4 && src < end; round++ {
+		for src < end {
+			n, err := file.ReadAt(buf[:min(int64(len(buf)), end-src)], src)
+			if n > 0 {
+				if _, werr := file.WriteAt(buf[:n], src-cut); werr != nil {
+					return 0, fmt.Errorf("writing %s: %w", full, werr)
+				}
+				src += int64(n)
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return 0, fmt.Errorf("reading %s: %w", full, err)
+			}
+		}
+		if st, err := file.Stat(); err == nil {
+			end = st.Size()
+		}
+	}
+	keep := src - cut
+	if end < src {
+		// Emptied by someone else meanwhile (the console's collector empties
+		// it after reading): what was copied is stale, follow that emptying.
+		keep = 0
+	}
+	if err := file.Truncate(keep); err != nil {
+		return 0, fmt.Errorf("truncating %s: %w", full, err)
+	}
+	return cut, nil
+}
+
+// lineStart returns the first line start at or after from (size if the
+// rest is one unfinished line).
+func lineStart(file *os.File, from, size int64) (int64, error) {
+	if from == 0 {
+		return 0, nil
+	}
+	buf := make([]byte, 64<<10)
+	pos := from - 1 // the byte before from: a newline there means from starts a line
+	for pos < size {
+		n, err := file.ReadAt(buf[:min(int64(len(buf)), size-pos)], pos)
+		if i := bytes.IndexByte(buf[:n], '\n'); i >= 0 {
+			return pos + int64(i) + 1, nil
+		}
+		pos += int64(n)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return 0, err
+		}
+	}
+	return size, nil
 }

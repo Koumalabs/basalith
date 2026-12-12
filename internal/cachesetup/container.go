@@ -116,12 +116,14 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	if err != nil {
 		return false, err
 	}
+	replaced := "" // the image of a container replaced by one on Image
 	if exists {
 		image, err := containerImage(ctx, r)
 		if err != nil {
 			return false, err
 		}
 		if image != Image {
+			replaced = image
 			if err := remove(ctx, r); err != nil {
 				return false, diagnose(ctx, r, c.Port, err)
 			}
@@ -183,6 +185,10 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	defer a.Close()
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
 		return false, err
+	}
+	if replaced != "" {
+		// Basalith's former images, keeping the replaced one for a rollback.
+		pgsetup.PruneFormerImages(ctx, r, Pins, Image, replaced)
 	}
 	return changed, nil
 }

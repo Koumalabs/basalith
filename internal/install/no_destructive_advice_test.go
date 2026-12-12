@@ -29,6 +29,7 @@ var destructive = []string{
 var destructiveAllowed = map[string]string{
 	"userdel": "the name of the command Basalith runs on its own accounts (units.RemoveUsers), never shown as advice",
 	"Basalith installed Docker. To remove it: sudo apt-get purge ": "uninstall summary, written only when install-state.json lists Installed.DockerPackages, followed by exactly those packages",
+	": installed by Basalith. To remove: sudo apt-get purge ":      "uninstall summary (packagesLeft), written only when install-state.json lists Installed.Packages, preceded and followed by exactly those packages",
 	"DELUSER":                           "a Valkey ACL command Basalith sends to its own cache (cache.Admin), for a cache user the console created, not a system account",
 	"Run sudo systemctl disable --now ": "removeUnitsError (install/steps.go): followed by a Basalith unit of a module being disabled",
 	"Warning: %s %s; run sudo systemctl disable --now %s.\n": "upgrade rollback (stopOnRollback): the units of StoppedOnRollback, all Basalith's",

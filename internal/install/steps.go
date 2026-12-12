@@ -1082,10 +1082,47 @@ func stepGuard(ctx context.Context, r *run) (string, error) {
 		}
 		return "disabled", nil
 	}
-	if err := guard.Ensure(ctx, r.i.Runner, r.i.Files, r.in.PoolerPort); err != nil {
+	installed, err := guard.Ensure(ctx, r.i.Runner, r.i.Files, r.in.PoolerPort)
+	// Recorded even when the step fails: the packages are there all the same.
+	if rerr := r.recordPackages(installed, err != nil); rerr != nil && err == nil {
+		return "", rerr
+	} else if rerr != nil {
+		r.i.logf("   cannot record what Basalith installed: %s", shortErr(rerr))
+	}
+	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("fail2ban watches port %d", r.in.PoolerPort), nil
+}
+
+// recordPackages adds to the state the packages guard.Ensure installed. The
+// record is only ever added to. PackagesChecked (what was not installed was
+// already there) is set only when this version knew the server from its
+// first install: a first run of the step, or a step redone on a server whose
+// step 1 recorded Docker (DockerChecked). Otherwise an earlier version may
+// have installed them: unknown.
+func (r *run) recordPackages(pkgs []string, failed bool) error {
+	if r.st == nil {
+		return nil
+	}
+	in := r.st.Installed
+	checked := !failed && (!r.redoing || (in != nil && in.DockerChecked))
+	if len(pkgs) == 0 && (!checked || (in != nil && in.PackagesChecked)) {
+		return nil
+	}
+	if in == nil {
+		in = &Installed{}
+	}
+	for _, p := range pkgs {
+		if !slices.Contains(in.Packages, p) {
+			in.Packages = append(in.Packages, p)
+		}
+	}
+	if checked {
+		in.PackagesChecked = true
+	}
+	r.st.Installed = in
+	return r.st.Save()
 }
 
 // Step 7: the systemd units, then the metrics collector and the

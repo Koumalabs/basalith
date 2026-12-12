@@ -164,3 +164,31 @@ func trimLoss(entries []TrimEntry, saved int64, have bool) (lost, cursor int64) 
 	}
 	return lost, cursor
 }
+
+// MaxPoolerLogBytes caps units.PoolerLogPath. The console's collector
+// empties it after reading (above 16 MiB); this cap holds when the collector
+// does not run.
+const MaxPoolerLogBytes = 50 << 20
+
+// lookupLogsUID reads the uid of the account that writes the pooler log
+// (replaced in the tests).
+var lookupLogsUID = func(name string) (int, error) {
+	uid, _, err := system.LookupIDs(name, "")
+	return uid, err
+}
+
+// TrimPoolerLog keeps the last maxBytes of the pooler log (cut at a line
+// boundary), on the same inode: basalith-pooler-log.service appends to it
+// and goes on at the new end. Only a regular file of the basalith-logs
+// account is touched. Returns the number of bytes dropped (0: nothing done).
+func TrimPoolerLog(f system.Files, path string, maxBytes int64) (int64, error) {
+	owner := -1
+	if f.Root == "" {
+		uid, err := lookupLogsUID(units.PoolerLogOwner)
+		if err != nil {
+			return 0, nil // no account: Basalith's log is not there
+		}
+		owner = uid
+	}
+	return f.KeepTail(path, maxBytes, owner)
+}

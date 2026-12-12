@@ -24,6 +24,7 @@ import (
 	"github.com/basalith/basalith/internal/status"
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
+	"github.com/basalith/basalith/internal/units"
 	"github.com/basalith/basalith/internal/upgrade"
 )
 
@@ -61,9 +62,19 @@ func commonLock(ctx context.Context, wait time.Duration) (func(), error) {
 // INVOCATION_ID to every service it starts (timers included).
 func fromTimer() bool { return os.Getenv("INVOCATION_ID") != "" }
 
-// trimLogs caps the Postgres log directory (basalith logs trim).
+// trimLogs caps the Postgres log directory and the pooler log (basalith
+// logs trim).
 func trimLogs(ctx context.Context) ([]string, error) {
-	return status.Trim(ctx, system.NewExecRunner(io.Discard), system.Files{}, pgsetup.HostLogDir, status.MaxLogFileBytes, time.Now())
+	return trimLogsIn(ctx, system.NewExecRunner(io.Discard), system.Files{}, time.Now())
+}
+
+func trimLogsIn(ctx context.Context, r system.Runner, f system.Files, now time.Time) ([]string, error) {
+	names, err := status.Trim(ctx, r, f, pgsetup.HostLogDir, status.MaxLogFileBytes, now)
+	dropped, perr := status.TrimPoolerLog(f, units.PoolerLogPath, status.MaxPoolerLogBytes)
+	if dropped > 0 {
+		names = append(names, filepath.Base(units.PoolerLogPath))
+	}
+	return names, errors.Join(err, perr)
 }
 
 // openProjects creates the engine on demand, when a `project` command runs.

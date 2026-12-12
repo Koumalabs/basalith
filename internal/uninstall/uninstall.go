@@ -115,6 +115,9 @@ func Run(ctx context.Context, d Deps, o Options) error {
 	u := &run{Deps: d, conf: conf, backups: backupDir(conf), user: user, roots: planRoots(d.Files, user),
 		installed: readInstalled(d.Files)}
 	u.backupsReal = realOf(d.Files, u.backups)
+	// Read only, before any removal (dpkg-query runs while the binary is
+	// still there).
+	u.packagesLeft = packagesLeft(ctx, d.Runner, d.Files, u.installed)
 	// The data as before any removal: without --keep-data, those that
 	// remain on an untracked target are named at the end.
 	u.before = []keptPath{resolveKept(d.Files, pgData, "Postgres 18", false)}
@@ -630,6 +633,9 @@ type run struct {
 	// before: Postgres and the backups under /var/lib/basalith, read
 	// before any removal.
 	before []keptPath
+	// packagesLeft: the "Left on this server" lines of the packages and of
+	// the Docker apt source and key, read before any removal (packagesLeft).
+	packagesLeft []string
 }
 
 // kept returns all the kept paths at this moment.
@@ -1203,29 +1209,30 @@ func (u *run) summary(keep bool, kept, locked []string) {
 	for _, n := range u.notes {
 		fmt.Fprintln(u.Out, n)
 	}
+	// What stays on the server, one line each.
+	var left []string
 	if keep && len(kept) > 0 {
-		fmt.Fprintln(u.Out, "Data kept, with its configuration:")
-		for _, k := range kept {
-			fmt.Fprintln(u.Out, "  "+k)
-		}
-		fmt.Fprintln(u.Out, "sudo basalith install will pick them up as they are.")
+		left = append(left, "Data kept, with its configuration: "+strings.Join(kept, ", ")+
+			". sudo basalith install will pick them up as they are.")
 	}
 	if len(locked) > 0 {
-		fmt.Fprintln(u.Out, "Accounts kept, locked and without a shell (they own the kept files):")
-		for _, l := range locked {
-			fmt.Fprintln(u.Out, "  "+l)
-		}
+		left = append(left, "Accounts kept, locked and without a shell (they own the kept files): "+strings.Join(locked, ", "))
 	}
 	if !keep {
-		u.leftovers()
+		left = append(left, u.leftovers()...)
 	}
 	if !keep && !u.backupsInData() && u.exists(u.backups) {
-		fmt.Fprintf(u.Out, "Backups left in place, outside %s: %s\n", dataRoot, u.backups)
+		left = append(left, fmt.Sprintf("Backups left in place, outside %s: %s", dataRoot, u.backups))
 	}
 	if cert := userCert(u.conf); cert != "" {
-		fmt.Fprintf(u.Out, "Your certificate (%s) was not touched.\n", cert)
+		left = append(left, fmt.Sprintf("Your certificate (%s) was not touched.", cert))
 	}
-	fmt.Fprintln(u.Out, dockerAdvice(u.installed))
+	left = append(left, dockerAdvice(u.installed))
+	left = append(left, u.packagesLeft...)
+	fmt.Fprintln(u.Out, "Left on this server:")
+	for _, l := range left {
+		fmt.Fprintln(u.Out, "  "+l)
+	}
 }
 
 // dockerAdvice names a removal command only for the Docker packages
@@ -1253,9 +1260,91 @@ func readInstalled(f system.Files) *install.Installed {
 	return st.Installed
 }
 
+// packagesLeft returns the lines for the Docker apt source and key and for
+// the fail2ban packages. Nothing here is removed: the source and key while
+// Docker stays (Basalith never removes Docker), the packages because the
+// user may use them. A removal command is given only for the packages
+// Basalith recorded installing; the others are named, without a command,
+// only when nothing says they were already there (state from an earlier
+// version) and dpkg lists them as installed.
+func packagesLeft(ctx context.Context, r system.Runner, f system.Files, in *install.Installed) []string {
+	var lines []string
+	// The source and key: Basalith's when recorded, maybe Basalith's when
+	// unknown; the user's when step 1 knew and did not write them.
+	unknownDocker := in == nil || !in.DockerChecked
+	var names, paths []string
+	for _, it := range []struct {
+		name, path string
+		mine       bool
+	}{
+		{"source", units.DockerSourcePath, in != nil && in.DockerSource},
+		{"key", units.DockerKeyPath, in != nil && in.DockerKey},
+	} {
+		if (it.mine || unknownDocker) && exists(f, it.path) {
+			names, paths = append(names, it.name), append(paths, it.path)
+		}
+	}
+	switch len(names) {
+	case 2:
+		lines = append(lines, "Docker apt source and key ("+strings.Join(paths, ", ")+"): kept: Docker needs them for its updates.")
+	case 1:
+		lines = append(lines, "Docker apt "+names[0]+" ("+paths[0]+"): kept: Docker needs it for its updates.")
+	}
+
+	var recorded []string
+	if in != nil {
+		recorded = in.Packages
+	}
+	if len(recorded) > 0 {
+		lines = append(lines, strings.Join(recorded, ", ")+": installed by Basalith. To remove: sudo apt-get purge "+strings.Join(recorded, " "))
+	}
+	if in != nil && in.PackagesChecked {
+		return lines // the others were already there: the user's
+	}
+	var others []string
+	for _, p := range guard.Packages() {
+		if !slices.Contains(recorded, p) {
+			others = append(others, p)
+		}
+	}
+	if present := installedPackages(ctx, r, others); len(present) > 0 {
+		lines = append(lines, strings.Join(present, ", ")+": left installed. Basalith cannot tell whether it installed them.")
+	}
+	return lines
+}
+
+// installedPackages returns those of pkgs that dpkg lists as installed
+// ("ii"). dpkg-query exits 1 when one is unknown and prints the others: its
+// output is read whatever the exit code.
+func installedPackages(ctx context.Context, r system.Runner, pkgs []string) []string {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	res, _ := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f=${Package} ${db:Status-Abbrev}\n"}, pkgs...)})
+	there := map[string]bool{}
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		if fields := strings.Fields(l); len(fields) >= 2 && fields[1] == "ii" {
+			there[fields[0]] = true
+		}
+	}
+	var out []string
+	for _, p := range pkgs {
+		if there[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func exists(f system.Files, p string) bool {
+	_, err := f.Lstat(p)
+	return err == nil
+}
+
 // leftovers (without --keep-data) names the Postgres data and backups left on
 // the target of a link not followed: neither gone, nor kept for the user.
-func (u *run) leftovers() {
+func (u *run) leftovers() []string {
+	var lines []string
 	for _, b := range u.before {
 		if !b.exists || !u.exists(b.real) {
 			continue
@@ -1264,11 +1353,12 @@ func (u *run) leftovers() {
 			continue // kept for the certificate: already said
 		}
 		if b.logical == pgData {
-			fmt.Fprintf(u.Out, "%s (%s) stays under %s (link not followed): delete it yourself if you no longer want it.\n", b.why, b.logical, b.real)
+			lines = append(lines, fmt.Sprintf("%s (%s) stays under %s (link not followed): delete it yourself if you no longer want it.", b.why, b.logical, b.real))
 		} else {
-			fmt.Fprintf(u.Out, "%s (%s) stay under %s (link not followed): delete them yourself if you no longer want them.\n", b.why, b.logical, b.real)
+			lines = append(lines, fmt.Sprintf("%s (%s) stay under %s (link not followed): delete them yourself if you no longer want them.", b.why, b.logical, b.real))
 		}
 	}
+	return lines
 }
 
 func humanSize(n int64) string {

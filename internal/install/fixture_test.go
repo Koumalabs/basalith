@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -165,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	fake.On("docker inspect -f {{range .Config.Env}}{{println .}}{{end}} basalith-postgres", out("PGPORT=5432\n"), nil)
 	fake.On("docker exec basalith-postgres pg_isready", out("accepting connections\n"), nil)
 	// Step 6.
-	fake.On("dpkg-query -W -f ${Status}\n", out(strings.Repeat("install ok installed\n", 3)), nil)
+	fake.On(guardDpkg, out("fail2ban ii \npython3-systemd ii \nnftables ii \n"), nil)
 	fake.On("systemctl is-active fail2ban", out("active\n"), nil)
 	fake.On("fail2ban-client", out(""), nil)
 

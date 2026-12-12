@@ -83,8 +83,13 @@ type Installed struct {
 	// Basalith's).
 	DockerSource bool `json:"dockerSource,omitempty"`
 	DockerKey    bool `json:"dockerKey,omitempty"`
-	// Packages are the other packages Basalith installed.
+	// Packages are the other packages Basalith installed (fail2ban and its
+	// companions, see guard.Packages).
 	Packages []string `json:"packages,omitempty"`
+	// PackagesChecked: the fail2ban step ran with this version and knew what
+	// was there before it; a package of guard.Packages missing from Packages
+	// was then already there. False: unknown.
+	PackagesChecked bool `json:"packagesChecked,omitempty"`
 	// MemoryBase is the memory, in bytes, the settings are computed from.
 	MemoryBase uint64 `json:"memoryBase,omitempty"`
 }

@@ -52,6 +52,8 @@ type machine struct {
 	// hidden: like foreign, but `docker ps` does not see it (only the
 	// refusal of `docker rmi` reveals it).
 	hidden map[string]bool
+	// dpkg: the packages dpkg lists as installed ("ii").
+	dpkg map[string]bool
 }
 
 func (m *machine) path(p string) string { return filepath.Join(m.root, p) }
@@ -129,6 +131,23 @@ func (m *machine) Run(_ context.Context, c system.Cmd) (system.Result, error) {
 		return ok, nil
 	case c.Name == "docker":
 		return m.docker(c.Args)
+	case c.Name == "dpkg-query":
+		var b strings.Builder
+		missing := false
+		for _, a := range c.Args {
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
+			if m.dpkg[a] {
+				b.WriteString(a + " ii \n")
+			} else {
+				missing = true
+			}
+		}
+		if missing {
+			return system.Result{Stdout: []byte(b.String())}, &system.ExitError{Code: 1}
+		}
+		return system.Result{Stdout: []byte(b.String())}, nil
 	}
 	m.t.Errorf("unexpected command: %s", line)
 	return ok, nil
@@ -1312,8 +1331,112 @@ func TestUninstall_DockerAdviceFromInstalledState(t *testing.T) {
 			require.NoError(t, err, out)
 			assert.Contains(t, out, c.want+"\n", "%s keep=%v", c.name, keep)
 			if !strings.Contains(c.installed, "dockerPackages") {
-				assert.NotContains(t, out, "purge", "%s keep=%v", c.name, keep)
+				assert.NotContains(t, out, "purge docker", "%s keep=%v", c.name, keep)
 			}
 		}
 	}
+}
+
+// leftList returns the lines of the "Left on this server" list.
+func leftList(t *testing.T, out string) []string {
+	t.Helper()
+	_, after, ok := strings.Cut(out, "Left on this server:\n")
+	require.True(t, ok, out)
+	var lines []string
+	for _, l := range strings.Split(after, "\n") {
+		if !strings.HasPrefix(l, "  ") {
+			break
+		}
+		lines = append(lines, strings.TrimPrefix(l, "  "))
+	}
+	return lines
+}
+
+const (
+	dockerSource = "/etc/apt/sources.list.d/docker.sources"
+	dockerKey    = "/etc/apt/keyrings/docker.asc"
+	purgeGuard   = "fail2ban, python3-systemd: installed by Basalith. To remove: sudo apt-get purge fail2ban python3-systemd"
+	sourceKept   = "Docker apt source and key (" + dockerSource + ", " + dockerKey + "): kept: Docker needs them for its updates."
+)
+
+// Uninstall ends with what stays on the server, one line each: Docker, its
+// apt source and key (never removed while Docker stays), the packages
+// Basalith installed with the command to remove exactly those, and the kept
+// data.
+func TestUninstall_LeftOnThisServer_Recorded(t *testing.T) {
+	m := full(t)
+	m.put(dockerSource, "Types: deb\n")
+	m.put(dockerKey, "key")
+	m.put("/var/lib/basalith/install-state.json", `{"version":1,"inputs":{"domain":"`+domain+`"},"done":{},`+
+		`"installed":{"dockerChecked":true,"dockerPackages":["docker-ce"],"dockerSource":true,"dockerKey":true,`+
+		`"packages":["fail2ban","python3-systemd"],"packagesChecked":true}}`)
+	out, err := run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.Equal(t, []string{
+		"Basalith installed Docker. To remove it: sudo apt-get purge docker-ce",
+		sourceKept,
+		purgeGuard,
+	}, leftList(t, out))
+	assert.True(t, m.exists(dockerSource), "never removed while Docker stays")
+	assert.True(t, m.exists(dockerKey))
+	assert.NotContains(t, strings.Join(leftList(t, out), "\n"), "nftables", "already there before Basalith: not Basalith's")
+	assert.Equal(t, -1, m.has("dpkg-query"), "the record is enough")
+}
+
+// State from an earlier version: the packages are named without any
+// command, and only those that are installed.
+func TestUninstall_LeftOnThisServer_Unknown(t *testing.T) {
+	m := full(t)
+	m.dpkg = map[string]bool{"fail2ban": true, "nftables": true}
+	m.put(dockerSource, "Types: deb\n")
+	m.put(dockerKey, "key")
+	out, err := run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.Equal(t, []string{
+		"Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager.",
+		sourceKept,
+		"fail2ban, nftables: left installed. Basalith cannot tell whether it installed them.",
+	}, leftList(t, out))
+	assert.NotContains(t, out, "purge")
+	assert.NotContains(t, out, "python3-systemd")
+}
+
+// Docker, its source and the packages were already there: they are the
+// user's, the list names only the Docker line.
+func TestUninstall_LeftOnThisServer_AlreadyThere(t *testing.T) {
+	m := full(t)
+	m.dpkg = map[string]bool{"fail2ban": true, "python3-systemd": true, "nftables": true}
+	m.put(dockerSource, "Types: deb\n")
+	m.put("/var/lib/basalith/install-state.json", `{"version":1,"inputs":{"domain":"`+domain+`"},"done":{},`+
+		`"installed":{"dockerChecked":true,"packagesChecked":true}}`)
+	out, err := run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.Equal(t, []string{"Docker was already there before Basalith: left as is."}, leftList(t, out))
+	assert.NotContains(t, out, "purge")
+}
+
+// Only one of the two written by Basalith is still there.
+func TestUninstall_LeftOnThisServer_KeyOnly(t *testing.T) {
+	m := full(t)
+	m.put(dockerKey, "key")
+	m.put("/var/lib/basalith/install-state.json", `{"version":1,"inputs":{"domain":"`+domain+`"},"done":{},`+
+		`"installed":{"dockerChecked":true,"dockerPackages":["docker-ce"],"dockerSource":true,"dockerKey":true,"packagesChecked":true}}`)
+	out, err := run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.Contains(t, leftList(t, out), "Docker apt key ("+dockerKey+"): kept: Docker needs it for its updates.")
+}
+
+// --keep-data: the kept data and the locked accounts are in the list.
+func TestUninstall_LeftOnThisServer_KeepData(t *testing.T) {
+	m := full(t)
+	out, err := run(m, "", false, uninstall.Options{KeepData: true, Yes: true})
+	require.NoError(t, err, out)
+	left := leftList(t, out)
+	require.GreaterOrEqual(t, len(left), 3, out)
+	assert.True(t, strings.HasPrefix(left[0], "Data kept, with its configuration: /var/lib/basalith/postgres/18 ("), left[0])
+	assert.Contains(t, left[0], "/var/lib/basalith/backups (2.0 Kio)")
+	assert.True(t, strings.HasSuffix(left[0], ". sudo basalith install will pick them up as they are."), left[0])
+	assert.True(t, strings.HasPrefix(left[1], "Accounts kept, locked and without a shell (they own the kept files): "), left[1])
+	assert.Contains(t, left[1], "basalith-postgres (uid 999, gid 999)")
+	assert.Contains(t, left, "Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager.")
 }

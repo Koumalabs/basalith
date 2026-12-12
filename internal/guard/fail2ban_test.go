@@ -163,11 +163,45 @@ const (
 	active  = "systemctl is-active fail2ban"
 	enable  = "systemctl enable --now fail2ban"
 	reload  = "fail2ban-client reload"
-	dpkg    = "dpkg-query -W -f ${Status}\n fail2ban python3-systemd nftables"
+	dpkg    = "dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n fail2ban python3-systemd nftables"
 	status  = "fail2ban-client status basalith-pgbouncer"
 	filterP = "etc/fail2ban/filter.d/basalith-pgbouncer.conf"
 	jailP   = "etc/fail2ban/jail.d/basalith.conf"
 )
+
+// ensureErr: Ensure when only its error matters.
+func ensureErr(ctx context.Context, r system.Runner, f system.Files, port int) error {
+	_, err := guard.Ensure(ctx, r, f, port)
+	return err
+}
+
+// Ensure returns the packages it installed: only those dpkg did not list as
+// installed ("ii") before, never one already there or half removed ("rc").
+func TestEnsure_ReturnsOnlyThePackagesItInstalled(t *testing.T) {
+	cases := []struct {
+		name, dpkg string
+		want       []string
+	}{
+		{"none there", "", []string{"fail2ban", "python3-systemd", "nftables"}},
+		{"nftables there", "nftables ii \n", []string{"fail2ban", "python3-systemd"}},
+		{"fail2ban removed, config left", "fail2ban rc \nnftables ii \n", []string{"fail2ban", "python3-systemd"}},
+		{"all there", "fail2ban ii \npython3-systemd ii \nnftables ii \n", nil},
+	}
+	for _, c := range cases {
+		fk := ensureFake(t).On("dpkg-query", system.Result{Stdout: []byte(c.dpkg)}, &system.ExitError{Code: 1})
+		if strings.Count(c.dpkg, " ii ") == 3 {
+			fk = ensureFake(t).On("dpkg-query", system.Result{Stdout: []byte(c.dpkg)}, nil)
+		}
+		got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.want, got, c.name)
+	}
+	// apt fails: nothing is reported as installed.
+	fk := ensureFake(t).On(aptU, system.Result{}, nil).On(aptI, system.Result{}, &system.ExitError{Code: 100, Stderr: "E: broken"})
+	got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)
+	require.Error(t, err)
+	assert.Empty(t, got)
+}
 
 func ensureFake(t *testing.T) *systemtest.Fake {
 	return systemtest.New(t).On("apt-get", system.Result{}, nil).
@@ -179,7 +213,7 @@ func ensureFake(t *testing.T) *systemtest.Fake {
 func TestEnsure_ActiveReloads(t *testing.T) {
 	root := t.TempDir()
 	fk := ensureFake(t)
-	require.NoError(t, guard.Ensure(context.Background(), fk, system.Files{Root: root}, 6432))
+	require.NoError(t, ensureErr(context.Background(), fk, system.Files{Root: root}, 6432))
 	assert.Equal(t, []string{dpkg, aptI, active, reload, status}, fk.Lines())
 	assert.Contains(t, fk.Calls()[1].Cmd.Env, "DEBIAN_FRONTEND=noninteractive")
 
@@ -195,7 +229,7 @@ func TestEnsure_ActiveReloads(t *testing.T) {
 
 func TestEnsure_InactiveEnables(t *testing.T) {
 	fk := ensureFake(t).On(active, system.Result{}, &system.ExitError{Code: 3, Stderr: "inactive"})
-	require.NoError(t, guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432))
+	require.NoError(t, ensureErr(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432))
 	assert.Equal(t, []string{dpkg, aptI, active, enable, status}, fk.Lines())
 }
 
@@ -203,7 +237,7 @@ func TestEnsure_Idempotent(t *testing.T) {
 	root := t.TempDir()
 	fk := ensureFake(t)
 	for range 2 {
-		require.NoError(t, guard.Ensure(context.Background(), fk, system.Files{Root: root}, 6432))
+		require.NoError(t, ensureErr(context.Background(), fk, system.Files{Root: root}, 6432))
 	}
 	assert.Equal(t, []string{dpkg, aptI, active, reload, status, dpkg, aptI, active, reload, status}, fk.Lines())
 	got, err := os.ReadFile(filepath.Join(root, jailP))
@@ -212,15 +246,15 @@ func TestEnsure_Idempotent(t *testing.T) {
 }
 
 func TestEnsure_SkipsAptWhenInstalled(t *testing.T) {
-	ok := strings.Repeat("install ok installed\n", 3)
+	ok := "fail2ban ii \npython3-systemd ii \nnftables ii \n"
 	fk := ensureFake(t).On("dpkg-query", system.Result{Stdout: []byte(ok)}, nil)
-	require.NoError(t, guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432))
+	require.NoError(t, ensureErr(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432))
 	assert.Equal(t, []string{dpkg, active, reload, status}, fk.Lines())
 
 	// Only one package is missing: we install.
-	part := "install ok installed\ninstall ok installed\n"
+	part := "fail2ban ii \npython3-systemd ii \n"
 	fk = ensureFake(t).On("dpkg-query", system.Result{Stdout: []byte(part)}, nil)
-	require.NoError(t, guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432))
+	require.NoError(t, ensureErr(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432))
 	assert.Equal(t, []string{dpkg, aptI, active, reload, status}, fk.Lines())
 }
 
@@ -228,7 +262,7 @@ func TestEnsure_WaitsForJail(t *testing.T) {
 	guard.SetPoll(t, time.Millisecond, 5*time.Second)
 	fk := ensureFake(t)
 	run := &failN{Fake: fk, prefix: status, n: 3}
-	require.NoError(t, guard.Ensure(context.Background(), run, system.Files{Root: t.TempDir()}, 6432))
+	require.NoError(t, ensureErr(context.Background(), run, system.Files{Root: t.TempDir()}, 6432))
 	assert.Equal(t, 4, run.calls)
 }
 
@@ -252,7 +286,7 @@ func (f *failN) Run(ctx context.Context, c system.Cmd) (system.Result, error) {
 func TestEnsure_JailNeverAnswers(t *testing.T) {
 	guard.SetPoll(t, time.Millisecond, 30*time.Millisecond)
 	fk := ensureFake(t).On(status, system.Result{}, &system.ExitError{Code: 255, Stderr: "SECRET-LEAK"})
-	err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)
+	err := ensureErr(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)
 	var ge *guard.Error
 	require.ErrorAs(t, err, &ge)
 	assert.Equal(t, "fail2ban is not watching the pooler.", ge.Cause)
@@ -268,7 +302,7 @@ func TestEnsure_RespectsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err := guard.Ensure(ctx, fk, system.Files{Root: t.TempDir()}, 6432)
+	err := ensureErr(ctx, fk, system.Files{Root: t.TempDir()}, 6432)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 5*time.Second)
@@ -277,7 +311,7 @@ func TestEnsure_RespectsContext(t *testing.T) {
 func TestEnsure_RejectsBadPort(t *testing.T) {
 	for _, p := range []int{0, -1, 65536} {
 		fk := systemtest.New(t)
-		err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, p)
+		err := ensureErr(context.Background(), fk, system.Files{Root: t.TempDir()}, p)
 		var ge *guard.Error
 		require.ErrorAs(t, err, &ge, p)
 		assert.Empty(t, fk.Lines(), "nothing must be run")
@@ -297,40 +331,40 @@ func TestEnsure_ErrorsCarryFixes(t *testing.T) {
 	t.Run("apt busy", func(t *testing.T) {
 		fk := systemtest.New(t).On("dpkg-query", system.Result{}, &system.ExitError{Code: 1}).On(aptU, system.Result{}, nil).
 			On(aptI, system.Result{}, &system.ExitError{Code: 100, Stderr: "Could not get lock SECRET-LEAK"})
-		ge := asErr(t, guard.Ensure(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
+		ge := asErr(t, ensureErr(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
 		assert.Contains(t, ge.Fix, "Wait a few minutes")
 	})
 	t.Run("apt fails", func(t *testing.T) {
 		fk := systemtest.New(t).On("dpkg-query", system.Result{}, &system.ExitError{Code: 1}).On(aptU, system.Result{}, nil).
 			On(aptI, system.Result{}, &system.ExitError{Code: 100, Stderr: "E: SECRET-LEAK"})
-		ge := asErr(t, guard.Ensure(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
+		ge := asErr(t, ensureErr(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
 		assert.Contains(t, ge.Fix, "sudo apt-get install fail2ban python3-systemd nftables")
 	})
 	t.Run("write failed", func(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(root, "etc"), nil, 0o644)) // "etc" is a file
-		asErr(t, guard.Ensure(ctx, ensureFake(t), system.Files{Root: root}, 6432))
+		asErr(t, ensureErr(ctx, ensureFake(t), system.Files{Root: root}, 6432))
 	})
 	t.Run("systemctl absent", func(t *testing.T) {
 		fk := ensureFake(t).On(active, system.Result{}, fmt.Errorf("launch: %w", exec.ErrNotFound))
-		asErr(t, guard.Ensure(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
+		asErr(t, ensureErr(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
 	})
 	t.Run("enable fails", func(t *testing.T) {
 		fk := ensureFake(t).On(active, system.Result{}, &system.ExitError{Code: 3}).
 			On(enable, system.Result{}, &system.ExitError{Code: 1, Stderr: "SECRET-LEAK"})
-		ge := asErr(t, guard.Ensure(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
+		ge := asErr(t, ensureErr(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
 		assert.Contains(t, ge.Fix, "systemctl status fail2ban")
 	})
 	t.Run("reload fails", func(t *testing.T) {
 		fk := ensureFake(t).On(reload, system.Result{}, &system.ExitError{Code: 255, Stderr: "SECRET-LEAK"})
-		ge := asErr(t, guard.Ensure(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
+		ge := asErr(t, ensureErr(ctx, fk, system.Files{Root: t.TempDir()}, 6432))
 		assert.Contains(t, ge.Fix, "fail2ban-client -t")
 	})
 	t.Run("canceled context is not masked", func(t *testing.T) {
 		c, cancel := context.WithCancel(ctx)
 		cancel()
 		fk := ensureFake(t).On(aptI, system.Result{}, context.Canceled)
-		err := guard.Ensure(c, fk, system.Files{Root: t.TempDir()}, 6432)
+		err := ensureErr(c, fk, system.Files{Root: t.TempDir()}, 6432)
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, context.Canceled))
 	})

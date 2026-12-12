@@ -73,6 +73,7 @@ func recreateFixture(t *testing.T) *systemtest.Fake {
 	return systemtest.New(t).
 		On("docker inspect", ok("running\n"), nil).
 		On(imageInspect, ok("postgres:18.6@sha256:0000\n"), nil).
+		On("docker image inspect", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "No such image"}). // former pins: absent
 		On("docker image inspect "+pgsetup.ImageDigest, ok("[]"), nil).
 		On("docker stop", ok(""), nil).
 		On("docker rm", ok(""), nil).
@@ -104,7 +105,10 @@ func TestEnsure_PausesBeforeRecreate(t *testing.T) {
 	require.Len(t, p.pausedAt, 1)
 	require.Len(t, p.resumedAt, 1)
 	assert.LessOrEqual(t, p.pausedAt[0], index(lines, "docker stop"), "%v", lines)
-	assert.Equal(t, len(lines), p.resumedAt[0], "%v", lines)
+	// Resumed once Postgres answers; the former images are pruned only after.
+	prune := index(lines, "docker image inspect "+pgsetup.Pins[0])
+	require.Positive(t, prune, "%v", lines)
+	assert.Equal(t, prune, p.resumedAt[0], "%v", lines)
 	assert.True(t, res.Recreated)
 	assert.True(t, res.Paused)
 }

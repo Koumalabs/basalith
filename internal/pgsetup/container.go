@@ -150,8 +150,20 @@ const pauseBlockedCause = "Postgres was not restarted: transactions through PgBo
 // they are resumed once, on every way out, even when ctx is canceled. A
 // pause that cannot be obtained leaves Postgres and its basalith.conf as
 // they were.
+//
+// After a move to a new image, once the clients are resumed, Basalith's
+// former images are removed (PruneFormerImages).
 func Ensure(ctx context.Context, r system.Runner, f system.Files, t Tuning, superPassword, locale string, p Pauser) (Result, error) {
 	h := &hold{p: p}
+	res, err := ensureHeld(ctx, r, f, t, superPassword, locale, h)
+	if err == nil && h.newImage {
+		PruneFormerImages(ctx, r, Pins, ImageDigest, h.previous)
+	}
+	return res, err
+}
+
+// ensureHeld is Ensure without the pruning: it resumes the clients.
+func ensureHeld(ctx context.Context, r system.Runner, f system.Files, t Tuning, superPassword, locale string, h *hold) (Result, error) {
 	res, err := ensure(ctx, r, f, t, superPassword, locale, h)
 	if h.resume == nil {
 		return res, err
@@ -175,10 +187,14 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, t Tuning, supe
 
 const resumeFix = "Run: sudo docker restart " + poolerContainer + " (the applications wait until then)."
 
-// hold keeps the resume function of a pause obtained by ensure.
+// hold keeps the resume function of a pause obtained by ensure, and the
+// image of a container ensure replaced by one on a new image.
 type hold struct {
 	p      Pauser
 	resume func(context.Context) error
+	// newImage: the container moved to ImageDigest from previous.
+	newImage bool
+	previous string
 }
 
 // pause pauses the clients of Postgres, if there is a pauser.
@@ -274,11 +290,13 @@ func ensure(ctx context.Context, r system.Runner, f system.Files, t Tuning, supe
 		return res, err
 	}
 	stale, newImage := false, false
+	previous := "" // the image of the container replaced by a new one
 	if exists {
 		image, err := containerImage(ctx, r)
 		if err != nil {
 			return res, err
 		}
+		previous = image
 		stale = image != ImageDigest
 		newImage = stale
 		if !stale {
@@ -390,7 +408,39 @@ func ensure(ctx context.Context, r system.Runner, f system.Files, t Tuning, supe
 	if !down.IsZero() {
 		res.Downtime = time.Since(down)
 	}
+	h.newImage, h.previous = newImage, previous
 	return res, nil
+}
+
+// Pins lists every Postgres image Basalith has pinned, the current one
+// (ImageDigest) last. When the pin changes, append the new one: never edit or
+// remove an entry, or servers would keep the old image forever. Only
+// references by digest: a tag alone may be the user's own image.
+var Pins = []string{
+	"postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
+	ImageDigest,
+}
+
+// PruneFormerImages removes, best effort, the images of pins other than
+// current and previous (that of the replaced container, kept for a
+// rollback), the same rule as the PgBouncer images. An image that any
+// container uses (Basalith's or not) stays; "docker rmi" without -f refuses it
+// anyway. Removing a reference by digest only untags it when the user gave
+// the same image a tag of their own: their image stays.
+func PruneFormerImages(ctx context.Context, r system.Runner, pins []string, current, previous string) {
+	for _, p := range pins {
+		if p == current || p == previous {
+			continue
+		}
+		if _, err := docker(ctx, r, "image", "inspect", p); err != nil {
+			continue // absent, or Docker does not answer
+		}
+		res, err := docker(ctx, r, "ps", "-a", "-q", "--filter", "ancestor="+p)
+		if err != nil || strings.TrimSpace(string(res.Stdout)) != "" {
+			continue
+		}
+		_, _ = docker(ctx, r, "rmi", p)
+	}
 }
 
 // remove stops then deletes the container. The data is in the mounted

@@ -59,6 +59,8 @@ func TestRun_RecordsDockerInstalledByBasalith(t *testing.T) {
 		DockerPackages: []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"},
 		DockerSource:   true,
 		DockerKey:      true,
+		// fail2ban and its companions were already there (fixture).
+		PackagesChecked: true,
 	}, fx.state().Installed)
 }
 
@@ -69,13 +71,13 @@ func TestRun_RecordsDockerAlreadyThere(t *testing.T) {
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
 	require.NotNil(t, fx.state().Installed)
-	assert.Equal(t, Installed{DockerChecked: true}, *fx.state().Installed)
+	assert.Equal(t, Installed{DockerChecked: true, PackagesChecked: true}, *fx.state().Installed)
 
 	raw, err := os.ReadFile(filepath.Join(fx.root, StatePath))
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(raw, &got))
-	assert.Equal(t, map[string]any{"dockerChecked": true}, got["installed"])
+	assert.Equal(t, map[string]any{"dockerChecked": true, "packagesChecked": true}, got["installed"])
 }
 
 // An update of a server installed by an earlier version does not pretend to
@@ -123,4 +125,43 @@ func TestRun_DockerRecordSurvivesStartFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, fx.state().Installed)
 	assert.Equal(t, []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"}, fx.state().Installed.DockerPackages)
+}
+
+// guardDpkg: the dpkg-query of the fail2ban step (guard.Ensure).
+const guardDpkg = "dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n fail2ban python3-systemd nftables"
+
+// fail2ban installed by Basalith: only the packages that were not there
+// before are recorded, so that uninstall offers to remove only those.
+func TestRun_RecordsGuardPackagesInstalledByBasalith(t *testing.T) {
+	fx := newFixture(t)
+	fx.fake.On("apt-get", out(""), nil)
+	fx.fake.On(guardDpkg, out("nftables ii \n"), exitErr(1, "dpkg-query: no packages found matching fail2ban"))
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	require.NotNil(t, fx.state().Installed)
+	assert.Equal(t, []string{"fail2ban", "python3-systemd"}, fx.state().Installed.Packages)
+	assert.True(t, fx.state().Installed.PackagesChecked)
+}
+
+// Everything already there on a first install: checked, nothing recorded.
+func TestRun_RecordsGuardPackagesAlreadyThere(t *testing.T) {
+	fx := newFixture(t)
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	require.NotNil(t, fx.state().Installed)
+	assert.Empty(t, fx.state().Installed.Packages)
+	assert.True(t, fx.state().Installed.PackagesChecked)
+}
+
+// An update of a server installed by an earlier version: a package the
+// update installs (the user removed it) is recorded, the others stay unknown.
+func TestReconcile_RecordsOnlyWhatItInstalls(t *testing.T) {
+	fx := reconcileFixture(t)
+	fx.fake.On("apt-get", out(""), nil)
+	fx.fake.On(guardDpkg, out("fail2ban ii \npython3-systemd ii \n"), exitErr(1, ""))
+	_, err := fx.inst.Reconcile(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, fx.state().Installed)
+	assert.Equal(t, []string{"nftables"}, fx.state().Installed.Packages)
+	assert.False(t, fx.state().Installed.PackagesChecked, "fail2ban may come from the earlier version")
 }

@@ -555,6 +555,7 @@ func TestEnsure_NewImageRecreatesKeepingData(t *testing.T) {
 	fk := systemtest.New(t).
 		On("docker inspect", ok("running\n"), nil).
 		On(imageInspect, ok("postgres:18.5@sha256:0000\n"), nil).
+		On("docker image inspect", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "No such image"}). // former pins: absent
 		On("docker image inspect "+pgsetup.ImageDigest, ok("[]"), nil).
 		On("docker stop", ok(""), nil).
 		On("docker rm", ok(""), nil).

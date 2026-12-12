@@ -24,6 +24,13 @@ const (
 	manualFix    = "Install Docker by hand (https://docs.docker.com/engine/install/), then run sudo basalith install again."
 )
 
+// DockerSourcePath and DockerKeyPath are the apt source and key Basalith
+// writes for Docker when the server has none.
+const (
+	DockerSourcePath = sourcesPath
+	DockerKeyPath    = keyPath
+)
+
 var (
 	codenameRE = regexp.MustCompile(`^[a-z]+$`)
 	archRE     = regexp.MustCompile(`^[a-z0-9]+$`)
