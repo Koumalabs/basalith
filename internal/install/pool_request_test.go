@@ -106,8 +106,8 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	assert.Contains(t, r.Detail, "the Pool page cannot apply anything")
 	assert.NotContains(t, r.Detail, "Alerts")
 	assert.NotContains(t, r.Detail, fx.root)
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.PoolDropDir+" "+units.PoolSpoolDir+", delete")
-	assert.Contains(t, r.Fix, "sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath)
+	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.PoolDropDir+" "+units.PoolSpoolDir+", then run sudo basalith install again")
+	assert.Contains(t, r.Fix, "run sudo basalith install again, which replaces what is not a folder of root.")
 
 	// /run/basalith refused: every page, named once.
 	fx = newHealthFix(t)
@@ -125,7 +125,7 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "console")
 	assert.Contains(t, r.Detail, units.AlertsDropDir+" is not a 1730 root:basalith folder; the Alerts page cannot apply anything")
 	assert.Contains(t, r.Detail, units.PoolDropDir+" is not a 1730 root:basalith folder; the Pool page cannot apply anything")
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+", delete")
+	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+", then run sudo basalith install again")
 
 	// Console disabled: not read.
 	fx = newHealthFix(t)

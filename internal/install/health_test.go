@@ -452,6 +452,9 @@ func TestHealth_ProblemsAreJoinedWithSemicolon(t *testing.T) {
 		require.NoError(t, os.Chmod(filepath.Join(fx.root, units.AlertsDropDir), 0o777))
 		r := byID(t, Health(context.Background(), fx.d), "console")
 		assert.Contains(t, r.Detail, "basalith-console.service is failed; requests folder refused: ")
+		// No rm: Basalith's own install replaces what is not a folder of root.
+		assert.Contains(t, r.Fix, ", then run sudo basalith install again, which replaces what is not a folder of root.")
+		assert.NotContains(t, r.Fix, "sudo rm")
 		assert.NotContains(t, r.Detail, " ; ")
 	})
 	t.Run("two requests folders", func(t *testing.T) {
@@ -744,7 +747,9 @@ func TestHealth_Disk(t *testing.T) {
 	r := byID(t, Health(context.Background(), fx.d), "disk")
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.Contains(t, r.Detail, "9% free")
-	assert.NotEmpty(t, r.Fix)
+	// Nothing that removes what Basalith did not put there: no prune of
+	// the user's images; the journal command says it is the whole system's.
+	assert.Equal(t, "Free up space: sudo journalctl --vacuum-size=200M for the whole system journal, or enlarge the disk at your hosting provider.", r.Fix)
 	// Named item: --allow-unhealthy does not compare the rounded percentage.
 	assert.Equal(t, []string{"/var/lib"}, r.Failures)
 
@@ -805,8 +810,8 @@ func TestFixRewrites_RealEmitters(t *testing.T) {
 			"Wait a moment, then run the command again; if it keeps happening, run sudo basalith doctor.",
 			"Wait a moment, then " + again + "; if it keeps happening, run sudo basalith doctor."},
 		{"hostcheck docker", docker.Fix,
-			"Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then run sudo basalith doctor again.",
-			"Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then " + again + "."},
+			"Update Docker with your package manager, then run sudo basalith doctor again.",
+			"Update Docker with your package manager, then " + again + "."},
 		{"units", ue.Fix,
 			"Run \"sudo systemctl daemon-reload\" to see the error, then run sudo basalith install again.",
 			"Run \"sudo systemctl daemon-reload\" to see the error, then " + again + "."},
@@ -1549,7 +1554,10 @@ func TestHealth_FirewallDisabledOK(t *testing.T) {
 		assert.NotContains(t, l, "nft")
 		assert.NotContains(t, l, "ufw")
 	}
-	assert.Contains(t, byID(t, rs, "ports").Fix, "filter them in your firewall")
+	// Module off: "basalith firewall close" is refused, the fix points to the
+	// user's own firewall.
+	assert.Contains(t, byID(t, rs, "ports").Fix, "close its port in your firewall")
+	assert.NotContains(t, byID(t, rs, "ports").Fix, "basalith firewall")
 }
 
 const ufwHead = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
@@ -1909,7 +1917,7 @@ func TestHealth_OtherPorts_ModuleOff(t *testing.T) {
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.False(t, r.Blocking)
 	assert.Equal(t, "8080/tcp (nginx): not filtered by Basalith; 51820/udp: not filtered by Basalith", r.Detail)
-	assert.Equal(t, "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.", r.Fix)
+	assert.Equal(t, "Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.", r.Fix)
 	assert.NotContains(t, r.Detail, "6432", "the pooler is Basalith's")
 	assert.NotContains(t, r.Detail, "22/tcp", "SSH is known")
 

@@ -117,13 +117,12 @@
   ]
  },
  {
-  "fix": "Look at ls -ld /run/basalith, delete what is not a folder of root (sudo rm), then run sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf.",
+  "fix": "Look at ls -ld /run/basalith, then run sudo basalith install again, which replaces what is not a folder of root.",
   "commands": [
-   "sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf"
+   "sudo basalith install"
   ],
   "vars": [
-   "/run/basalith",
-   "/etc/tmpfiles.d/basalith-requests.conf"
+   "/run/basalith"
   ]
  },
  {
@@ -277,7 +276,7 @@
   ]
  },
  {
-  "fix": "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.",
+  "fix": "Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.",
   "commands": [
    "sudo ss -ltnup"
   ]
@@ -383,10 +382,9 @@
   "commands": []
  },
  {
-  "fix": "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider.",
+  "fix": "Free up space: sudo journalctl --vacuum-size=200M for the whole system journal, or enlarge the disk at your hosting provider.",
   "commands": [
-   "sudo journalctl --vacuum-size=200M",
-   "sudo docker image prune"
+   "sudo journalctl --vacuum-size=200M"
   ]
  },
  {

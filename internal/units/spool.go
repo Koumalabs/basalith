@@ -174,7 +174,7 @@ func EnsureSpool(ctx context.Context, r system.Runner, f system.Files) error {
 		}
 		if err := f.RemoveAll(p); err != nil {
 			return &Error{Cause: "Could not remove " + p + ", which is not owned by root: " + err.Error(),
-				Fix: "Look at \"ls -ld " + p + "\", delete it (sudo rm -r " + p + "), then " + again}
+				Fix: "Look at \"ls -ld " + p + "\", move it aside (sudo mv " + p + " " + p + ".old), then " + again}
 		}
 	}
 	if err := f.MkdirAll(path.Dir(SpoolTmpfilesPath), 0o755, "root", "root"); err != nil {

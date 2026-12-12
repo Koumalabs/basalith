@@ -112,7 +112,8 @@ func Run(ctx context.Context, d Deps, o Options) error {
 	// Before any removal: the certificate and the key, then the
 	// Basalith folders and their real path.
 	user := userKept(d.Files, conf)
-	u := &run{Deps: d, conf: conf, backups: backupDir(conf), user: user, roots: planRoots(d.Files, user)}
+	u := &run{Deps: d, conf: conf, backups: backupDir(conf), user: user, roots: planRoots(d.Files, user),
+		installed: readInstalled(d.Files)}
 	u.backupsReal = realOf(d.Files, u.backups)
 	// The data as before any removal: without --keep-data, those that
 	// remain on an untracked target are named at the end.
@@ -618,7 +619,10 @@ type run struct {
 	backupsReal string            // its real path, read before any removal
 	notes       []string          // lines added at the end of the message
 	conf        map[string]string // basalith.conf, read before its removal
-	roots       map[string]root   // the Basalith folders (planRoots)
+	// installed: what the install state says Basalith installed, read
+	// before /var/lib/basalith is removed; nil: unknown (earlier version).
+	installed *install.Installed
+	roots     map[string]root // the Basalith folders (planRoots)
 	// The kept paths: user, the certificate and key of the user;
 	// data, what --keep-data keeps; held, the lock file as long as
 	// the lock is held.
@@ -1221,8 +1225,30 @@ func (u *run) summary(keep bool, kept, locked []string) {
 	if cert := userCert(u.conf); cert != "" {
 		fmt.Fprintf(u.Out, "Your certificate (%s) was not touched.\n", cert)
 	}
-	fmt.Fprintln(u.Out, "Docker stays installed: it is a system package you can use elsewhere. "+
-		"To remove it: sudo apt-get purge docker-ce docker-ce-cli containerd.io docker-buildx-plugin (or docker.io, depending on the installation).")
+	fmt.Fprintln(u.Out, dockerAdvice(u.installed))
+}
+
+// dockerAdvice names a removal command only for the Docker packages
+// Basalith recorded installing: a Docker already there, or one it cannot
+// know about (state from an earlier version), is never offered for removal.
+func dockerAdvice(in *install.Installed) string {
+	switch {
+	case in == nil:
+		return "Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager."
+	case len(in.DockerPackages) == 0:
+		return "Docker was already there before Basalith: left as is."
+	}
+	return "Basalith installed Docker. To remove it: sudo apt-get purge " + strings.Join(in.DockerPackages, " ")
+}
+
+// readInstalled reads Installed from the install state; unreadable or
+// absent: nil (unknown).
+func readInstalled(f system.Files) *install.Installed {
+	st, err := install.Load(f, install.StatePath)
+	if err != nil {
+		return nil
+	}
+	return st.Installed
 }
 
 // leftovers (without --keep-data) names the Postgres data and backups left on

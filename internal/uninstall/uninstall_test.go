@@ -258,7 +258,7 @@ func TestUninstall_KeepData(t *testing.T) {
 	assert.Contains(t, out, "2.0 Kio")
 	assert.Contains(t, out, "sudo basalith install")
 	assert.Contains(t, out, "Docker stays installed")
-	assert.Contains(t, out, "apt-get")
+	assert.Contains(t, out, "remove it with your package manager")
 }
 
 func TestUninstall_BackupDirInsideDataRoot(t *testing.T) {
@@ -1283,4 +1283,33 @@ func TestUninstall_ConfirmWordWithoutDomain(t *testing.T) {
 	_, err = run(m, "remove\n", true, uninstall.Options{DeleteData: true})
 	require.Error(t, err)
 	assert.True(t, m.exists("/usr/local/bin/basalith"))
+}
+
+// The Docker line names only what Basalith installed: the exact packages it
+// recorded, nothing when Docker was already there, and no command at all when
+// the state is from an earlier version (unknown).
+func TestUninstall_DockerAdviceFromInstalledState(t *testing.T) {
+	cases := []struct {
+		name, installed, want string
+	}{
+		{"installed by Basalith", `,"installed":{"dockerPackages":["docker-ce","docker-ce-cli","containerd.io"]}`,
+			"Basalith installed Docker. To remove it: sudo apt-get purge docker-ce docker-ce-cli containerd.io"},
+		{"already there", `,"installed":{"packages":["fail2ban"]}`,
+			"Docker was already there before Basalith: left as is."},
+		{"unknown", "",
+			"Docker stays installed. If you installed it only for Basalith, you can remove it with your package manager."},
+	}
+	for _, c := range cases {
+		for _, keep := range []bool{true, false} {
+			m := full(t)
+			m.put("/var/lib/basalith/install-state.json",
+				`{"version":1,"inputs":{"domain":"`+domain+`"},"done":{}`+c.installed+`}`)
+			out, err := run(m, "", false, uninstall.Options{KeepData: keep, DeleteData: !keep, Yes: true})
+			require.NoError(t, err, out)
+			assert.Contains(t, out, c.want+"\n", "%s keep=%v", c.name, keep)
+			if c.installed == "" || !strings.Contains(c.installed, "docker") {
+				assert.NotContains(t, out, "purge", "%s keep=%v", c.name, keep)
+			}
+		}
+	}
 }

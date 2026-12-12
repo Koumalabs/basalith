@@ -420,7 +420,7 @@ func TestDocker(t *testing.T) {
 		{"127", system.Result{ExitCode: 127}, &system.ExitError{Code: 127}, hostcheck.OK, false, "Docker is not installed: I will install it"},
 		{"27", out("Docker version 27.3.1, build ce12230\n"), nil, hostcheck.OK, false, "Docker 27.3.1 is installed"},
 		{"24", out("Docker version 24.0.7, build afdd53b\n"), nil, hostcheck.OK, false, "Docker 24.0.7 is installed"},
-		{"20", out("Docker version 20.10.24, build 297e128\n"), nil, hostcheck.Failed, true, "Docker 20.10.24 is too old (24 minimum)"},
+		{"20", out("Docker version 20.10.24, build 297e128\n"), nil, hostcheck.Failed, true, "Docker 20.10.24 is installed; Basalith needs version 24 or later"},
 	}
 	for _, c := range cases {
 		f := systemtest.New(t).On("docker --version", c.res, c.err)
@@ -428,7 +428,7 @@ func TestDocker(t *testing.T) {
 		if r.Status != c.status || r.Blocking != c.blocking || r.Detail != c.detail || r.Title != "Docker" {
 			t.Errorf("%s: %+v", c.name, r)
 		}
-		if c.status == hostcheck.Failed && r.Fix != "Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then press Enter." {
+		if c.status == hostcheck.Failed && r.Fix != "Update Docker with your package manager, then press Enter." {
 			t.Errorf("%s: fix = %q", c.name, r.Fix)
 		}
 	}

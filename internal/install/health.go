@@ -746,8 +746,10 @@ func (d HealthDeps) withSpool(r hostcheck.Result) hostcheck.Result {
 		parts = append(parts, "requests folder refused: "+reason+"; "+which)
 	}
 	detail := strings.Join(parts, "; ")
+	// No rm: what occupies these paths may not be Basalith's; install
+	// (EnsureSpool) replaces only what is not a folder of root, under /run/basalith.
 	fix := "Look at ls -ld " + strings.Join(look, " ") +
-		", delete what is not a folder of root (sudo rm), then run sudo systemd-tmpfiles --create " + units.SpoolTmpfilesPath + "."
+		", then run sudo basalith install again, which replaces what is not a folder of root."
 	if r.Status == hostcheck.OK {
 		r = bad(r.ID, r.Title, detail, fix)
 		r.Blocking = false
@@ -1385,7 +1387,9 @@ func (d HealthDeps) checkOtherPorts(ctx context.Context, set modules.Set) hostch
 	var fixes []string
 	switch {
 	case v.Mode == "off" && len(items) > len(v.Docker):
-		fixes = append(fixes, "Find the program (sudo ss -ltnup) and stop it if it is useless, or filter them in your firewall.")
+		// Never "stop it": the program is not Basalith's. Mode "off" is
+		// the firewall module off, where "basalith firewall close" is refused.
+		fixes = append(fixes, "Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.")
 	case len(cmds) == 1:
 		fixes = append(fixes, "To let it in from outside, run "+cmds[0]+".")
 	case len(cmds) > 1:
@@ -1871,7 +1875,10 @@ func (d HealthDeps) checkDisk(t Thresholds) hostcheck.Result {
 	}
 	if free < t.DiskMinFreePercent {
 		return named(bad(id, title, fmt.Sprintf("%.0f%% free on /var/lib (more than %.0f%% needed)", free, t.DiskMinFreePercent),
-			"Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, or enlarge the disk at your hosting provider."))
+			// No docker image prune: it would delete the user's images too.
+			// Basalith already removes its old PgBouncer images; its
+			// Postgres and Valkey images are pinned and in use.
+			"Free up space: sudo journalctl --vacuum-size=200M for the whole system journal, or enlarge the disk at your hosting provider."))
 	}
 	return good(id, title, fmt.Sprintf("%.0f%% free on /var/lib", free))
 }
