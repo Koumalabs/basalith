@@ -17,7 +17,7 @@ function setLabel(button: HTMLButtonElement, label: string, original: string): v
 }
 
 function selectCommand(button: HTMLButtonElement): void {
-  const node = button.closest(".cmd")?.querySelector("code");
+  const node = button.closest(".cmd")?.querySelector("code:not(.off)");
   if (!node) return;
   const range = document.createRange();
   range.selectNodeContents(node);
@@ -50,7 +50,7 @@ export async function copyCommand(
 export function initCopyButtons(): void {
   document.querySelectorAll<HTMLButtonElement>("button[data-copy]").forEach(button => {
     button.addEventListener("click", () => {
-      const text = button.closest(".cmd")?.querySelector("code")?.textContent ?? "";
+      const text = button.closest(".cmd")?.querySelector("code:not(.off)")?.textContent ?? "";
       void copyCommand(button, text, navigator.clipboard);
     });
   });

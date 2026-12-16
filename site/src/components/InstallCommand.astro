@@ -1,24 +1,73 @@
 ---
-import { INSTALL_COMMAND } from "../config";
+import { AGENT_COMMAND, INSTALL_COMMAND } from "../config";
+
+interface Props {
+  // Prefix of the tab ids: the page shows this component twice.
+  id: string;
+}
+const { id } = Astro.props;
 ---
 
-<div class="cmd">
-  <span class="line"><span class="p">$ </span><code>{INSTALL_COMMAND}</code></span>
-  <button type="button" data-copy aria-label="Copy install command">Copy</button>
-  <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+<div class="install" data-install>
+  <div class="tabs" role="tablist" aria-label="Install Basalith">
+    <button type="button" role="tab" id={`${id}-you`} aria-selected="true" tabindex="0" data-label="Copy install command">For you</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button type="button" role="tab" id={`${id}-agent`} aria-selected="false" tabindex="-1" data-label="Copy agent skills command">For your agent</button>
+  </div>
+  <div class="cmd" role="tabpanel" aria-labelledby={`${id}-you`}>
+    <span class="line"><span class="p">$ </span><span class="stack"><code>{INSTALL_COMMAND}</code><code class="off">{AGENT_COMMAND}</code></span></span>
+    <button type="button" data-copy aria-label="Copy install command">Copy</button>
+    <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+  </div>
 </div>
 
 <script>
   import { initCopyButtons } from "../scripts/copy";
+  import { initInstallTabs } from "../scripts/installTabs";
   initCopyButtons();
+  initInstallTabs();
 </script>
 
 <style>
+  .install {
+    margin-top: 28px;
+  }
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 10px 4px;
+  }
+  [role="tab"] {
+    font-family: var(--sans);
+    font-size: 14px;
+    color: var(--t3);
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    padding: 2px 4px;
+    cursor: pointer;
+  }
+  [role="tab"]:hover {
+    color: var(--t2);
+  }
+  [role="tab"][aria-selected="true"] {
+    color: var(--t1);
+  }
+  [role="tab"]:focus-visible,
+  button[data-copy]:focus-visible {
+    outline: 2px solid var(--olivine);
+    outline-offset: 2px;
+  }
+  .sep {
+    width: 1px;
+    height: 14px;
+    background: var(--line-3);
+  }
   .cmd {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin-top: 32px;
     background: var(--surface);
     border: 1px solid var(--line-2);
     border-radius: 10px;
@@ -30,16 +79,28 @@ import { INSTALL_COMMAND } from "../config";
     overflow-x: auto;
   }
   .line {
+    display: flex;
     white-space: nowrap;
+  }
+  /* Both commands share one cell: the box keeps the width of the longer one. */
+  .stack {
+    display: grid;
+  }
+  .stack code {
+    grid-area: 1 / 1;
+  }
+  .stack .off {
+    visibility: hidden;
   }
   .p {
     color: var(--t4);
     user-select: none;
+    white-space: pre;
   }
   code {
     font-family: inherit;
   }
-  button {
+  button[data-copy] {
     position: sticky;
     right: 0;
     flex: none;
@@ -60,7 +121,7 @@ import { INSTALL_COMMAND } from "../config";
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  button:hover {
+  button[data-copy]:hover {
     background: var(--surface-3);
   }
   @media (max-width: 640px) {
@@ -74,7 +135,7 @@ import { INSTALL_COMMAND } from "../config";
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
-    button {
+    button[data-copy] {
       position: static;
       align-self: flex-end;
     }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { copyCommand } from "../src/scripts/copy";
+import { copyCommand, initCopyButtons } from "../src/scripts/copy";
 
 let button: HTMLButtonElement;
 beforeEach(() => {
@@ -40,3 +40,12 @@ test("the result is announced in the status region", async () => {
   expect(document.querySelector("[data-copy-status]")?.textContent).toBe("Press Ctrl+C");
 });
 afterEach(() => vi.useRealTimers());
+
+test("the Copy button copies the command shown, not the hidden one", async () => {
+  document.body.innerHTML = `<div class="cmd"><code class="off">curl …</code><code>npx skills add Koumalabs/basalith</code><button type="button" data-copy>Copy</button></div>`;
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  initCopyButtons();
+  document.querySelector<HTMLButtonElement>("[data-copy]")!.click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("npx skills add Koumalabs/basalith"));
+});
