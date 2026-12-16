@@ -104,8 +104,10 @@ Then follow the steps for your ORM (install, files, migrations) shown in the con
 From your computer, connect with `psql` (the **Direct** view of the Connect panel gives this command; the password is asked for at launch):
 
 ```sh
-psql "postgresql://myapp@db.example.com:6432/myapp?sslmode=verify-full"
+psql "postgresql://myapp@db.example.com:6432/myapp?sslmode=verify-full&sslrootcert=system"
 ```
+
+`sslrootcert=system` makes psql verify the certificate with the system's certificates (psql 16 or later; with an older psql, use `sslmode=require`). Without a domain, the command has `sslmode=require` instead.
 
 On the server, `sudo basalith project list` shows each database with its size, its open connections and its tables. Once your app is deployed and has run a query, its connections appear there.
 

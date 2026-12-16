@@ -52,8 +52,10 @@ A **Read-only** account (for example `myapp.backup`) and the session alias `<dat
 
 ```sh
 pg_dump --format=custom --file=myapp.dump \
-  "postgresql://myapp.backup:<password>@db.example.com:6432/myapp_migrate?sslmode=verify-full"
+  "postgresql://myapp.backup:<password>@db.example.com:6432/myapp_migrate?sslmode=verify-full&sslrootcert=system"
 ```
+
+`sslrootcert=system` makes pg_dump verify the server with the system's certificates (pg_dump 16 or later). The **pg_dump URL** and the **pg_dump command** of the panel have it; the **Application URL** does not.
 
 On a server without a domain, the URL uses `sslmode=require` instead (see [TLS and certificate verification](/docs/guides/connect-an-app/#tls-and-certificate-verification)).
 

@@ -151,10 +151,10 @@ describe("ConnectPanel", () => {
     expect(writeText).toHaveBeenLastCalledWith(HOST);
 
     const psql = screen.getByRole("region", { name: "psql" });
-    expect(psql.textContent).toContain(`psql "postgresql://monapp@${HOST}:6432/monapp?sslmode=verify-full"`);
+    expect(psql.textContent).toContain(`psql "postgresql://monapp@${HOST}:6432/monapp?sslmode=verify-full&sslrootcert=system"`);
     expect(psql.textContent).not.toContain("PASSWORD");
     await user.click(within(psql).getByRole("button", { name: "Copy" }));
-    expect(writeText).toHaveBeenLastCalledWith(`psql "postgresql://monapp@${HOST}:6432/monapp?sslmode=verify-full"`);
+    expect(writeText).toHaveBeenLastCalledWith(`psql "postgresql://monapp@${HOST}:6432/monapp?sslmode=verify-full&sslrootcert=system"`);
   });
 
   it("with a connection: no read, banner, password masked then shown, copy of the full URL", async () => {

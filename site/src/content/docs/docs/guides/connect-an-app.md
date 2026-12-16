@@ -90,6 +90,8 @@ Connections to the pooler from outside always use TLS. What the URL asks for dep
 
 The server has a Let's Encrypt certificate for its domain (or the certificate you provided). Both URLs use `sslmode=verify-full`: the application checks the certificate and the name, so it knows it talks to your server. node-postgres reads it from the URL.
 
+libpq tools (`psql`, `pg_dump`, `pg_restore`) look for the certificate authorities in `~/.postgresql/root.crt` and fail when that file is missing: `root certificate file "~/.postgresql/root.crt" does not exist`. Add `&sslrootcert=system` to the URL you give them, so that they use the system's certificates (libpq 16 or later; with an older version, use `sslmode=require`). The commands the console gives for psql and pg_dump already have it. Do not add it to the URLs of your app: node-postgres would read `system` as a file name.
+
 ### Without a domain
 
 The server uses its IP address and a certificate it made itself. The connection is encrypted, but an application cannot check that it talks to your server. Because the certificate is self-signed, each tool needs its own `sslmode`:
@@ -231,7 +233,7 @@ Run your migration tool, and any connection that uses `LISTEN` or session locks,
 The **Direct** view of the Connect panel gives the parameters one by one and a command without the password:
 
 ```sh
-psql "postgresql://myapp@db.example.com:6432/myapp?sslmode=verify-full"
+psql "postgresql://myapp@db.example.com:6432/myapp?sslmode=verify-full&sslrootcert=system"
 ```
 
 ## Other accounts
@@ -241,5 +243,6 @@ The application uses the database's owner role. For a dashboard, an external bac
 ## If it fails
 
 - `self-signed certificate`: the server has no domain and the URL has the wrong `sslmode` for your tool; see the table in [Without a domain](#without-a-domain).
+- `root certificate file "~/.postgresql/root.crt" does not exist` with psql, pg_dump or pg_restore: add `&sslrootcert=system` to the URL; see [With a domain](#with-a-domain).
 - The connection times out: check that port 6432 is open in your hosting provider's firewall ([Requirements](/docs/getting-started/requirements/)).
 - Other messages: [After installation](/docs/troubleshooting/after-installation/).

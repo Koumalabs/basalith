@@ -49,6 +49,11 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- **psql and pg_dump commands with a domain.** The console's psql command
+  (Connect, Direct view) and the pg_dump URL and command of restricted accounts
+  now end with `&sslrootcert=system`: without it, libpq looks for
+  `~/.postgresql/root.crt` and refuses `sslmode=verify-full`. Needs libpq 16 or
+  later. `DATABASE_URL` and `DIRECT_URL` do not change.
 - doctor says that a port published by Docker is reachable from outside and not
   filtered by Basalith, instead of listing it as closed.
 - **Basalith installs next to what is already there.** A Postgres installed

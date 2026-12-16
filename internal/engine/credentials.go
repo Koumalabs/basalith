@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Settings groups the configuration for accessing the server.
@@ -66,6 +67,18 @@ func poolerURL(s Settings, user, password, db string) string {
 	return u.String()
 }
 
+// libpqURL adapts a pooler URL for libpq tools (psql, pg_dump, pg_restore):
+// with sslmode=verify-full, libpq verifies against ~/.postgresql/root.crt and
+// fails when it is missing, unless sslrootcert=system (libpq 16 or later)
+// points it to the system's certificates. Only for libpq: node-postgres
+// would read "system" as a file name.
+func libpqURL(u string) string {
+	if strings.HasSuffix(u, "sslmode=verify-full") {
+		return u + "&sslrootcert=system"
+	}
+	return u
+}
+
 // BuildCredentials builds a project's DATABASE_URL and DIRECT_URL.
 func BuildCredentials(s Settings, project, password string) Credentials {
 	return Credentials{
@@ -85,7 +98,7 @@ type AccountCredentials struct{ Role, Password, AppURL, SessionURL, PgDump strin
 // BuildAccountCredentials builds the credentials of account role on database base,
 // like BuildCredentials.
 func BuildAccountCredentials(s Settings, base, role, password string) AccountCredentials {
-	session := poolerURL(s, role, password, base+MigrateSuffix)
+	session := libpqURL(poolerURL(s, role, password, base+MigrateSuffix))
 	return AccountCredentials{
 		Role:       role,
 		Password:   password,
