@@ -106,8 +106,9 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	assert.Contains(t, r.Detail, "the Pool page cannot apply anything")
 	assert.NotContains(t, r.Detail, "Alerts")
 	assert.NotContains(t, r.Detail, fx.root)
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.PoolDropDir+" "+units.PoolSpoolDir+", delete")
-	assert.Contains(t, r.Fix, "sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath)
+	assert.Equal(t, "Look at ls -ld /run/basalith "+units.PoolDropDir+" "+units.PoolSpoolDir+
+		"; move aside what is not a folder of root (sudo mv -T "+units.PoolSpoolDir+" "+units.PoolSpoolDir+".old)"+
+		", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".", r.Fix)
 
 	// /run/basalith refused: every page, named once.
 	fx = newHealthFix(t)
@@ -117,6 +118,10 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	assert.False(t, r.Blocking)
 	assert.Contains(t, r.Detail, "the Alerts, Pool and Domain pages cannot apply anything")
 	assert.Equal(t, 1, strings.Count(r.Detail, "requests folder refused"))
+	// Only its mode is wrong: tmpfiles resets it. Moving /run/basalith would
+	// move /run/basalith/valkey with it and cut the Valkey socket.
+	assert.Equal(t, "Look at ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+
+		" "+units.DomainDropDir+" "+units.DomainSpoolDir+", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".", r.Fix)
 
 	// Both refused for different reasons: each its own.
 	fx = newHealthFix(t)
@@ -125,7 +130,26 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "console")
 	assert.Contains(t, r.Detail, units.AlertsDropDir+" is not a 1730 root:basalith folder; the Alerts page cannot apply anything")
 	assert.Contains(t, r.Detail, units.PoolDropDir+" is not a 1730 root:basalith folder; the Pool page cannot apply anything")
-	assert.Contains(t, r.Fix, "ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+", delete")
+	assert.Equal(t, "Look at ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+
+		", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".", r.Fix)
+
+	// A link and a file in place of two folders: both moved aside.
+	fx = newHealthFix(t)
+	for _, p := range []string{units.AlertsDropDir, units.PoolDropDir} {
+		require.NoError(t, os.RemoveAll(filepath.Join(fx.root, p)))
+	}
+	require.NoError(t, os.Symlink(filepath.Join(fx.root, "elsewhere"), filepath.Join(fx.root, units.AlertsDropDir)))
+	require.NoError(t, os.WriteFile(filepath.Join(fx.root, units.PoolDropDir), nil, 0o644))
+	r = byID(t, Health(context.Background(), fx.d), "console")
+	assert.Contains(t, r.Fix, "; move aside what is not a folder of root (sudo mv -T "+units.AlertsDropDir+" "+units.AlertsDropDir+".old and sudo mv -T "+units.PoolDropDir+" "+units.PoolDropDir+".old), then")
+
+	// A missing folder: tmpfiles creates it, nothing to move.
+	fx = newHealthFix(t)
+	require.NoError(t, os.RemoveAll(filepath.Join(fx.root, units.PoolSpoolDir)))
+	r = byID(t, Health(context.Background(), fx.d), "console")
+	assert.Contains(t, r.Detail, "requests folder refused: "+units.PoolSpoolDir)
+	assert.NotContains(t, r.Fix, "sudo mv")
+	assert.Contains(t, r.Fix, ", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".")
 
 	// Console disabled: not read.
 	fx = newHealthFix(t)

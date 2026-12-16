@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -132,12 +134,23 @@ func StepTitles() []string {
 // which the next steps need.
 func stepDocker(ctx context.Context, r *run) (string, error) {
 	rel := parseOSRelease(r.i.Files)
-	detail, err := units.EnsureDocker(ctx, r.i.Runner, r.i.Files, rel["ID"], rel["VERSION_CODENAME"])
+	rep, err := units.EnsureDocker(ctx, r.i.Runner, r.i.Files, rel["ID"], rel["VERSION_CODENAME"])
+	for _, n := range rep.Notes {
+		r.i.logf("   %s", n)
+	}
+	// Recorded even when the step fails: Docker installed, then not
+	// starting, is still Basalith's on the rerun.
+	if rerr := r.recordDocker(rep, err != nil); rerr != nil && err == nil {
+		return "", rerr
+	} else if rerr != nil {
+		r.i.logf("   cannot record what Basalith installed: %s", shortErr(rerr))
+	}
 	if err != nil {
 		return "", err
 	}
+	detail := rep.Status
 	r.detail("system accounts and folders")
-	if _, _, _, err := units.EnsureUsers(ctx, r.i.Runner); err != nil {
+	if _, _, _, _, _, err := units.EnsureUsers(ctx, r.i.Runner); err != nil {
 		return "", err
 	}
 	if err := units.EnsureLayout(ctx, r.i.Files); err != nil {
@@ -157,6 +170,54 @@ func stepDocker(ctx context.Context, r *run) (string, error) {
 		return "", err
 	}
 	return detail, nil
+}
+
+// recordDocker keeps in the state what EnsureDocker installed or wrote,
+// before anything else can fail: a rerun finds Docker there and must still
+// know it is Basalith's. A record is only ever added to. The first run of
+// step 1 also records "nothing" when Docker was already there; a step redone
+// (update, settings changed) does not, because Docker may have been
+// installed by an earlier version, which kept no record (nil: unknown).
+//
+// failed: the step failed; only what the report says Basalith installed or
+// left is recorded, never "nothing".
+func (r *run) recordDocker(rep units.DockerReport, failed bool) error {
+	if r.st == nil {
+		return nil
+	}
+	in := r.st.Installed
+	changed := false
+	if in == nil {
+		if (r.redoing || failed || rep.PackagesUnknown) && len(rep.Packages) == 0 && !rep.WroteSource && !rep.WroteKey {
+			return nil
+		}
+		in = &Installed{}
+		changed = true
+	}
+	// DockerChecked: DockerPackages is the whole answer (the first run
+	// that succeeded, or packages Basalith did install). A redone or
+	// failed step with no package leaves it unknown.
+	// dpkg could not tell what was there (PackagesUnknown): unknown.
+	if !in.DockerChecked && !rep.PackagesUnknown && (len(rep.Packages) > 0 || (!r.redoing && !failed)) {
+		in.DockerChecked, changed = true, true
+	}
+	for _, p := range rep.Packages {
+		if !slices.Contains(in.DockerPackages, p) {
+			in.DockerPackages = append(in.DockerPackages, p)
+			changed = true
+		}
+	}
+	if rep.WroteSource && !in.DockerSource {
+		in.DockerSource, changed = true, true
+	}
+	if rep.WroteKey && !in.DockerKey {
+		in.DockerKey, changed = true, true
+	}
+	if !changed {
+		return nil
+	}
+	r.st.Installed = in
+	return r.st.Save()
 }
 
 // removeCachePendingDir removes the folder of the pending cache deletes, which
@@ -222,8 +283,8 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		if err = withoutSSHRefusal(err); err != nil {
 			return "", fmt.Errorf("removing the Basalith firewall rules: %w", err)
 		}
-		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, "basalith-firewall.service"); err != nil {
-			return "", fmt.Errorf("removing basalith-firewall.service: %w", err)
+		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, firewall.UnitNames()...); err != nil {
+			return "", fmt.Errorf("removing the firewall units: %w", err)
 		}
 		detail := "disabled: " + r.settings.Expect(modules.Firewall, known)
 		if got.UFWSkipped {
@@ -233,19 +294,25 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		return detail, nil
 	}
 	_, _, tsPresent := hostcheck.Tailscale(ctx, r.i.Runner)
+	// No SSH port is removed automatically: those of the last rules stay
+	// next to those found now (sshd moved to another port keeps the old one
+	// until "basalith firewall close"). The probe uses a port found now.
+	probePort := ports[0]
+	ports = r.withSavedSSH(ports)
 	spec := firewall.Spec{SSHPorts: ports, SSHGuessed: !found, PoolerPort: r.in.PoolerPort, Tailscale: tsPresent,
 		PostgresPort: r.in.PostgresPort, ConsolePort: r.in.ConsolePort,
-		ExtraPorts: r.in.ExtraPorts, CloseHTTP: !r.settings.Modules.On(modules.Certificate),
-		CachePort: cachePort(r.settings)}
-	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(ports[0]))
+		ExtraPorts: r.settings.ExtraPorts, ExtraUDPPorts: r.settings.ExtraUDPPorts,
+		CloseHTTP: closesHTTP(r.settings),
+		CachePort: cachePort(r.settings), ProbePort: probePort}
+	rep, err := firewall.ApplyReport(ctx, r.i.Runner, r.i.Files, spec, r.h.sshProbe(probePort))
 	if err != nil {
 		return "", err
 	}
 	if rep.Mode == "ufw" {
-		// A previous installation in nftables mode may have left the unit
-		// that reloaded the table at startup.
-		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, "basalith-firewall.service"); err != nil {
-			return "", fmt.Errorf("removing basalith-firewall.service: %w", err)
+		// A previous installation in nftables mode may have left the units
+		// that reload the table (boot, nftables restart) and watch SSH.
+		if err := units.RemoveUnits(ctx, r.i.Runner, r.i.Files, firewall.UnitNames()...); err != nil {
+			return "", fmt.Errorf("removing the firewall units: %w", err)
 		}
 	}
 	console := "console on localhost only"
@@ -257,6 +324,38 @@ func stepFirewall(ctx context.Context, r *run) (string, error) {
 		detail += " · " + UFWCacheNotice(spec.CachePort)
 	}
 	return detail, nil
+}
+
+// withSavedSSH adds to ports the SSH ports of the saved rules
+// (firewall.json), sorted and without duplicates. A saved port that is now
+// the Postgres or console port is dropped (never opened to the Internet). A
+// missing file adds nothing; an unreadable one is logged and adds nothing.
+func (r *run) withSavedSSH(ports []int) []int {
+	saved, err := savedSSH(r.i.Files, r.in.PostgresPort, r.in.ConsolePort)
+	if err != nil {
+		r.i.logf("   %s is unreadable, its SSH ports are not added: %v", firewall.SpecPath, err)
+	}
+	all := append(slices.Clone(ports), saved...)
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+// savedSSH returns the SSH ports of the saved rules (firewall.json), except
+// a port that is now the Postgres or console port (never opened to the
+// Internet). A missing file gives none, without an error.
+func savedSSH(f system.Files, postgres, console int) ([]int, error) {
+	data, err := f.Read(firewall.SpecPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var saved firewall.Spec
+	if err == nil {
+		err = json.Unmarshal(data, &saved)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(saved.SSHPorts, func(p int) bool { return p == postgres || p == console }), nil
 }
 
 // UFWCacheNotice: with UFW, the cache port is only opened; the limit of new
@@ -280,12 +379,12 @@ func firewallDetail(rep firewall.Report, ssh []int) string {
 	var parts []string
 	if rep.Mode == "ufw" {
 		open := "no open port"
-		if len(rep.Ports) > 0 {
-			open = "open ports: " + firewall.JoinPorts(rep.Ports)
+		if len(rep.Ports)+len(rep.UDPPorts) > 0 {
+			open = "open ports: " + joinWithUDP(rep.Ports, rep.UDPPorts)
 		}
 		parts = append(parts, "UFW, "+open+"; SSH stays with your UFW rules")
 	} else {
-		parts = append(parts, "open ports: "+firewall.JoinPorts(ssh)+" (SSH), "+firewall.JoinPorts(rep.Ports))
+		parts = append(parts, "open ports: "+firewall.JoinPorts(ssh)+" (SSH), "+joinWithUDP(rep.Ports, rep.UDPPorts))
 	}
 	for _, u := range rep.UserRules {
 		line := u.String()
@@ -299,10 +398,25 @@ func firewallDetail(rep firewall.Report, ssh []int) string {
 	for _, p := range rep.Denied {
 		parts = append(parts, strconv.Itoa(p)+": refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed")
 	}
+	for _, p := range rep.DeniedUDP {
+		parts = append(parts, strconv.Itoa(p)+"/udp: refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed")
+	}
 	if rep.StaleKept {
 		parts = append(parts, "SSH ports not found: the old Basalith UFW rules are kept, so as not to risk cutting SSH")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// joinWithUDP writes TCP ports bare, then UDP ports with "/udp" ("80, 6432, 51820/udp").
+func joinWithUDP(tcp, udp []int) string {
+	out := firewall.JoinPorts(tcp)
+	for _, p := range udp {
+		if out != "" {
+			out += ", "
+		}
+		out += strconv.Itoa(p) + "/udp"
+	}
+	return out
 }
 
 // withoutSSHRefusal removes from err the refusal of Remove for lack of known
@@ -810,14 +924,22 @@ func currentCert(f system.Files, domain string, now time.Time) (time.Time, bool)
 	return notAfter, true
 }
 
-// Step 4: Postgres tuned from the RAM.
+// Step 4: Postgres tuned from the memory base (memoryBase).
 func stepPostgres(ctx context.Context, r *run) (string, error) {
-	ram, err := r.i.ram()
+	if err := r.recordMemoryBase(); err != nil {
+		return "", err
+	}
+	ram, err := r.memoryBase()
 	if err != nil {
 		return "", fmt.Errorf("measuring the RAM: %w", err)
 	}
 	t := pgsetup.Tune(ram, r.settings.Pool.MaxConnections)
 	t.Port = r.in.PostgresPort
+	// The account already exists (step 1); resolved again for a run that
+	// resumes here. Not 999: the container runs as this uid (--user).
+	if t.UID, t.GID, err = units.PostgresAccountUID(ctx, r.i.Runner); err != nil {
+		return "", err
+	}
 	r.detail(t.Summary())
 	res, err := pgsetup.Ensure(ctx, r.i.Runner, r.i.Files, t, r.secrets.postgres, r.cfg.ICULocale, r.h.pauser(r.i.Runner, r.i.Files))
 	if err != nil {
@@ -828,7 +950,44 @@ func stepPostgres(ctx context.Context, r *run) (string, error) {
 	if err := purgeStatements(ctx, r); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Postgres 18 tuned for %s GB of RAM · %s", formatGo(ram), t.Summary()), nil
+	return fmt.Sprintf("Postgres 18 tuned for %s GB of memory · %s", formatGo(ram), t.Summary()), nil
+}
+
+// recordMemoryBase measures the base at the first install (Postgres not
+// sized yet, no base recorded) and records it in the state before Postgres
+// uses it, so that it never changes afterwards (pool, updates). Measured even
+// when BASALITH_POSTGRES_MEMORY is set: removing the setting goes back to
+// this measure. A base equal to the total RAM (almost empty server) is not
+// recorded: such a server follows its RAM, as before.
+func (r *run) recordMemoryBase() error {
+	if r.st == nil || r.st.IsDone(postgresStep) || (r.st.Installed != nil && r.st.Installed.MemoryBase > 0) {
+		return nil
+	}
+	base, total, err := r.i.measureBase()
+	if err != nil {
+		if r.settings.PostgresMemory > 0 {
+			return nil
+		}
+		return fmt.Errorf("measuring the RAM: %w", err)
+	}
+	if base == total {
+		return nil
+	}
+	r.i.logf("   other programs use part of the %s GB of RAM: Postgres and the cache are sized from %s GB", formatGo(total), formatGo(base))
+	if r.st.Installed == nil {
+		r.st.Installed = &Installed{}
+	}
+	r.st.Installed.MemoryBase = base
+	return r.st.Save()
+}
+
+// memoryBase is Installer.memoryBase for this run's state and settings.
+func (r *run) memoryBase() (uint64, error) {
+	st := State{}
+	if r.st != nil {
+		st = *r.st
+	}
+	return r.i.memoryBase(st, r.settings)
 }
 
 // purgeStatements clears pg_stat_statements once, when the marker of the
@@ -871,7 +1030,7 @@ func stepPooler(ctx context.Context, r *run) (string, error) {
 	if err := r.h.bootstrap(ctx, r.cfg.AdminDSN, engine.Secrets{AuthPassword: r.secrets.auth, ExplorerPassword: r.secrets.explorer}); err != nil {
 		return "", err
 	}
-	_, uid, gid, err := units.EnsureUsers(ctx, r.i.Runner)
+	_, uid, gid, _, _, err := units.EnsureUsers(ctx, r.i.Runner)
 	if err != nil {
 		return "", err
 	}
@@ -924,10 +1083,47 @@ func stepGuard(ctx context.Context, r *run) (string, error) {
 		}
 		return "disabled", nil
 	}
-	if err := guard.Ensure(ctx, r.i.Runner, r.i.Files, r.in.PoolerPort); err != nil {
+	installed, err := guard.Ensure(ctx, r.i.Runner, r.i.Files, r.in.PoolerPort)
+	// Recorded even when the step fails: the packages are there all the same.
+	if rerr := r.recordPackages(installed, err != nil); rerr != nil && err == nil {
+		return "", rerr
+	} else if rerr != nil {
+		r.i.logf("   cannot record what Basalith installed: %s", shortErr(rerr))
+	}
+	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("fail2ban watches port %d", r.in.PoolerPort), nil
+}
+
+// recordPackages adds to the state the packages guard.Ensure installed. The
+// record is only ever added to. PackagesChecked (what was not installed was
+// already there) is set only when this version knew the server from its
+// first install: a first run of the step, or a step redone on a server whose
+// step 1 recorded Docker (DockerChecked). Otherwise an earlier version may
+// have installed them: unknown.
+func (r *run) recordPackages(pkgs []string, failed bool) error {
+	if r.st == nil {
+		return nil
+	}
+	in := r.st.Installed
+	checked := !failed && (!r.redoing || (in != nil && in.DockerChecked))
+	if len(pkgs) == 0 && (!checked || (in != nil && in.PackagesChecked)) {
+		return nil
+	}
+	if in == nil {
+		in = &Installed{}
+	}
+	for _, p := range pkgs {
+		if !slices.Contains(in.Packages, p) {
+			in.Packages = append(in.Packages, p)
+		}
+	}
+	if checked {
+		in.PackagesChecked = true
+	}
+	r.st.Installed = in
+	return r.st.Save()
 }
 
 // Step 7: the systemd units, then the metrics collector and the
@@ -1195,14 +1391,15 @@ func englishDate(t time.Time) string {
 
 // Step 9: the shared Valkey cache (cache module, off by default). Without the
 // module, nothing is asked of Docker: "module disable cache" removes Valkey.
-// Its memory is BASALITH_CACHE_MAXMEMORY, or a tenth of the RAM.
+// Its memory is BASALITH_CACHE_MAXMEMORY, or a tenth of the memory base
+// (memoryBase).
 func stepCache(ctx context.Context, r *run) (string, error) {
 	if !r.settings.Modules.On(modules.Cache) {
 		return "skipped: module off", nil
 	}
 	mem := r.settings.CacheMaxMemory
 	if mem == 0 {
-		ram, err := r.i.ram()
+		ram, err := r.memoryBase()
 		if err != nil {
 			return "", &StepError{Cause: "The RAM could not be measured to size the cache: " + shortErr(err) + ".",
 				Fix: "Write a size in bytes in " + config.KeyCacheMaxMemory + " in " + config.DefaultFile + " (for example 268435456 for 256 MiB), then run sudo basalith install again. The log: " + LogPath + "."}

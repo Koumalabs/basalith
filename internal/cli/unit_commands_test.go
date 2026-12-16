@@ -27,7 +27,13 @@ func TestUnits_ExecStartCommandsResolve(t *testing.T) {
 		set[n] = true
 	}
 	require.NoError(t, units.WriteUnits(f, set, ""))
-	bodies := map[string]string{filepath.Base(firewall.UnitPath): string(firewall.Unit())}
+	// The firewall units are written by firewall.Apply, not WriteUnits.
+	bodies := map[string]string{
+		filepath.Base(firewall.UnitPath): string(firewall.Unit()),
+		firewall.NftablesUnitName:        string(firewall.NftablesUnit()),
+		firewall.SSHPathName:             string(firewall.SSHPathUnit()),
+		firewall.SSHServiceName:          string(firewall.SSHServiceUnit()),
+	}
 	entries, err := os.ReadDir(filepath.Join(root, units.UnitDir))
 	require.NoError(t, err)
 	for _, e := range entries {
@@ -44,6 +50,9 @@ func TestUnits_ExecStartCommandsResolve(t *testing.T) {
 	for name, body := range bodies {
 		for _, l := range strings.Split(body, "\n") {
 			exec, ok := strings.CutPrefix(l, "ExecStart=")
+			if !ok {
+				exec, ok = strings.CutPrefix(l, "ExecReload=")
+			}
 			if !ok {
 				continue
 			}

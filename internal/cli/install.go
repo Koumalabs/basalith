@@ -18,6 +18,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -27,6 +28,8 @@ import (
 // (*install.Installer satisfies it).
 type InstallService interface {
 	Checks(ctx context.Context, in install.Inputs) []hostcheck.Result
+	// Recheck runs again only the checks of prev that did not succeed.
+	Recheck(ctx context.Context, in install.Inputs, prev []hostcheck.Result) []hostcheck.Result
 	Run(ctx context.Context, in install.Inputs) (install.Summary, error)
 	// Saved returns the choices read from basalith.conf and the number of steps
 	// done.
@@ -34,11 +37,12 @@ type InstallService interface {
 	// Preview says, without changing anything, the settings that the choices change in
 	// basalith.conf and what to know about it.
 	Preview(in install.Inputs) (install.Preview, error)
-	// Exposed lists, without changing anything, the ports listening publicly that
-	// the Basalith firewall would close.
-	Exposed(ctx context.Context, in install.Inputs) ([]hostcheck.Exposed, error)
-	// Reserved lists the programs listening publicly on the Postgres
-	// or console port: closed without a possible question.
+	// KeepCandidates lists, without changing anything, the ports that stay
+	// open when the Basalith table starts filtering.
+	KeepCandidates(ctx context.Context, in install.Inputs) ([]install.Keep, error)
+	// Reserved lists the programs listening on the Postgres or console
+	// port (closed without a possible question) and the ports published by
+	// Docker.
 	Reserved(ctx context.Context, in install.Inputs) ([]install.Reserved, error)
 	Tailscale(ctx context.Context) (ip, dnsName string, ok bool)
 	// DetectedIP is the address to install with when none is given: the
@@ -374,6 +378,17 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 
 	fmt.Fprintln(out, "Checks")
 	results := svc.Checks(ctx, in)
+	// The Postgres port is taken: another port is asked, then the failed
+	// checks run again (not the DNS or Let's Encrypt tests that passed). --yes, or no answer: the refusal says the option to add;
+	// nothing is chosen alone.
+	for taken := install.PostgresPortTaken(results); taken != nil && !fl.yes && ctx.Err() == nil; taken = install.PostgresPortTaken(results) {
+		port, ok := askPostgresPort(out, answers, svc, in, *taken)
+		if !ok {
+			break
+		}
+		in.PostgresPort = port
+		results = svc.Recheck(ctx, in, results)
+	}
 	if ctx.Err() != nil {
 		finish()
 		return &ExitError{Code: 130, Msg: installCancel}
@@ -391,14 +406,12 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 		return &ExitError{Code: 1}
 	}
 	if preview.Settings.Modules.On(modules.Firewall) {
-		extra, err := askExposed(ctx, out, answers, svc, in, fl.yes)
+		closePorts, err := askKeep(ctx, out, answers, svc, in, fl.yes)
 		if err != nil {
 			finish()
 			return err
 		}
-		if len(extra) > 0 {
-			in.ExtraPorts = append(slices.Clone(preview.Settings.ExtraPorts), extra...)
-		}
+		in.ClosePorts = closePorts
 	}
 
 	fmt.Fprintln(out, "\nInstallation")
@@ -424,53 +437,88 @@ func runTextInstall(cmd *cobra.Command, deps Deps, fl installFlags) error {
 	return nil
 }
 
-// askExposed reports the reserved ports (Postgres, console) that another
-// program listens on publicly, then asks, for each other public port that
-// the firewall would close, whether to add it to the list of open ports
-// (Enter means yes). With --yes, each one is added and the command says so.
-func askExposed(ctx context.Context, out io.Writer, answers *bufio.Reader, svc InstallService, in install.Inputs, yes bool) ([]int, error) {
+// askPostgresPort asks for another Postgres port until the answer is a
+// port the settings accept (Preview); false without an answer (end of the
+// input).
+func askPostgresPort(out io.Writer, answers *bufio.Reader, svc InstallService, in install.Inputs, taken hostcheck.TakenPort) (int, bool) {
+	for {
+		fmt.Fprint(out, hostcheck.PostgresPortQuestion(taken)+" ")
+		line, err := answers.ReadString('\n')
+		eof := err != nil
+		if eof {
+			fmt.Fprintln(out)
+			if strings.TrimSpace(line) == "" {
+				return 0, false
+			}
+		}
+		port, perr := install.ParsePostgresPort(line, taken.Free)
+		if perr == nil {
+			in.PostgresPort = port
+			if perr = in.Validate(); perr == nil {
+				_, perr = svc.Preview(in)
+			}
+		}
+		if perr == nil {
+			return port, true
+		}
+		if eof {
+			return 0, false
+		}
+		fmt.Fprintln(out, strings.TrimPrefix(errMsg(perr), "Error: "))
+	}
+}
+
+// askKeep reports the reserved ports (Postgres, console, Docker), then
+// lists the ports that stay open when the table starts filtering and asks
+// which ones to close (Enter keeps them all). --yes keeps them all.
+func askKeep(ctx context.Context, out io.Writer, answers *bufio.Reader, svc InstallService, in install.Inputs, yes bool) ([]firewall.PortProto, error) {
 	reserved, err := svc.Reserved(ctx, in)
 	if err != nil {
 		return nil, &ExitError{Code: 1, Msg: errMsg(err)}
 	}
-	exposed, err := svc.Exposed(ctx, in)
+	keep, err := svc.KeepCandidates(ctx, in)
 	if err != nil {
 		return nil, &ExitError{Code: 1, Msg: errMsg(err)}
 	}
-	if len(reserved)+len(exposed) == 0 {
+	return askClose(out, answers, reserved, keep, yes)
+}
+
+// askClose is the text part of askKeep, shared with "module enable
+// firewall": it returns the ports the user typed to close.
+func askClose(out io.Writer, answers *bufio.Reader, reserved []install.Reserved, keep []install.Keep, yes bool) ([]firewall.PortProto, error) {
+	if len(reserved)+len(keep) == 0 {
 		return nil, nil
 	}
 	fmt.Fprintln(out)
 	for _, r := range reserved {
 		fmt.Fprintln(out, install.ReservedNotice(r))
 	}
-	var extra []int
-	for _, e := range exposed {
-		if yes {
-			fmt.Fprintln(out, exposedYesLine(e))
-			extra = append(extra, e.Port)
-			continue
-		}
-		fmt.Fprint(out, install.ExposedQuestion(e)+" [Y/n] ")
+	if len(keep) == 0 {
+		return nil, nil
+	}
+	fmt.Fprintln(out, install.KeepLine(keep))
+	if yes {
+		return nil, nil
+	}
+	for {
+		fmt.Fprint(out, install.KeepQuestion+" ")
 		line, err := answers.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, &ExitError{Code: 1, Msg: "Error: could not read the answer"}
 		}
-		if errors.Is(err, io.EOF) {
+		eof := errors.Is(err, io.EOF)
+		if eof {
 			fmt.Fprintln(out)
 		}
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "", "y", "yes":
-			extra = append(extra, e.Port)
+		closePorts, perr := install.ParseClose(line, keep)
+		if perr == nil {
+			return closePorts, nil
 		}
+		if eof {
+			return nil, &ExitError{Code: 1, Msg: "Error: " + perr.Error() + "."}
+		}
+		fmt.Fprintln(out, perr.Error()+".")
 	}
-	return extra, nil
-}
-
-// exposedYesLine is the answer of --yes to the question about an exposed port
-// (install and module enable firewall).
-func exposedYesLine(e hostcheck.Exposed) string {
-	return fmt.Sprintf("%s Yes (--yes): added to %s, it stays open.", install.ExposedQuestion(e), config.KeyExtraPorts)
 }
 
 // printPreview says the settings that the options change in basalith.conf,
@@ -583,6 +631,9 @@ func printSummary(w io.Writer, s install.Summary) {
 	fmt.Fprintf(w, "Logs                   %s\n", s.LogDir)
 	if s.AutoReboot != "" {
 		fmt.Fprintf(w, "Automatic restart      %s\n", s.AutoReboot)
+	}
+	if s.Memory != "" {
+		fmt.Fprintln(w, s.Memory)
 	}
 	if s.CertFingerprint != "" {
 		fmt.Fprintf(w, "Certificate: self-signed, fingerprint %s\n", s.CertFingerprint)

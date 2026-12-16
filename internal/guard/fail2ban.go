@@ -8,8 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/basalith/basalith/internal/system"
@@ -137,57 +137,77 @@ var (
 
 // Ensure installs fail2ban, writes the filter and the jail, loads the
 // configuration and waits for the jail to answer. Running Ensure again redoes the whole
-// sequence without duplicating anything.
-func Ensure(ctx context.Context, r system.Runner, f system.Files, poolerPort int) error {
+// sequence without duplicating anything. It returns the packages it
+// installed (those dpkg did not list as installed before), also when a later
+// part fails: they are on the server all the same.
+func Ensure(ctx context.Context, r system.Runner, f system.Files, poolerPort int) ([]string, error) {
 	if poolerPort < 1 || poolerPort > 65535 {
-		return fail(fmt.Sprintf("The pooler port (%d) is not valid: it must be between 1 and 65535.", poolerPort),
+		return nil, fail(fmt.Sprintf("The pooler port (%d) is not valid: it must be between 1 and 65535.", poolerPort),
 			"Run sudo basalith install again with a valid port.")
 	}
-	if err := installPackages(ctx, r); err != nil {
+	installed, err := installPackages(ctx, r)
+	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
-			return cerr
+			return nil, cerr
 		}
 		var ae *system.AptError
 		if errors.As(err, &ae) && ae.Busy {
-			return fail("fail2ban is not installed: the package manager is busy (automatic updates).",
+			return nil, fail("fail2ban is not installed: the package manager is busy (automatic updates).",
 				"Wait a few minutes, "+retry)
 		}
-		return fail("fail2ban is not installed and its installation failed.",
+		return nil, fail("fail2ban is not installed and its installation failed.",
 			"Run \"sudo apt-get update && sudo apt-get install fail2ban python3-systemd nftables\", "+retry)
 	}
 
 	for _, d := range []string{"/etc/fail2ban/filter.d", "/etc/fail2ban/jail.d"} {
 		if err := f.MkdirAll(d, 0o755, "root", "root"); err != nil {
-			return writeErr(d)
+			return installed, writeErr(d)
 		}
 	}
 	if err := f.Write(FilterPath, Filter(), 0o644, "root", "root"); err != nil {
-		return writeErr(FilterPath)
+		return installed, writeErr(FilterPath)
 	}
 	if err := f.Write(JailPath, Jail(poolerPort), 0o644, "root", "root"); err != nil {
-		return writeErr(JailPath)
+		return installed, writeErr(JailPath)
 	}
 
 	if err := load(ctx, r); err != nil {
-		return err
+		return installed, err
 	}
-	return waitJail(ctx, r)
+	return installed, waitJail(ctx, r)
 }
 
 // packages: fail2ban, its link with journald, and nftables (fail2ban only
 // recommends it, and it is missing when UFW is active).
 var packages = []string{"fail2ban", "python3-systemd", "nftables"}
 
-// installPackages skips apt-get when everything is already installed.
-func installPackages(ctx context.Context, r system.Runner) error {
-	res, err := r.Run(ctx, system.Cmd{Name: "dpkg-query", Args: append([]string{"-W", "-f", "${Status}\n"}, packages...)})
-	if err == nil {
-		want := strings.Repeat("install ok installed\n", len(packages))
-		if string(res.Stdout) == want {
-			return nil
+// Packages lists what Ensure installs, in order.
+func Packages() []string { return slices.Clone(packages) }
+
+// installPackages skips apt-get when everything is already installed, and
+// returns the packages it installed: those dpkg listed as absent before
+// (system.Packages.Absent). When dpkg cannot tell, it installs as before but
+// claims nothing.
+func installPackages(ctx context.Context, r system.Runner) ([]string, error) {
+	before, err := system.QueryPackages(ctx, r, packages)
+	if err != nil {
+		return nil, err
+	}
+	var fresh []string
+	all := true
+	for _, p := range packages {
+		all = all && before.Installed(p)
+		if before.Absent(p) {
+			fresh = append(fresh, p)
 		}
 	}
-	return system.AptInstall(ctx, r, packages...)
+	if all {
+		return nil, nil
+	}
+	if err := system.AptInstall(ctx, r, packages...); err != nil {
+		return nil, err
+	}
+	return fresh, nil
 }
 
 func writeErr(path string) error {

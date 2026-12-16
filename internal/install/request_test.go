@@ -225,7 +225,7 @@ func TestHealth_SpoolRefused(t *testing.T) {
 	assert.False(t, Blocked(rs))
 	assert.Contains(t, r.Detail, "requests folder refused: "+units.AlertsSpoolDir)
 	assert.NotContains(t, r.Detail, fx.root)
-	assert.Contains(t, r.Fix, "sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath)
+	assert.Contains(t, r.Fix, "(sudo mv -T "+units.AlertsSpoolDir+" "+units.AlertsSpoolDir+".old), then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".")
 
 	fx = newHealthFix(t)
 	require.NoError(t, os.Chmod(filepath.Join(fx.root, units.AlertsDropDir), 0o777))

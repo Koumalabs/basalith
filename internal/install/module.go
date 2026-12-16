@@ -45,10 +45,11 @@ type ModulePlan struct {
 	// Actions: what Basalith will do; Expect: what the user
 	// takes care of afterwards.
 	Actions, Expect []string
-	// Exposed: the ports listening publicly that the firewall would close
-	// (enable firewall); AddPorts: those the user keeps open.
-	Exposed  []hostcheck.Exposed
-	AddPorts []int
+	// Keep: the ports that stay open when the table starts filtering
+	// (enable firewall); ClosePorts: those of Keep the user chose to close.
+	// Every other one is added to the extra lists.
+	Keep       []Keep
+	ClosePorts []firewall.PortProto
 	// Reserved: the programs on the Postgres or console port,
 	// closed with no question possible (enable firewall).
 	Reserved []Reserved
@@ -102,10 +103,10 @@ func (i *Installer) moduleBase() (baseline, config.Settings, error) {
 	return b, cur, nil
 }
 
-// edit writes the plan's change into the basalith.conf values: the module key,
-// the provided certificate given, and the ports kept open added
-// to the list (cur is the settings from before).
-func (p ModulePlan) edit(conf map[string]string, cur config.Settings) {
+// edit writes the plan's change into the basalith.conf values: the module key
+// and the provided certificate given. The ports kept open are added by
+// prepare (keepOpen).
+func (p ModulePlan) edit(conf map[string]string) {
 	conf[p.Module.Key()] = onOff(p.Enable)
 	if p.CertFile != "" {
 		conf[config.KeyTLSCertFile] = p.CertFile
@@ -113,20 +114,13 @@ func (p ModulePlan) edit(conf map[string]string, cur config.Settings) {
 	if p.KeyFile != "" {
 		conf[config.KeyTLSKeyFile] = p.KeyFile
 	}
-	if len(p.AddPorts) > 0 {
-		var ps []string
-		for _, n := range append(slices.Clone(cur.ExtraPorts), p.AddPorts...) {
-			ps = append(ps, strconv.Itoa(n))
-		}
-		conf[config.KeyExtraPorts] = strings.Join(ps, ",")
-	}
 }
 
 // moduleSettings returns the settings basalith.conf would have with the plan's
 // change, without writing anything; a change that would make it invalid is refused.
 func moduleSettings(b baseline, cur config.Settings, p ModulePlan) (config.Settings, error) {
 	conf := maps.Clone(b.conf)
-	p.edit(conf, cur)
+	p.edit(conf)
 	next, err := parseSettings(withLegacy(conf, b.st))
 	if err != nil {
 		return config.Settings{}, &StepError{Cause: "This change would make basalith.conf invalid: " + err.Error() + ".",
@@ -162,6 +156,10 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		return p, err
 	}
 	info := modules.DescribeAt(name, next.UpdatesHour)
+	if name == modules.Certificate && IPMode(next) {
+		// No domain: no Let's Encrypt, nothing on port 80.
+		info.WhenOn = "a self-signed certificate for the IP address, renewed by Basalith"
+	}
 	if enable {
 		p.Actions = append(p.Actions, "Basalith enables the "+string(name)+" module: "+info.WhenOn+".")
 	} else {
@@ -176,19 +174,30 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		if _, err := certfile.Check(i.Files, next.TLSCertFile, next.TLSKeyFile, next.PublicHost, i.now()); err != nil {
 			return p, err
 		}
+		if closesHTTP(cur) {
+			// IP mode: a self-signed certificate, renewed without Let's
+			// Encrypt and without port 80.
+			p.Actions = append(p.Actions, "The provided certificate is copied for PgBouncer, which reloads it without cutting connections; the automatic renewal is stopped.")
+			break
+		}
 		p.Actions = append(p.Actions, "The provided certificate is copied for PgBouncer, which reloads it without cutting connections; the Let's Encrypt renewal is stopped.")
-		if cur.Modules.On(modules.Firewall) {
+		if cur.Modules.On(modules.Firewall) && !slices.Contains(cur.ExtraPorts, httpPort) {
 			p.Actions = append(p.Actions, "Port 80 is closed again.")
 		}
+	case name == modules.Certificate && enable && closesHTTP(next):
+		// IP mode: Basalith makes the certificate itself, nothing listens
+		// on 80 and Let's Encrypt is never called.
+		p.Actions = append(p.Actions, "A self-signed certificate for "+next.PublicHost+" replaces yours; PgBouncer reloads it without cutting connections.")
 	case name == modules.Certificate && enable:
-		program, busy, err := i.Host.Holder(ctx, 80)
+		program, busy, err := i.Host.Holder(ctx, httpPort)
 		if err != nil {
 			return p, &StepError{Cause: "Cannot list the listening ports (ss): " + shortErr(err) + ".",
 				Fix: "Install iproute2 (sudo apt-get install iproute2), then run again."}
 		}
 		if busy {
-			return p, &StepError{Cause: program + " is listening on 80: Let's Encrypt needs it for the certificate module.",
-				Fix: "Stop that program or make it listen on another port, then run sudo basalith module enable certificate again."}
+			// Never "stop it": the program is the user's; the module stays off.
+			return p, &StepError{Cause: program + " is listening on 80, wanted by " + hostcheck.WhatLetsEncrypt + ".",
+				Fix: "Let's Encrypt needs port 80 for the certificate: to keep your program on it, leave the certificate module off; Basalith goes on serving your own certificate (--cert, --key)."}
 		}
 		if cur.Modules.On(modules.Firewall) {
 			p.Actions = append(p.Actions, "Port 80 is opened, then Let's Encrypt is tested: if it cannot reach this server, everything is put back as before.")
@@ -211,12 +220,11 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 			p.Actions = append(p.Actions, UFWNotice)
 			break
 		}
-		in := Inputs{UseTailscale: cur.Tailscale}
-		offered, reserved, err := i.exposed(ctx, in)
+		keep, reserved, err := i.scanPorts(ctx, next)
 		if err != nil {
 			return p, err
 		}
-		p.Exposed, p.Reserved = offered, reserved
+		p.Keep, p.Reserved = keep, reserved
 	case name == modules.Firewall && !enable:
 		p.StrongConfirm = true
 		if err := i.ufwKeepsOpen(ctx, cur, "sudo basalith module disable firewall"); err != nil {
@@ -231,7 +239,7 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 		}
 		if busy && program != cacheProgram {
 			return p, &StepError{Cause: program + " is listening on " + port + ": the cache needs this port.",
-				Fix: "Stop that program, or choose another " + config.KeyCachePort + " in " + config.DefaultFile + " and apply it with sudo basalith install, then run sudo basalith module enable cache again."}
+				Fix: "To keep it, choose another port for the cache (" + config.KeyCachePort + " in " + config.DefaultFile + ") and apply it with sudo basalith install, then run sudo basalith module enable cache again."}
 		}
 		p.Actions = append(p.Actions, "Valkey starts on port "+port+", over TLS with the pooler's certificate.")
 		if cur.Modules.On(modules.Firewall) {
@@ -277,8 +285,8 @@ func (i *Installer) ufwKeepsOpen(ctx context.Context, s config.Settings, again s
 	if err != nil {
 		return err
 	}
-	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts,
-		CloseHTTP: !s.Modules.On(modules.Certificate), CachePort: cachePort(s)}
+	spec := firewall.Spec{SSHPorts: ssh, PoolerPort: s.PoolerPort, ExtraPorts: s.ExtraPorts, ExtraUDPPorts: s.ExtraUDPPorts,
+		CloseHTTP: closesHTTP(s), CachePort: cachePort(s)}
 	ports, err := firewall.UFWUncovered(ctx, i.Runner, i.Files, spec)
 	if err != nil || len(ports) == 0 {
 		return err
@@ -332,8 +340,10 @@ func (i *Installer) ApplyModule(ctx context.Context, p ModulePlan) ([]string, er
 	}
 	old := onOff(cur.Modules.On(p.Module))
 	r := &run{i: i, h: i.hooks.withDefaults(), ctx: ctx, reapply: true, moduleChange: true,
-		in:   Inputs{UseTailscale: cur.Tailscale, ACMEDirectory: p.acme.ACMEDirectory, ACMECACert: p.acme.ACMECACert},
-		edit: func(conf map[string]string) { p.edit(conf, cur) }}
+		moduleFirewall: p.Module == modules.Firewall || p.Module == modules.Certificate || p.Module == modules.Cache,
+		in: Inputs{UseTailscale: cur.Tailscale, ACMEDirectory: p.acme.ACMEDirectory, ACMECACert: p.acme.ACMECACert,
+			ClosePorts: p.ClosePorts},
+		edit: func(conf map[string]string) { p.edit(conf) }}
 	// prepare writes basalith.conf with the change; modules.json is
 	// written only once the change succeeded.
 	st, err := r.prepare()
@@ -379,7 +389,7 @@ func (r *run) applyModule(p ModulePlan, old string) error {
 				return err
 			}
 		}
-		if p.Enable {
+		if p.Enable && !closesHTTP(r.settings) {
 			// The real test, once 80 is open: without it, Let's Encrypt
 			// would fail at step 3 with the port open for nothing.
 			if res := r.i.port80(r.ctx, r.h, r.in, firewallOn); res.Status != hostcheck.OK {

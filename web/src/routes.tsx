@@ -10,6 +10,7 @@ import Tables from "./pages/explorer/Tables";
 import Status from "./pages/status/Status";
 import ModulesPage from "./pages/server/ModulesPage";
 import ServicesPage from "./pages/server/ServicesPage";
+import PortsPage from "./pages/server/PortsPage";
 import UpdatesPage from "./pages/server/UpdatesPage";
 import AlertsPage from "./pages/server/AlertsPage";
 import ConfigPage from "./pages/server/ConfigPage";
@@ -51,6 +52,7 @@ export function AppRoutes() {
         <Route path="/server" element={<Status />} />
         <Route path="/server/modules" element={<ModulesPage />} />
         <Route path="/server/services" element={<ServicesPage />} />
+        <Route path="/server/ports" element={<PortsPage />} />
         <Route path="/server/updates" element={<UpdatesPage />} />
         <Route path="/server/alerts" element={<AlertsPage />} />
         <Route path="/server/configuration" element={<ConfigPage />} />

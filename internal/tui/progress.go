@@ -114,7 +114,7 @@ func (m Model) runningLabel(n int) string {
 	if n == 4 {
 		l := "Postgres 18: starting and tuning"
 		if m.cfg.ramGo != "" {
-			l += " for " + m.cfg.ramGo + " GB of RAM"
+			l += " for " + m.cfg.ramGo + " GB of memory"
 		}
 		return l
 	}

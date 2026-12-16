@@ -45,7 +45,7 @@ func fast(t *testing.T) {
 }
 
 func TestRunArgs_HostNetworkNoPublish(t *testing.T) {
-	args := pgsetup.RunArgs("/c/basalith.conf", "/d", "/e/initdb.env", 256, 5432)
+	args := pgsetup.RunArgs("/c/basalith.conf", "/d", "/e/initdb.env", 256, 5432, 999, 999)
 	joined := strings.Join(args, " ")
 	assert.Contains(t, joined, "--network host")
 	assert.Contains(t, joined, "--shm-size 256m")
@@ -231,7 +231,7 @@ func TestEnsure_DiskFullExplained(t *testing.T) {
 	require.ErrorAs(t, err, &se)
 	assert.Equal(t, "The container did not start: the disk is full (0.3 GB free).", se.Cause)
 	assert.Equal(t, se.Cause, se.Error())
-	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M", se.Fix)
+	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.", se.Fix)
 	assert.NotContains(t, se.Cause+se.Fix, pw)
 	assert.True(t, hasLine(fk.Lines(), "docker logs --tail 30 basalith-postgres"))
 }
@@ -555,6 +555,7 @@ func TestEnsure_NewImageRecreatesKeepingData(t *testing.T) {
 	fk := systemtest.New(t).
 		On("docker inspect", ok("running\n"), nil).
 		On(imageInspect, ok("postgres:18.5@sha256:0000\n"), nil).
+		On("docker image inspect", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "No such image"}). // former pins: absent
 		On("docker image inspect "+pgsetup.ImageDigest, ok("[]"), nil).
 		On("docker stop", ok(""), nil).
 		On("docker rm", ok(""), nil).
@@ -578,7 +579,7 @@ func TestEnsure_NewImageRecreatesKeepingData(t *testing.T) {
 
 func TestEnsure_ImageIsPinnedByDigest(t *testing.T) {
 	assert.Contains(t, pgsetup.ImageDigest, "@sha256:")
-	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5432)
+	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5432, 999, 999)
 	found := false
 	for _, a := range args {
 		if strings.HasPrefix(a, "postgres:") {
@@ -590,7 +591,7 @@ func TestEnsure_ImageIsPinnedByDigest(t *testing.T) {
 }
 
 func TestRunArgs_PGPORT(t *testing.T) {
-	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5433)
+	args := pgsetup.RunArgs("/c", "/d", "/e", 256, 5433, 999, 999)
 	joined := strings.Join(args, " ")
 	assert.Contains(t, joined, "--env PGPORT=5433 ")
 	img := slices.Index(args, pgsetup.ImageDigest)

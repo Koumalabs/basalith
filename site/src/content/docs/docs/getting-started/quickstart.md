@@ -30,8 +30,8 @@ The interface asks for the domain (optional), the email address and an administr
 It then runs the checks and marks each one as passed, failed or pending:
 
 - **The system**, the resources and the architecture.
-- **Docker**: missing, it will be installed; older than version 24, remove it.
-- **Ports and Postgres**: the ports Basalith is going to use are free and no Postgres is installed.
+- **Docker**: missing, it will be installed; older than version 24, install a recent one yourself (Basalith never removes yours).
+- **Ports**: the ports Basalith is going to use are free. A Postgres installed with apt is not a conflict; if port 5432 is taken, the installer asks for another one for Basalith's Postgres.
 - **DNS**: the domain points to this server. Without a domain, an **Address** check replaces it: the IP address is detected (or given with `--ip`), the public one first, otherwise the private one of the default route's interface. A private address (local network, VPN) is accepted: only that network can reach the server. Loopback and link-local addresses are refused. An address that is on no network interface of the server is normal behind NAT (AWS, GCP, floating IP) and does not fail the check.
 - **Port 80, with a real test**: Let's Encrypt (test environment) reaches the server from the Internet. A test run from the server itself would not see your hosting provider's firewall. Without the `certificate` module, this test is replaced by the check of the certificate you provide ("Provided certificate"). Without a domain, port 80 is not needed and the line says so.
 - **The pooler port, from your computer**: once the other checks pass, the installer listens on the port for 2 minutes and shows a command to run on your computer:
@@ -48,11 +48,11 @@ For each failure, the interface gives the cause and the action to take; Enter ch
 
 Eight steps follow, each with its duration and a line of detail (a key press shows the detailed log). A step that belongs to a disabled module is skipped, and says so.
 
-1. **Docker** (from the official repository, key verified by fingerprint), the system accounts and the folders.
-2. **Firewall** (`firewall` module; nftables, or UFW if that is the one that is active): only 80 (when the `certificate` module is on), the pooler port and the ports you added are open to the public, and SSH stays as you configured it. An automatic rollback removes the rules if SSH stops answering.
+1. **Docker** (from the official repository, key verified by fingerprint; an existing Docker source is reused and a new one is removed again if `apt-get update` fails), the system accounts and the folders.
+2. **Firewall** (`firewall` module; nftables, or UFW if that is the one that is active): only 80 (when the `certificate` module is on and you give a domain), the pooler port and the ports you added are open to the public, and SSH stays as you configured it. An automatic rollback removes the rules if SSH stops answering.
 3. **TLS certificate** (`certificate` module), requested from Let's Encrypt by Basalith itself. Without the module, Basalith verifies and uses the certificate you provide.
-4. **Postgres 18**, in a container, tuned to the RAM.
-5. **Pooler** (PgBouncer, built on the server from sources embedded in the signed binary), with TLS 1.2 at minimum, superusers refused, and a copy of its log.
+4. **Postgres 18**, in a container, sized from the memory the server has free. It runs under the `basalith-postgres` account, with ID 999 when that ID is free and another one otherwise. The summary shows `Postgres memory: … (shared buffers)`.
+5. **Pooler** (PgBouncer, built on the server from sources embedded in the signed binary), with TLS 1.2 at minimum, superusers refused, and a copy of its log (`pgbouncer.log`, kept to the last 50 MiB).
 6. **Protection against password guessing** (`protection` module; fail2ban: 5 failures in 10 minutes, one-hour ban, progressive).
 7. **Backups** (`backups` module): one dump per database every night, kept for 14 days, in `/var/lib/basalith/backups`; and the monitoring of the server.
 8. **Console** (`console` module) and administrator account.
@@ -136,7 +136,7 @@ The password is read from the first line of standard input **only if the console
 As soon as standard input is not a terminal (a pipe, a file), `install` switches to text mode, with or without `--yes`. With `--without console` and without `--yes`, nothing reads a password; the only thing read from standard input is the answer to the questions about exposed ports (`firewall` module on), one per line.
 
 :::caution[An unanswered question counts as "yes"]
-A question left unanswered because standard input has ended counts as "yes": the port is added to the list of open ports and stays open. This matters for a script that redirects `/dev/null`: every port listening publicly that Basalith does not know (not SSH, not the pooler, not port 80 when the `certificate` module is on, not the ones in `--open-ports`) is added to the list.
+A question left unanswered because standard input has ended counts as "yes": the port is added to the list of open ports and stays open. This matters for a script that redirects `/dev/null`: every port listening publicly that Basalith does not know (not SSH, not the pooler, not port 80 when the `certificate` module is on and you gave a domain, not the ones in `--open-ports`) is added to the list.
 :::
 
 To refuse a port, write `n` on its line. To have no question asked, list those ports in `--open-ports`, or install without the `firewall` module. With `--yes`, the answer is "yes" for every port, and the command writes it:

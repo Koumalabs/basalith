@@ -10,6 +10,8 @@ import type {
   DomainView,
   InventoryCheck,
   InventoryGroup,
+  InventoryPorts,
+  PortEntry,
   InventoryLog,
   InventoryModule,
   InventoryResponse,
@@ -137,7 +139,7 @@ const MODULE_TEXT: Record<ModuleName, { title: string; whenOn: string; whenOff: 
   },
   firewall: {
     title: "Firewall", whenOn: "Basalith rules: SSH, the pooler, Tailscale, and the ports of the list", whenOff: "Basalith does not touch any firewall rule",
-    userMustDo: "open the pooler port and SSH yourself in your firewall or your hosting provider's", units: ["basalith-firewall.service"],
+    userMustDo: "open the pooler port and SSH yourself in your firewall or your hosting provider's", units: ["basalith-firewall.service", "basalith-firewall-nftables.service", "basalith-firewall-ssh.path", "basalith-firewall-ssh.service"],
   },
   protection: {
     title: "Protection", whenOn: "fail2ban on the pooler", whenOff: "the pooler is not protected against repeated password attempts",
@@ -183,6 +185,9 @@ const UNITS: Unit[] = [
   { id: "basalith-log-trim.service", label: "Log cleanup", module: "" },
   { id: "basalith-log-trim.timer", label: "Log cleanup", module: "" },
   { id: "basalith-firewall.service", label: "Firewall", module: "firewall" },
+  { id: "basalith-firewall-nftables.service", label: "Firewall reload after nftables", module: "firewall" },
+  { id: "basalith-firewall-ssh.path", label: "Firewall: new SSH port", module: "firewall" },
+  { id: "basalith-firewall-ssh.service", label: "Firewall: new SSH port", module: "firewall" },
   { id: "basalith-alerts.service", label: "Alert check", module: "alerts" },
   { id: "basalith-alerts.timer", label: "Alert check", module: "alerts" },
   { id: "basalith-inventory.service", label: "Server inventory", module: "" },
@@ -272,6 +277,12 @@ function services(at: number): InventoryService[] {
       Object.assign(s, { active: "active", sub: "waiting", since: iso(boot + 30_000) });
     } else if (u.id === "basalith-firewall.service") {
       Object.assign(s, { active: "active", sub: "exited", since: iso(boot + 9_000) });
+    } else if (u.id === "basalith-firewall-nftables.service") {
+      // nftables.service is inactive by default on Ubuntu: this unit waits.
+      Object.assign(s, { active: "inactive", sub: "dead", note: "nftables" });
+    } else if (u.id === "basalith-firewall-ssh.service") {
+      // Started by its .path unit when the SSH configuration changes: never yet.
+      Object.assign(s, { active: "inactive", sub: "dead" });
     } else if (u.id.endsWith("-request.service")) {
       const ran = requestRun(u.id);
       Object.assign(s, { active: "inactive", sub: "dead", lastRun: ran !== null && ran <= at ? iso(ran) : null, lastResult: ran !== null && ran <= at ? "success" : "" });
@@ -311,6 +322,7 @@ function checks(at: number): InventoryCheck[] {
     c("sockets", "Listening ports", `Postgres and console local only, pooler open on port ${SERVER.poolerPort}`),
     c("ports", "Other ports", "no other port open to everyone"),
     c("firewall", "Firewall", m.firewall ? `the inet basalith table active, SSH and ${ports} open` : "disabled: managed outside Basalith"),
+    c("ssh-rules", "SSH in the firewall", m.firewall ? "the firewall lets in every port sshd listens on (22)" : "not checked: the firewall is managed outside Basalith"),
     c("fail2ban", "fail2ban", m.protection ? `the basalith-pgbouncer jail watches port ${SERVER.poolerPort}` : "disabled"),
     c("backups", "Backups", `${latest.length} database(s), the oldest backup is ${formatAge(oldest)} old`),
     c("disk", "Disk", `${Math.round(100 - diskAt(at))}% free on /var/lib`),
@@ -357,7 +369,7 @@ function config(): InventoryGroup[] {
     },
     {
       id: "firewall", title: "Firewall", rows: [
-        mono("Open ports", state.modules.firewall ? ports : "managed outside Basalith"), mono("Extra ports", "none"),
+        mono("Open ports", state.modules.firewall ? ports : "managed outside Basalith"), mono("Extra ports", "443"),
         plain("SSH rules found", `the inet basalith table active, SSH and ${ports} open`),
       ],
     },
@@ -370,6 +382,28 @@ function config(): InventoryGroup[] {
   ];
 }
 
+// Ports page, as ports.Build gives it: a kept nginx on 443, a container
+// published on 8080, a node app on 3000 the firewall blocks. With the
+// firewall module off, everything listening on a public address is open.
+const OFF_NOTE = "The firewall is managed outside Basalith: these ports are not filtered by Basalith. To let Basalith manage it:";
+
+function portLists(): InventoryPorts {
+  const e = (port: number, program: string, origin: string, command = "", proto: PortEntry["proto"] = "tcp"): PortEntry => ({ port, proto, program, origin, command });
+  const docker = [e(8080, "docker-proxy", "published by Docker")];
+  if (!state.modules.firewall) {
+    const open = [e(22, "sshd", ""), e(443, "nginx", ""), e(3000, "node", ""), e(SERVER.poolerPort, "pgbouncer", "")];
+    return { mode: "off", open, docker, blocked: [], note: OFF_NOTE, noteCommand: "sudo basalith module enable firewall" };
+  }
+  const open = [
+    e(22, "sshd", "SSH"),
+    ...(state.modules.certificate ? [e(80, "", "Basalith")] : []),
+    e(443, "nginx", "kept open", "sudo basalith firewall close 443/tcp"),
+    e(SERVER.poolerPort, "pgbouncer", "Basalith"),
+    e(41641, "tailscaled", "Basalith", "", "udp"),
+  ];
+  return { mode: "nftables", open, docker, blocked: [e(3000, "node", "", "sudo basalith firewall open 3000/tcp")], note: "", noteCommand: "" };
+}
+
 // The inventory is taken every minute (at second 6, for about 2.3 s).
 function inventoryAt(now: number): number {
   return Math.floor((now - 6_000) / MINUTE) * MINUTE + 6_000;
@@ -380,7 +414,7 @@ export function inventory(now = Date.now()): InventoryResponse {
   return {
     at: iso(at), version: SERVER.version, durationMs: 2300 + Math.floor(noise("inv", at / MINUTE) * 900),
     ageSeconds: Math.max(0, Math.floor((now - at) / 1000)),
-    checks: checks(at), modules: modules(), services: services(at), config: config(),
+    checks: checks(at), modules: modules(), services: services(at), config: config(), ports: portLists(),
   };
 }
 
@@ -436,6 +470,9 @@ function logLines(id: string, at: number): { at: string; text: string }[] | null
     case id === "basalith-firewall.service":
       add(SERVER.bootedAt + 8_000, "Starting basalith-firewall.service - Basalith firewall rules...");
       add(SERVER.bootedAt + 9_000, "Finished basalith-firewall.service - Basalith firewall rules.");
+      return lines;
+    case id === "basalith-firewall-nftables.service" || id === "basalith-firewall-ssh.service":
+      // Never run: nftables.service is inactive, the SSH configuration has not changed.
       return lines;
     case id.endsWith(".path"):
       add(SERVER.bootedAt + 30_000, `Started ${id} - ${UNITS.find((u) => u.id === id)?.label ?? id}.`);

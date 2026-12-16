@@ -21,6 +21,7 @@ vi.mock("./pages/explorer/SqlEditor", () => stub("SqlEditor"));
 vi.mock("./pages/status/Status", () => stub("Status"));
 vi.mock("./pages/server/ModulesPage", () => stub("Modules"));
 vi.mock("./pages/server/ServicesPage", () => stub("Services"));
+vi.mock("./pages/server/PortsPage", () => stub("Ports"));
 vi.mock("./pages/server/UpdatesPage", () => stub("Updates"));
 vi.mock("./pages/server/AlertsPage", () => stub("Alerts"));
 vi.mock("./pages/server/ConfigPage", () => stub("Config"));
@@ -57,6 +58,7 @@ const cases: [string, string][] = [
   ["/server", "Status {}"],
   ["/server/modules", "Modules {}"],
   ["/server/services", "Services {}"],
+  ["/server/ports", "Ports {}"],
   ["/server/updates", "Updates {}"],
   ["/server/alerts", "Alerts {}"],
   ["/server/configuration", "Config {}"],

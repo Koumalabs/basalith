@@ -175,6 +175,36 @@ func TestInstall_SecondRunDoesNothing(t *testing.T) {
 	}
 }
 
+// Uid 999 held by another account (dnsmasq of docker.io), or a kept
+// basalith-postgres on another uid (reinstall after "uninstall --keep-data"):
+// the install goes through, Postgres runs as basalith-postgres, and nothing
+// suggests deleting an account.
+func TestInstall_PostgresRunsAsItsAccountWhenNot999(t *testing.T) {
+	for name, uid := range map[string]string{"999 held by dnsmasq": "998", "kept account": "997"} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.fake.On("getent passwd 999", out("dnsmasq:x:999:65534::/var/lib/misc:/usr/sbin/nologin\n"), nil)
+			fx.fake.On("id -u basalith-postgres", out(uid+"\n"), nil)
+			fx.fake.On("id -g basalith-postgres", out(uid+"\n"), nil)
+			_, err := fx.inst.Run(context.Background(), fx.inputs())
+			require.NoError(t, err)
+			runs := 0
+			for _, l := range fx.fake.Lines() {
+				assert.NotContains(t, l, "userdel")
+				if strings.HasPrefix(l, "docker run -d --name basalith-postgres ") {
+					runs++
+					assert.Contains(t, l, "--user "+uid+":"+uid+" ")
+				}
+			}
+			assert.Equal(t, 1, runs)
+			st, err := os.Stat(filepath.Join(fx.root, pgsetup.DataDir, "18/docker"))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), st.Mode().Perm())
+			assert.NotContains(t, fx.log.String(), "userdel")
+		})
+	}
+}
+
 func TestInstall_ResumeSkipsDone(t *testing.T) {
 	fx := newFixture(t)
 	fx.markDone(1, 2, 3)
@@ -183,7 +213,9 @@ func TestInstall_ResumeSkipsDone(t *testing.T) {
 
 	lines := fx.fake.Lines()
 	require.NotEmpty(t, lines)
-	assert.Equal(t, "docker inspect -f {{.State.Status}} basalith-postgres", lines[0], "the first command belongs to step 4")
+	// Step 4 reads the uid of basalith-postgres (read only), then the container.
+	assert.Equal(t, []string{"id -u basalith-postgres", "id -g basalith-postgres", "docker inspect -f {{.State.Status}} basalith-postgres"},
+		lines[:3], "the first commands belong to step 4")
 	for _, l := range lines {
 		if l == "ufw status" {
 			continue // reading of the summary: where SSH comes in
@@ -257,7 +289,7 @@ func TestInstall_FailureStopsAndExplains(t *testing.T) {
 	assert.Equal(t, "Postgres", f.Title)
 	require.NotNil(t, f.Err)
 	assert.Equal(t, "The container did not start: the disk is full (0.3 GB free).", f.Err.Cause)
-	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M", f.Err.Fix)
+	assert.Equal(t, "Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.", f.Err.Fix)
 	assert.Equal(t, "/var/log/basalith/install.log", f.Err.Log)
 	assert.Equal(t, *f.Err, *se)
 
@@ -813,6 +845,40 @@ func TestPreview_FlagOverridesConfAndSaysSo(t *testing.T) {
 	assert.Contains(t, p.Warnings[0], "the app URLs change")
 	assert.Equal(t, before, tree(t, fx.root), "read only")
 	assert.Empty(t, fx.fake.Calls())
+}
+
+// Emptying the list is a change: Put no longer writes the empty key, the
+// preview must still show it.
+func TestPreview_ClearedExtraPortsListed(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.ExtraPorts = []int{443}
+	fx.writeConf(confWith(s, nil))
+	fx.markDone(1, 2, 3, 4, 5)
+	in := fx.inputs()
+	in.ExtraPorts = []int{}
+	p, err := fx.inst.Preview(in)
+	require.NoError(t, err)
+	assert.Equal(t, []SettingChange{{config.KeyExtraPorts, "443", ""}}, p.Changes)
+
+	// UDP ports kept by --open-ports: only the TCP part changes.
+	s.ExtraUDPPorts = []int{51820}
+	fx.writeConf(confWith(s, nil))
+	p, err = fx.inst.Preview(in)
+	require.NoError(t, err)
+	assert.Equal(t, []SettingChange{{config.KeyExtraPorts, "443,51820/udp", "51820/udp"}}, p.Changes)
+}
+
+// The last UDP port removed: the key goes from "443,51820/udp" to "443", and
+// from "51820/udp" to empty, both seen as changes.
+func TestSettingValues_ExtraPortsAlwaysPresent(t *testing.T) {
+	s := config.DefaultSettings()
+	assert.Equal(t, "", settingValues(s)[config.KeyExtraPorts])
+	assert.Contains(t, settingValues(s), config.KeyExtraPorts)
+	s.ExtraUDPPorts = []int{51820}
+	assert.Equal(t, "51820/udp", settingValues(s)[config.KeyExtraPorts])
+	s.ExtraPorts = []int{443}
+	assert.Equal(t, "443,51820/udp", settingValues(s)[config.KeyExtraPorts])
 }
 
 func TestPreview_PostgresPortWarning(t *testing.T) {
@@ -1447,8 +1513,8 @@ func TestStepFirewall_Disabled(t *testing.T) {
 	s := fx.settings()
 	s.Modules[modules.Firewall] = false
 	fx.writeConf(confWith(s, nil))
-	// A previous installation, with the module, left its unit.
-	require.NoError(t, fx.inst.Files.Write(firewall.UnitPath, firewall.Unit(), 0o644, "root", "root"))
+	// A previous installation, with the module, left its units.
+	fx.firewallUnits()
 
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
@@ -1461,11 +1527,9 @@ func TestStepFirewall_Disabled(t *testing.T) {
 	// firewall.Remove: rollback disarmed, table removed.
 	assert.Contains(t, lines, "systemctl stop basalith-firewall-revert.timer")
 	assert.Contains(t, lines, "nft delete table inet basalith")
-	assert.Contains(t, lines, "systemctl disable --now basalith-firewall.service")
-	_, statErr := os.Stat(filepath.Join(fx.root, firewall.UnitPath))
-	assert.True(t, os.IsNotExist(statErr))
+	fx.firewallUnitsRemoved(lines)
 	// The binary is installed anyway.
-	_, statErr = os.Stat(filepath.Join(fx.root, firewall.BinaryPath))
+	_, statErr := os.Stat(filepath.Join(fx.root, firewall.BinaryPath))
 	assert.NoError(t, statErr)
 	assert.Equal(t, "disabled: open the pooler port (6432) and SSH (22) yourself in your firewall or your hosting provider's",
 		stepDetail(fx.drain(), 2))
@@ -1493,6 +1557,29 @@ func TestStepFirewall_ExtraPorts(t *testing.T) {
 	assert.Equal(t, "open ports: 22 (SSH), 80, 3000, 6432, 8443 · console on localhost only", stepDetail(fx.drain(), 2))
 }
 
+// The UDP ports of basalith.conf are opened, and kept when --open-ports
+// replaces the TCP list.
+func TestStepFirewall_UDPPorts(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.ExtraPorts, s.ExtraUDPPorts = []int{8080}, []int{51820}
+	fx.writeConf(confWith(s, nil))
+	in := fx.inputs()
+	in.ExtraPorts = []int{8443}
+	_, err := fx.inst.Run(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "8443,51820/udp", fx.conf()[config.KeyExtraPorts])
+	nft := fx.read(firewall.NftPath)
+	assert.Contains(t, nft, "tcp dport { 80, 6432, 8443 } accept")
+	assert.Contains(t, nft, "udp dport { 51820 } accept")
+	assert.Equal(t, "open ports: 22 (SSH), 80, 6432, 8443, 51820/udp · console on localhost only", stepDetail(fx.drain(), 2))
+}
+
+func TestFirewallDetail_UDP(t *testing.T) {
+	got := firewallDetail(firewall.Report{Mode: "ufw", Ports: []int{80}, UDPPorts: []int{51820}, DeniedUDP: []int{53}}, []int{22})
+	assert.Equal(t, "UFW, open ports: 80, 51820/udp; SSH stays with your UFW rules · 53/udp: refused by your UFW rule (DENY or REJECT), placed before Basalith's: this port stays closed", got)
+}
+
 func TestStepFirewall_UFW(t *testing.T) {
 	fx := newFixture(t)
 	fx.fake.On("ufw status", out("Status: active\n"), nil)
@@ -1502,8 +1589,8 @@ func TestStepFirewall_UFW(t *testing.T) {
 		"[ 3] 22/tcp (v6)                ALLOW IN    Anywhere (v6)\n"+
 		"[ 4] 6432/tcp (v6)              ALLOW IN    2001:db8::4\n\n"), nil)
 	fx.fake.On("ufw allow", out(""), nil)
-	// A previous installation in nftables mode left its unit.
-	require.NoError(t, fx.inst.Files.Write(firewall.UnitPath, firewall.Unit(), 0o644, "root", "root"))
+	// A previous installation in nftables mode left its units.
+	fx.firewallUnits()
 
 	_, err := fx.inst.Run(context.Background(), fx.inputs())
 	require.NoError(t, err)
@@ -1511,11 +1598,49 @@ func TestStepFirewall_UFW(t *testing.T) {
 	assert.Contains(t, lines, "ufw allow 80/tcp comment basalith")
 	assert.NotContains(t, lines, "ufw allow 6432/tcp comment basalith", "the limited user rule is kept")
 	assert.Contains(t, lines, "nft delete table inet basalith")
-	assert.Contains(t, lines, "systemctl disable --now basalith-firewall.service")
-	_, statErr := os.Stat(filepath.Join(fx.root, firewall.UnitPath))
-	assert.True(t, os.IsNotExist(statErr))
+	fx.firewallUnitsRemoved(lines)
 	assert.Equal(t, "UFW, open ports: 80; SSH stays with your UFW rules · 6432: your UFW rule is kept (from 203.0.113.4) · console on localhost only",
 		stepDetail(fx.drain(), 2))
+}
+
+// fwUnitNames: the four firewall units of the nftables mode.
+var fwUnitNames = []string{"basalith-firewall.service", "basalith-firewall-nftables.service",
+	"basalith-firewall-ssh.path", "basalith-firewall-ssh.service"}
+
+// firewallUnits writes the firewall units, as an installation in nftables
+// mode leaves them.
+func (fx *fixture) firewallUnits() {
+	fx.t.Helper()
+	for _, u := range fwUnitNames {
+		require.NoError(fx.t, fx.inst.Files.Write(units.UnitDir+"/"+u, []byte("[Unit]\n"), 0o644, "root", "root"))
+	}
+}
+
+// firewallUnitsRemoved checks that each firewall unit was disabled and its
+// file removed.
+func (fx *fixture) firewallUnitsRemoved(lines []string) {
+	fx.t.Helper()
+	for _, u := range fwUnitNames {
+		assert.Contains(fx.t, lines, "systemctl disable --now "+u)
+		_, err := os.Stat(filepath.Join(fx.root, units.UnitDir, u))
+		assert.True(fx.t, os.IsNotExist(err), u)
+	}
+}
+
+// In nftables mode, the install writes the four units and enables them;
+// the path unit starts at once.
+func TestStepFirewall_WritesUnits(t *testing.T) {
+	fx := newFixture(t)
+	_, err := fx.inst.Run(context.Background(), fx.inputs())
+	require.NoError(t, err)
+	for _, u := range fwUnitNames {
+		_, err := os.Stat(filepath.Join(fx.root, units.UnitDir, u))
+		assert.NoError(t, err, u)
+	}
+	lines := fx.fake.Lines()
+	assert.Contains(t, lines, "systemctl enable basalith-firewall.service")
+	assert.Contains(t, lines, "systemctl enable --now basalith-firewall-ssh.path")
+	assert.Contains(t, lines, "systemctl enable basalith-firewall-nftables.service")
 }
 
 // ufwActive makes UFW answer, active, with these numbered lines.

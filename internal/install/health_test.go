@@ -27,6 +27,7 @@ import (
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolsettings"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/system/systemtest"
 	"github.com/basalith/basalith/internal/units"
@@ -96,6 +97,27 @@ type unitsRunner struct {
 	// lastRun: Result and ExecMainStartTimestampMonotonic of a service;
 	// absent: success, never started.
 	lastRun map[string][2]string
+	// udp: the UDP lines of "ss -ltnupH" ("udp UNCONN …"); its TCP lines are
+	// those of the "ss -ltnpH" rule of the Fake, with the Netid column.
+	udp string
+}
+
+// listenersTCPUDP answers "ss -ltnupH" from the "ss -ltnpH" rule of the Fake,
+// so that every test that changes the listeners changes both readings.
+func (u *unitsRunner) listenersTCPUDP(ctx context.Context, c system.Cmd) (system.Result, error) {
+	c.Args = []string{"-ltnpH"}
+	res, err := u.Runner.Run(ctx, c)
+	if err != nil {
+		return res, err
+	}
+	var b strings.Builder
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		if strings.TrimSpace(l) != "" {
+			b.WriteString("tcp " + l + "\n")
+		}
+	}
+	b.WriteString(u.udp)
+	return system.Result{Stdout: []byte(b.String())}, nil
 }
 
 func (u *unitsRunner) inspect(c system.Cmd) (system.Result, error) {
@@ -130,6 +152,9 @@ func (u *unitsRunner) inspect(c system.Cmd) (system.Result, error) {
 }
 
 func (u *unitsRunner) Run(ctx context.Context, c system.Cmd) (system.Result, error) {
+	if c.Name == "ss" && len(c.Args) == 1 && c.Args[0] == "-ltnupH" {
+		return u.listenersTCPUDP(ctx, c)
+	}
 	if c.Name == "docker" && len(c.Args) >= 3 && c.Args[0] == "inspect" && c.Args[2] == containerFormat {
 		return u.inspect(c)
 	}
@@ -351,7 +376,7 @@ func byID(t *testing.T, rs []hostcheck.Result, id string) hostcheck.Result {
 func TestHealth_AllGreen(t *testing.T) {
 	fx := newHealthFix(t)
 	rs := Health(context.Background(), fx.d)
-	require.Len(t, rs, 15)
+	require.Len(t, rs, 16)
 	for _, r := range rs {
 		assert.Equal(t, hostcheck.OK, r.Status, "%s: %s → %s", r.ID, r.Detail, r.Fix)
 	}
@@ -427,6 +452,11 @@ func TestHealth_ProblemsAreJoinedWithSemicolon(t *testing.T) {
 		require.NoError(t, os.Chmod(filepath.Join(fx.root, units.AlertsDropDir), 0o777))
 		r := byID(t, Health(context.Background(), fx.d), "console")
 		assert.Contains(t, r.Detail, "basalith-console.service is failed; requests folder refused: ")
+		// A folder of root with the wrong mode: tmpfiles resets it, nothing
+		// is moved.
+		assert.Contains(t, r.Fix, ", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".")
+		assert.NotContains(t, r.Fix, "sudo mv")
+		assert.NotContains(t, r.Fix, "sudo rm")
 		assert.NotContains(t, r.Detail, " ; ")
 	})
 	t.Run("two requests folders", func(t *testing.T) {
@@ -451,9 +481,9 @@ func TestHealth_ProblemsAreJoinedWithSemicolon(t *testing.T) {
 	t.Run("firewall", func(t *testing.T) {
 		fx := newHealthFix(t)
 		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "{ 80, 6432 }", "{ 80 }", 1)), nil)
-		fx.d.SSHPorts = func(context.Context) ([]int, error) { return []int{22, 2222}, nil }
+		fx.d.Config.ExtraPorts = []int{3000}
 		r := byID(t, Health(context.Background(), fx.d), "firewall")
-		assert.Contains(t, r.Detail, "SSH port 2222 is not accepted by the inet basalith table; ")
+		assert.Equal(t, "a port from the list (3000) is not open in the inet basalith table; the pooler port (6432) is not open in the inet basalith table", r.Detail)
 		assert.NotContains(t, r.Detail, " ; ")
 	})
 	t.Run("backups timer and unreadable folder", func(t *testing.T) {
@@ -719,7 +749,9 @@ func TestHealth_Disk(t *testing.T) {
 	r := byID(t, Health(context.Background(), fx.d), "disk")
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.Contains(t, r.Detail, "9% free")
-	assert.NotEmpty(t, r.Fix)
+	// Nothing that removes what Basalith did not put there: no prune of
+	// the user's images; the journal command says it is the whole system's.
+	assert.Equal(t, "Free up space: sudo journalctl --vacuum-size=200M for the whole system journal, a shorter backup retention (BASALITH_BACKUP_RETENTION_DAYS), or enlarge the disk at your hosting provider.", r.Fix)
 	// Named item: --allow-unhealthy does not compare the rounded percentage.
 	assert.Equal(t, []string{"/var/lib"}, r.Failures)
 
@@ -806,8 +838,8 @@ func TestFixRewrites_RealEmitters(t *testing.T) {
 			"Wait a moment, then run the command again; if it keeps happening, run sudo basalith doctor.",
 			"Wait a moment, then " + again + "; if it keeps happening, run sudo basalith doctor."},
 		{"hostcheck docker", docker.Fix,
-			"Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then run sudo basalith doctor again.",
-			"Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then " + again + "."},
+			"Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith doctor again.",
+			"Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then " + again + "."},
 		{"units", ue.Fix,
 			"Run \"sudo systemctl daemon-reload\" to see the error, then run sudo basalith install again.",
 			"Run \"sudo systemctl daemon-reload\" to see the error, then " + again + "."},
@@ -827,13 +859,17 @@ func TestHealth_Firewall(t *testing.T) {
 		assert.Contains(t, r.Detail, "inet basalith")
 		assert.NotEmpty(t, r.Fix)
 	})
-	t.Run("SSH on another port, absent from the table", func(t *testing.T) {
+	t.Run("SSH on another port, absent from the table: reported once, by ssh-rules", func(t *testing.T) {
 		fx := newHealthFix(t)
 		fx.d.SSHPorts = func(context.Context) ([]int, error) { return []int{22, 2222}, nil }
-		r := byID(t, Health(context.Background(), fx.d), "firewall")
-		assert.Equal(t, hostcheck.Failed, r.Status)
-		assert.Contains(t, r.Detail, "SSH port 2222")
-		assert.NotContains(t, r.Detail, "SSH 22 ")
+		rs := Health(context.Background(), fx.d)
+		r := byID(t, rs, "firewall")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.NotContains(t, r.Detail, "SSH", "SSH is not said open while a port is missing")
+		s := byID(t, rs, "ssh-rules")
+		assert.Equal(t, hostcheck.Failed, s.Status)
+		assert.True(t, s.Blocking)
+		assert.Equal(t, "sshd listens on 2222, which the firewall does not let in", s.Detail)
 	})
 	t.Run("ensemble de ports", func(t *testing.T) {
 		fx := newHealthFix(t)
@@ -872,6 +908,50 @@ func TestHealth_Firewall(t *testing.T) {
 		fx.fake.On("ufw status", out("Status: active\n\nOpenSSH                    ALLOW       Anywhere\n80/tcp                    ALLOW       Anywhere\n6432/tcp                  ALLOW       Anywhere\n"), nil)
 		assert.Equal(t, hostcheck.OK, byID(t, Health(context.Background(), fx.d), "firewall").Status)
 	})
+}
+
+func TestHealth_FirewallUDP(t *testing.T) {
+	t.Run("UDP port in the table", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820}
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "tcp dport { 80, 6432 } accept",
+			"tcp dport { 80, 6432 } accept\n\t\tudp dport { 51820 } accept", 1)), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "51820/udp")
+	})
+	t.Run("UDP port missing from the table", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820}
+		// Open in TCP only: it does not count.
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "{ 80, 6432 }", "{ 80, 6432, 51820 }", 1)), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.Failed, r.Status)
+		assert.Contains(t, r.Detail, "51820/udp")
+		assert.NotEmpty(t, r.Fix)
+	})
+	t.Run("UFW, UDP port missing", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820}
+		fx.fake.On("ufw status", out("Status: active\n\n22/tcp                     ALLOW       Anywhere\n80/tcp                     ALLOW       Anywhere\n6432/tcp                   ALLOW       Anywhere\n51820/tcp                  ALLOW       Anywhere\n"), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.Failed, r.Status)
+		assert.Contains(t, r.Detail, "51820/udp")
+		assert.Contains(t, r.Fix, "sudo ufw allow 51820/udp")
+	})
+	t.Run("UFW, UDP port open", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.Config.ExtraUDPPorts = []int{51820, 53}
+		fx.fake.On("ufw status", out("Status: active\n\n22/tcp                     ALLOW       Anywhere\n80/tcp                     ALLOW       Anywhere\n6432/tcp                   ALLOW       Anywhere\n51820/udp                  ALLOW       Anywhere\n53                         ALLOW       Anywhere\n"), nil)
+		r := byID(t, Health(context.Background(), fx.d), "firewall")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+	})
+}
+
+func TestNftPorts_UDP(t *testing.T) {
+	table := "tcp dport { 22, 6432 } accept\nudp dport { 53, 51820 } accept\nudp dport 41641 accept\n"
+	assert.Equal(t, map[int]bool{22: true, 6432: true}, nftPorts(table))
+	assert.Equal(t, map[int]bool{53: true, 51820: true, 41641: true}, nftUDPPorts(table))
 }
 
 func TestHealth_Fail2ban(t *testing.T) {
@@ -916,7 +996,7 @@ func TestHealth_RunnerErrorsAreResults(t *testing.T) {
 	fx := newHealthFix(t)
 	fx.d.Runner = failingRunner{}
 	rs := Health(context.Background(), fx.d)
-	assert.Len(t, rs, 15)
+	assert.Len(t, rs, 16)
 	assert.True(t, Blocked(rs))
 }
 
@@ -1006,7 +1086,7 @@ func TestHealth_BackupDeletedProjectFolderDoesNotBlock(t *testing.T) {
 	assert.False(t, o.Blocking)
 	assert.Contains(t, o.Detail, "deleted")
 	assert.False(t, Blocked(rs))
-	assert.Len(t, rs, 16)
+	assert.Len(t, rs, 17)
 }
 
 func TestHealth_BackupProjectWithoutFolderBlocks(t *testing.T) {
@@ -1504,7 +1584,10 @@ func TestHealth_FirewallDisabledOK(t *testing.T) {
 		assert.NotContains(t, l, "nft")
 		assert.NotContains(t, l, "ufw")
 	}
-	assert.Contains(t, byID(t, rs, "ports").Fix, "filter them in your firewall")
+	// Module off: "basalith firewall close" is refused, the fix points to the
+	// user's own firewall.
+	assert.Contains(t, byID(t, rs, "ports").Fix, "close its port in your firewall")
+	assert.NotContains(t, byID(t, rs, "ports").Fix, "basalith firewall")
 }
 
 const ufwHead = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
@@ -1810,4 +1893,157 @@ func TestHealth_BackupNewProjectMissedItsNight(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "backups")
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.Equal(t, "fresh: last backup 29 h ago", r.Detail)
+}
+
+// --- ports: the same lists as the Ports page (ports.Build) ---------------------
+
+func TestHealth_OtherPorts_DockerPublished(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("docker-proxy",pid=900,fd=4))`+"\n"), nil)
+	rs := Health(context.Background(), fx.d)
+	r := byID(t, rs, "ports")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "8080/tcp (docker-proxy): published by Docker, reachable from outside, not filtered by Basalith", r.Detail)
+	assert.NotContains(t, r.Detail, "blocked")
+	assert.NotContains(t, r.Fix, "firewall open", "opening a Docker port in the firewall changes nothing")
+	assert.False(t, Blocked(rs))
+}
+
+func TestHealth_OtherPorts_BlockedWithOpenCommand(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=812,fd=6))`+"\n"), nil)
+	fx.units.udp = "udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*\nudp UNCONN 0 0 0.0.0.0:68 0.0.0.0:* users:((\"dhclient\",pid=5,fd=6))\n"
+	rs := Health(context.Background(), fx.d)
+	r := byID(t, rs, "ports")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "3000/tcp (node): blocked by the firewall; 51820/udp: blocked by the firewall", r.Detail)
+	assert.Equal(t, "To let them in from outside, run sudo basalith firewall open 3000/tcp and sudo basalith firewall open 51820/udp.", r.Fix)
+	assert.NotContains(t, r.Detail, "68/udp", "a DHCP client is not a service")
+	assert.False(t, Blocked(rs))
+
+	// A kept port is open: nothing to say.
+	fx.d.Config.ExtraPorts = []int{3000}
+	fx.d.Config.ExtraUDPPorts = []int{51820}
+	r = byID(t, Health(context.Background(), fx.d), "ports")
+	assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+}
+
+func TestHealth_OtherPorts_OneBlocked(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+"LISTEN 0 511 *:8080 *:*\n"), nil)
+	r := byID(t, Health(context.Background(), fx.d), "ports")
+	assert.Equal(t, "8080/tcp: blocked by the firewall", r.Detail)
+	assert.Equal(t, "To let it in from outside, run sudo basalith firewall open 8080/tcp.", r.Fix)
+}
+
+func TestHealth_OtherPorts_ModuleOff(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.off(modules.Firewall)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 511 0.0.0.0:8080 0.0.0.0:* users:(("nginx",pid=812,fd=6))`+"\n"), nil)
+	fx.units.udp = "udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*\n"
+	r := byID(t, Health(context.Background(), fx.d), "ports")
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.False(t, r.Blocking)
+	assert.Equal(t, "8080/tcp (nginx): not filtered by Basalith; 51820/udp: not filtered by Basalith", r.Detail)
+	assert.Equal(t, "Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.", r.Fix)
+	assert.NotContains(t, r.Detail, "6432", "the pooler is Basalith's")
+	assert.NotContains(t, r.Detail, "22/tcp", "SSH is known")
+
+	// The console port is Basalith's only with the console module.
+	fx.fake.On("ss -ltnpH", out(healthyListeners+"LISTEN 0 511 0.0.0.0:7400 0.0.0.0:*\n"), nil)
+	fx.units.udp = ""
+	assert.Equal(t, hostcheck.OK, byID(t, Health(context.Background(), fx.d), "ports").Status)
+	fx.off(modules.Firewall, modules.Console)
+	assert.Equal(t, "7400/tcp: not filtered by Basalith", byID(t, Health(context.Background(), fx.d), "ports").Detail)
+}
+
+// --- ssh-rules -------------------------------------------------------------
+
+func TestHealth_SSHRules(t *testing.T) {
+	t.Run("an SSH port missing from the rules blocks", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{22, 2222}, true, nil }
+		rs := Health(context.Background(), fx.d)
+		r := byID(t, rs, "ssh-rules")
+		assert.Equal(t, "SSH in the firewall", r.Title)
+		assert.Equal(t, hostcheck.Failed, r.Status)
+		assert.True(t, r.Blocking)
+		assert.Equal(t, "sshd listens on 2222, which the firewall does not let in", r.Detail)
+		assert.Equal(t, "Run sudo basalith firewall refresh.", r.Fix)
+		assert.True(t, Blocked(rs))
+	})
+	t.Run("every SSH port in the rules", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "tcp dport 22 accept", "tcp dport { 22, 2222 } accept", 1)), nil)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{22, 2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+	})
+	t.Run("only a guess: never a failure", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("nft -n list table", out(strings.Replace(nftTable, "tcp dport 22 accept", "tcp dport 2222 accept", 1)), nil)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{22}, false, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "not checked")
+	})
+	t.Run("module off: skipped", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.off(modules.Firewall)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "not checked")
+		for _, l := range fx.fake.Lines() {
+			assert.NotContains(t, l, "nft")
+		}
+	})
+	t.Run("mode unreadable: not checked", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("ufw status", system.Result{}, exitErr(1, "ERROR: problem running ufw"))
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Equal(t, "not checked: the firewall mode could not be read (see Firewall)", r.Detail)
+	})
+	t.Run("table not loaded: not checked, the firewall check says it", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("nft -n list table", system.Result{}, exitErr(1, "Error: No such file or directory"))
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		rs := Health(context.Background(), fx.d)
+		r := byID(t, rs, "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Equal(t, "not checked: the inet basalith table is not loaded (see Firewall)", r.Detail)
+		assert.Equal(t, hostcheck.Failed, byID(t, rs, "firewall").Status)
+	})
+	t.Run("UFW active: skipped", func(t *testing.T) {
+		fx := newHealthFix(t)
+		fx.fake.On("ufw status", out(ufwHead+
+			"2222/tcp                   ALLOW IN    Anywhere\n"+
+			"80/tcp                     ALLOW IN    Anywhere                   # basalith\n"+
+			"6432/tcp                   ALLOW IN    Anywhere                   # basalith\n"), nil)
+		fx.d.FindSSHPorts = func(context.Context) ([]int, bool, error) { return []int{2222}, true, nil }
+		r := byID(t, Health(context.Background(), fx.d), "ssh-rules")
+		assert.Equal(t, hostcheck.OK, r.Status, r.Detail)
+		assert.Contains(t, r.Detail, "not checked")
+	})
+}
+
+// The inventory reuses the lists the "ports" check read: one reading.
+func TestHealth_OtherPorts_SharesTheView(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.fake.On("ss -ltnpH", out(healthyListeners+`LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=812,fd=6))`+"\n"), nil)
+	calls := 0
+	var got ports.View
+	fx.d.OnPorts = func(v ports.View, err error) {
+		calls++
+		got = v
+		assert.NoError(t, err)
+	}
+	Health(context.Background(), fx.d)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, "nftables", got.Mode)
+	assert.Contains(t, got.Blocked, ports.Entry{Port: 3000, Proto: "tcp", Program: "node", Command: "sudo basalith firewall open 3000/tcp"})
 }

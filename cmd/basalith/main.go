@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	"github.com/basalith/basalith/internal/status"
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
+	"github.com/basalith/basalith/internal/units"
 	"github.com/basalith/basalith/internal/upgrade"
 )
 
@@ -34,7 +36,7 @@ var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
-	root := cli.NewRootCommand(cli.Deps{Out: os.Stdout, Err: os.Stderr, In: os.Stdin, Projects: openProjects, CacheAccess: openCacheAccess, Admins: openAdmins, Collect: runCollector, FirewallBoot: bootFirewall, Backups: openBackups, Restores: openRestores, Install: openInstaller, Health: openHealth, Cert: openCert, InstallTUI: installTUI, Upgrade: openUpgrade, UpgradeApply: openUpgradeApply, FrenchLeftovers: func() []string { return install.HostFrenchLeftovers(system.Files{}) }, UpgradeState: readUpgradeState, UpgradeRunning: func() bool { return upgrade.Running(system.Files{}) }, Uninstall: openUninstall, TrimLogs: trimLogs, Modules: openModules, ModuleView: moduleView, Alerts: openAlerts, Requests: openRequests, Pool: openPool, Domain: openDomain, DomainRequests: openDomainRequests, PoolRequests: openPoolRequests, Lock: commonLock, FromTimer: fromTimer, Inventory: runInventory, UpdatesVerify: runUpdatesVerify, UpdatesApply: runUpdatesApply, UpdatesReboot: openUpdatesReboot, BackupLock: func() (func(), error) { return backup.TryLock(system.Files{}, "") }, UpdatesStart: func(ctx context.Context) error { return startUpdatesVerify(ctx, system.NewExecRunner(io.Discard)) }, IsRoot: func() bool { return os.Geteuid() == 0 }})
+	root := cli.NewRootCommand(cli.Deps{Out: os.Stdout, Err: os.Stderr, In: os.Stdin, Projects: openProjects, CacheAccess: openCacheAccess, Admins: openAdmins, Collect: runCollector, FirewallBoot: bootFirewall, Firewall: openFirewall, Backups: openBackups, Restores: openRestores, Install: openInstaller, Health: openHealth, Cert: openCert, InstallTUI: installTUI, Upgrade: openUpgrade, UpgradeApply: openUpgradeApply, FrenchLeftovers: func() []string { return install.HostFrenchLeftovers(system.Files{}) }, UpgradeState: readUpgradeState, UpgradeRunning: func() bool { return upgrade.Running(system.Files{}) }, Uninstall: openUninstall, TrimLogs: trimLogs, Modules: openModules, ModuleView: moduleView, Alerts: openAlerts, Requests: openRequests, Pool: openPool, Domain: openDomain, DomainRequests: openDomainRequests, PoolRequests: openPoolRequests, Lock: commonLock, FromTimer: fromTimer, Inventory: runInventory, UpdatesVerify: runUpdatesVerify, UpdatesApply: runUpdatesApply, UpdatesReboot: openUpdatesReboot, BackupLock: func() (func(), error) { return backup.TryLock(system.Files{}, "") }, UpdatesStart: func(ctx context.Context) error { return startUpdatesVerify(ctx, system.NewExecRunner(io.Discard)) }, IsRoot: func() bool { return os.Geteuid() == 0 }})
 	code := cli.Run(ctx, root)
 	stop()
 	os.Exit(code)
@@ -61,9 +63,24 @@ func commonLock(ctx context.Context, wait time.Duration) (func(), error) {
 // INVOCATION_ID to every service it starts (timers included).
 func fromTimer() bool { return os.Getenv("INVOCATION_ID") != "" }
 
-// trimLogs caps the Postgres log directory (basalith logs trim).
+// trimLogs caps the Postgres log directory and the pooler log (basalith
+// logs trim).
 func trimLogs(ctx context.Context) ([]string, error) {
-	return status.Trim(ctx, system.NewExecRunner(io.Discard), system.Files{}, pgsetup.HostLogDir, status.MaxLogFileBytes, time.Now())
+	return trimLogsIn(ctx, system.NewExecRunner(io.Discard), system.Files{}, time.Now())
+}
+
+// trimLogsIn returns one line per log emptied or shortened.
+func trimLogsIn(ctx context.Context, r system.Runner, f system.Files, now time.Time) ([]string, error) {
+	names, err := status.Trim(ctx, r, f, pgsetup.HostLogDir, status.MaxLogFileBytes, now)
+	var lines []string
+	for _, n := range names {
+		lines = append(lines, "Log emptied: "+n)
+	}
+	dropped, perr := status.TrimPoolerLog(f, units.PoolerLogPath, status.MaxPoolerLogBytes)
+	if dropped > 0 {
+		lines = append(lines, fmt.Sprintf("Log shortened: %s (kept the last %d MiB)", filepath.Base(units.PoolerLogPath), status.MaxPoolerLogBytes>>20))
+	}
+	return lines, errors.Join(err, perr)
 }
 
 // openProjects creates the engine on demand, when a `project` command runs.

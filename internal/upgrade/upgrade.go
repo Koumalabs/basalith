@@ -83,11 +83,14 @@ var ForgottenUnits = []string{units.CollectorService, units.AlertsService, units
 // StoppedOnRollback are disabled and stopped at each rollback,
 // before the apply of the old binary: if it does not know "basalith
 // inventory", "basalith updates check", "basalith updates apply",
-// "basalith alerts request", "basalith pool request" or "basalith domain
-// request", the timer (or the .path unit, at each
-// console drop) would make its service fail; if it knows it, its
-// apply enables it again (like the next installation or update).
-var StoppedOnRollback = []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath}
+// "basalith alerts request", "basalith pool request", "basalith domain
+// request" or "basalith firewall refresh", the timer (or the .path unit, at
+// each console drop or change of the sshd configuration) would make its
+// service fail; if it knows it, its apply enables it again (like the next
+// installation or update). A unit that is not installed (the firewall's
+// with UFW or the module off) is left out by Deps.DisableUnits.
+var StoppedOnRollback = []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath,
+	firewall.SSHPathName, firewall.SSHServiceName}
 
 // ErrBusy: the common lock is held. All the commands that change the
 // machine take it (install, upgrade, uninstall, module enable|disable,
@@ -228,9 +231,14 @@ type Deps struct {
 	// IPMode says whether the server runs without a domain (install.IPMode on
 	// basalith.conf). An error: unknown, nothing is refused. nil: not IP mode.
 	IPMode func() (bool, error)
+	// PostgresUID returns the uid of basalith-postgres (units.PostgresAccount),
+	// the user Postgres runs as. An error: unknown, nothing is refused. nil:
+	// 999.
+	PostgresUID func() (int, error)
 	// ForgetUnits removes ForgottenUnits (units.RemoveUnits); nil: nothing.
 	ForgetUnits func(ctx context.Context) error
-	// DisableUnits disables and stops units (systemctl disable --now):
+	// DisableUnits disables and stops units (systemctl disable --now),
+	// leaving out those that are not installed:
 	// StoppedOnRollback, at each rollback. nil: nothing.
 	DisableUnits func(ctx context.Context, units ...string) error
 	// Secrets are masked in everything upgrade writes (apply output included).
@@ -359,6 +367,9 @@ func (u *upgrader) run(ctx context.Context, o Options) error {
 	if err := u.checkIPMode(cand); err != nil {
 		return unchanged(err)
 	}
+	if err := u.checkPostgresUID(cand); err != nil {
+		return unchanged(err)
+	}
 	if err := u.checkModules(ctx, cand); err != nil {
 		return unchanged(err)
 	}
@@ -393,6 +404,32 @@ func preflightError(err error) error {
 		return errors.New(msg + "\nNothing was changed.")
 	}
 	return fmt.Errorf("%s\nNothing was changed.", err)
+}
+
+// MinVersionCustomPostgresUID is the first release that runs Postgres as
+// basalith-postgres when its uid is not 999 (docker run --user). It MUST
+// equal that release: change it with the release if the number differs.
+const MinVersionCustomPostgresUID = "0.3.0"
+
+// checkPostgresUID refuses, before any change, a binary older than
+// MinVersionCustomPostgresUID on a server whose Postgres does not run as
+// uid 999: that binary would recreate the container without --user, as 999,
+// which does not own the data. Such a server could not be installed by
+// those versions anyway. A version that cannot be read or compared
+// (development build) is let through, as for the downgrade check.
+func (u *upgrader) checkPostgresUID(cand candidate) error {
+	if u.d.PostgresUID == nil {
+		return nil
+	}
+	c, err := release.CompareVersions(cand.version, "v"+MinVersionCustomPostgresUID)
+	if err != nil || c >= 0 {
+		return nil
+	}
+	if uid, err := u.d.PostgresUID(); err != nil || uid == units.PostgresUID {
+		return nil
+	}
+	return errors.New("This server's Postgres runs with a user id other than 999, which versions before " +
+		MinVersionCustomPostgresUID + " cannot start. Stay on this version.\nNothing was changed.")
 }
 
 // checkIPMode refuses, before any change, a binary older than the first
@@ -1324,22 +1361,30 @@ func FileLock(f system.Files) func() (func(), error) {
 // lockRetry is the interval between two tries of WaitLock.
 const lockRetry = 250 * time.Millisecond
 
+// WaitForever: WaitLock waits as long as the lock is held, until a stop
+// signal (context canceled).
+const WaitForever time.Duration = -1
+
 // WaitLock is FileLock with a bounded wait: as long as the lock is
 // held, it retries for wait at most, then returns ErrBusy. wait zero: a
-// single try, like FileLock.
+// single try, like FileLock; WaitForever: no limit.
 func WaitLock(ctx context.Context, f system.Files, wait time.Duration) (func(), error) {
 	lock := FileLock(f)
 	deadline := time.Now().Add(wait)
 	for {
 		unlock, err := lock()
-		if !errors.Is(err, ErrBusy) || !time.Now().Before(deadline) {
+		if !errors.Is(err, ErrBusy) || (wait != WaitForever && !time.Now().Before(deadline)) {
 			return unlock, err
+		}
+		pause := lockRetry
+		if wait != WaitForever {
+			pause = min(lockRetry, time.Until(deadline))
 		}
 		// A stop signal (context canceled) stops the wait.
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(min(lockRetry, time.Until(deadline))):
+		case <-time.After(pause):
 		}
 	}
 }

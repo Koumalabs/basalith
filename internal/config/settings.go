@@ -49,6 +49,11 @@ const (
 	KeyCacheMaxMemory  = "BASALITH_CACHE_MAXMEMORY"
 	KeyCacheMaxClients = "BASALITH_CACHE_MAXCLIENTS"
 
+	// KeyPostgresMemory: the memory Postgres and the cache are sized from
+	// ("2G", "512M" or bytes). Unset: measured at the first install (the
+	// installer). Written only when set (Put).
+	KeyPostgresMemory = "BASALITH_POSTGRES_MEMORY"
+
 	moduleKeyPrefix = "BASALITH_MODULE_"
 )
 
@@ -67,6 +72,40 @@ func CacheMaxMemoryFor(ramBytes int64) int64 {
 	return max(ramBytes/10, cacheMinMemory)
 }
 
+// postgresMinMemory is the smallest BASALITH_POSTGRES_MEMORY accepted.
+const postgresMinMemory int64 = 256 << 20
+
+// parseMemory reads "2G", "512M" (either case) or a number of bytes.
+func parseMemory(v string) (int64, bool) {
+	unit := int64(1)
+	switch {
+	case strings.HasSuffix(v, "G"), strings.HasSuffix(v, "g"):
+		unit, v = 1<<30, v[:len(v)-1]
+	case strings.HasSuffix(v, "M"), strings.HasSuffix(v, "m"):
+		unit, v = 1<<20, v[:len(v)-1]
+	}
+	if v == "" || strings.TrimLeft(v, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n > (1<<62)/unit {
+		return 0, false
+	}
+	return n * unit, true
+}
+
+// formatMemory writes b as "2G" or "512M" when it is a whole number of
+// them, in bytes otherwise: parseMemory reads it back.
+func formatMemory(b int64) string {
+	switch {
+	case b%(1<<30) == 0:
+		return strconv.FormatInt(b>>30, 10) + "G"
+	case b%(1<<20) == 0:
+		return strconv.FormatInt(b>>20, 10) + "M"
+	}
+	return strconv.FormatInt(b, 10)
+}
+
 // Settings are the settings chosen at install and reread as is
 // afterwards: basalith.conf is authoritative, never the server state.
 type Settings struct {
@@ -76,12 +115,18 @@ type Settings struct {
 	ConsolePort                       int
 	// Cache: port of the Valkey TLS listener, memory limit in bytes (0: auto,
 	// see CacheMaxMemoryFor) and maximum number of clients.
-	CachePort               int
-	CacheMaxMemory          int64
-	CacheMaxClients         int
+	CachePort       int
+	CacheMaxMemory  int64
+	CacheMaxClients int
+	// PostgresMemory: the memory, in bytes, Postgres and the cache are sized
+	// from (KeyPostgresMemory); 0: the installer's own measure.
+	PostgresMemory          int64
 	Modules                 modules.Set
 	TLSCertFile, TLSKeyFile string
-	ExtraPorts              []int
+	// ExtraPorts and ExtraUDPPorts: the TCP and UDP ports the firewall
+	// opens in addition (KeyExtraPorts: "443,8080,51820/udp").
+	ExtraPorts    []int
+	ExtraUDPPorts []int
 	// UpdatesHour: slot of the updates module (HH:MM). UpdatesNetwork: the
 	// update checks may go on the network.
 	UpdatesHour    string
@@ -160,6 +205,14 @@ func ParseSettings(vals map[string]string) (Settings, error) {
 			add(fmt.Sprintf("%s is \"%s\": it must be a number of bytes, 67108864 (64 MiB) or more", KeyCacheMaxMemory, quote(v)))
 		} else {
 			s.CacheMaxMemory = n
+		}
+	}
+	if v := vals[KeyPostgresMemory]; v != "" {
+		n, ok := parseMemory(v)
+		if !ok || n < postgresMinMemory {
+			add(fmt.Sprintf("%s is \"%s\": it must be a size such as 2G or 512M, 256M or more", KeyPostgresMemory, quote(v)))
+		} else {
+			s.PostgresMemory = n
 		}
 	}
 	if v := vals[KeyCacheMaxClients]; v != "" {
@@ -255,17 +308,10 @@ func ParseSettings(vals map[string]string) (Settings, error) {
 		}
 	}
 
-	if v := strings.TrimSpace(vals[KeyExtraPorts]); v != "" {
-		for _, p := range splitList(v) {
-			n, err := strconv.Atoi(p)
-			if err != nil || n < 1 || n > 65535 {
-				add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
-				s.ExtraPorts = nil
-				break
-			}
-			s.ExtraPorts = append(s.ExtraPorts, n)
-		}
-		s.ExtraPorts = normalizePorts(s.ExtraPorts)
+	if tcp, udp, err := ParseExtraPorts(vals[KeyExtraPorts]); err != nil {
+		add(err.Error())
+	} else {
+		s.ExtraPorts, s.ExtraUDPPorts = tcp, udp
 	}
 
 	if err := s.Validate(); err != nil {
@@ -295,6 +341,57 @@ func joinProblems(problems []string) error {
 		return nil
 	}
 	return errors.New(strings.Join(uniq, "; "))
+}
+
+// extraPortsProblem: the message of an invalid KeyExtraPorts; it never
+// quotes the value.
+const extraPortsProblem = KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas (a UDP port ends with /udp)"
+
+// ParseExtraPorts reads a KeyExtraPorts value: "443,8080/tcp,51820/udp". A
+// bare port is TCP. Both lists come back sorted, without duplicates, nil
+// when empty.
+func ParseExtraPorts(v string) (tcp, udp []int, err error) {
+	for _, p := range splitList(strings.TrimSpace(v)) {
+		num, proto, hasProto := strings.Cut(p, "/")
+		if !hasProto {
+			proto = "tcp"
+		}
+		n, convErr := strconv.Atoi(num)
+		if convErr != nil || n < 1 || n > 65535 || !allDigits(num) {
+			return nil, nil, errors.New(extraPortsProblem)
+		}
+		switch strings.ToLower(proto) {
+		case "tcp":
+			tcp = append(tcp, n)
+		case "udp":
+			udp = append(udp, n)
+		default:
+			return nil, nil, errors.New(extraPortsProblem)
+		}
+	}
+	return normalizePorts(tcp), normalizePorts(udp), nil
+}
+
+// FormatExtraPorts writes the KeyExtraPorts value: TCP ports bare, then UDP
+// ports with "/udp" ("443,8080,51820/udp"); empty when both are.
+func FormatExtraPorts(tcp, udp []int) string {
+	var out []string
+	for _, p := range normalizePorts(tcp) {
+		out = append(out, strconv.Itoa(p))
+	}
+	for _, p := range normalizePorts(udp) {
+		out = append(out, strconv.Itoa(p)+"/udp")
+	}
+	return strings.Join(out, ",")
+}
+
+func allDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func normalizePorts(in []int) []int {
@@ -405,13 +502,19 @@ func (s Settings) Validate() error {
 	for _, p := range s.ExtraPorts {
 		switch {
 		case !valid(p):
-			add(KeyExtraPorts + " must be a list of ports between 1 and 65535, separated by commas")
+			add(extraPortsProblem)
 		case p == s.PostgresPort:
 			add(fmt.Sprintf("%s contains %d, the Postgres port: Postgres is never opened to the Internet", KeyExtraPorts, p))
 		case cacheOn && p == s.CachePort:
 			add(fmt.Sprintf("%s contains %d, which is %s: the cache port is opened by the cache module itself", KeyExtraPorts, p, KeyCachePort))
 		case p == s.ConsolePort:
 			add(fmt.Sprintf("%s contains %d, the console port: the console is never opened to the Internet", KeyExtraPorts, p))
+		}
+	}
+	// Basalith listens only in TCP: no UDP port is reserved.
+	for _, p := range s.ExtraUDPPorts {
+		if !valid(p) {
+			add(extraPortsProblem)
 		}
 	}
 	return joinProblems(problems)
@@ -433,7 +536,7 @@ func validHour(h string) bool {
 
 // Put writes the setting keys into vals (the derived keys and the secrets
 // are not part of it). The updates module, BASALITH_UPDATES_TIME,
-// BASALITH_UPDATES_NETWORK, BASALITH_UPDATES_REBOOT and the five pool keys are only written if they
+// BASALITH_UPDATES_NETWORK, BASALITH_UPDATES_REBOOT, the cache keys, BASALITH_POSTGRES_MEMORY and the five pool keys are only written if they
 // differ from their default value, and are removed otherwise: a version that does not know them
 // refuses an unknown key, and a rollback must be able to reread the
 // file.
@@ -447,11 +550,12 @@ func (s Settings) Put(vals map[string]string) {
 	vals[KeyConsolePort] = strconv.Itoa(s.ConsolePort)
 	vals[KeyTLSCertFile] = s.TLSCertFile
 	vals[KeyTLSKeyFile] = s.TLSKeyFile
-	var extra []string
-	for _, p := range normalizePorts(s.ExtraPorts) {
-		extra = append(extra, strconv.Itoa(p))
+	// Written only when there is a port: an empty key is the default.
+	if extra := FormatExtraPorts(s.ExtraPorts, s.ExtraUDPPorts); extra != "" {
+		vals[KeyExtraPorts] = extra
+	} else {
+		delete(vals, KeyExtraPorts)
 	}
-	vals[KeyExtraPorts] = strings.Join(extra, ",")
 	for _, n := range modules.All() {
 		vals[n.Key()] = onOff(s.Modules.On(n))
 	}
@@ -464,6 +568,7 @@ func (s Settings) Put(vals map[string]string) {
 		{KeyCachePort, strconv.Itoa(s.CachePort), strconv.Itoa(d.CachePort)},
 		{KeyCacheMaxMemory, strconv.FormatInt(s.CacheMaxMemory, 10), "0"},
 		{KeyCacheMaxClients, strconv.Itoa(s.CacheMaxClients), strconv.Itoa(d.CacheMaxClients)},
+		{KeyPostgresMemory, formatMemory(s.PostgresMemory), formatMemory(0)},
 		{KeyUpdatesTime, s.UpdatesHour, d.UpdatesHour},
 		{KeyUpdatesNetwork, onOff(s.UpdatesNetwork), onOff(d.UpdatesNetwork)},
 		{KeyUpdatesReboot, onOff(s.UpdatesReboot), onOff(d.UpdatesReboot)},
@@ -481,11 +586,22 @@ func (s Settings) Put(vals map[string]string) {
 	}
 }
 
+// Values returns the keys that Put writes, plus KeyExtraPorts even when
+// empty: Put leaves it out, but the fingerprint keeps it (it does not change
+// for a server installed before) and an emptied list is a change to show.
+func (s Settings) Values() map[string]string {
+	vals := map[string]string{}
+	s.Put(vals)
+	if _, ok := vals[KeyExtraPorts]; !ok {
+		vals[KeyExtraPorts] = ""
+	}
+	return vals
+}
+
 // Digest is the fingerprint of the settings: it changes when a setting changes,
 // never when a secret changes.
 func (s Settings) Digest() string {
-	vals := map[string]string{}
-	s.Put(vals)
+	vals := s.Values()
 	keys := make([]string, 0, len(vals))
 	for k := range vals {
 		keys = append(keys, k)

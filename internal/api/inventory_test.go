@@ -30,6 +30,10 @@ func writeSnap(t *testing.T, path string, at time.Time) {
 		At: at, Version: "v1", DurationMs: 12,
 		Checks: []inventory.Check{}, Modules: []inventory.Module{}, Config: []inventory.Group{},
 		Services: []inventory.Service{{ID: "basalith-console.service", Label: "Console", Kind: "service", Present: true}},
+		Ports: &inventory.Ports{
+			Mode: "nftables", Open: []inventory.Port{{Port: 443, Proto: "tcp", Program: "nginx", Origin: "kept open", Command: "sudo basalith firewall close 443/tcp"}},
+			Docker: []inventory.Port{}, Blocked: []inventory.Port{},
+		},
 		Logs: map[string]inventory.Log{
 			"basalith-console.service": {Lines: []inventory.LogLine{{At: "2026-11-14T10:00:00Z", Text: "started"}}, Filtered: true},
 		},
@@ -49,6 +53,23 @@ func TestInventory_OK(t *testing.T) {
 	assert.NotContains(t, got, "logs")
 	assert.GreaterOrEqual(t, got["ageSeconds"], float64(90))
 	assert.Equal(t, "v1", got["version"])
+	assert.Equal(t, map[string]any{
+		"mode":        "nftables",
+		"open":        []any{map[string]any{"port": float64(443), "proto": "tcp", "program": "nginx", "origin": "kept open", "command": "sudo basalith firewall close 443/tcp"}},
+		"docker":      []any{},
+		"blocked":     []any{},
+		"note":        "",
+		"noteCommand": "",
+	}, got["ports"])
+}
+
+// An inventory without ports (failed reading, older binary): "ports" null.
+func TestInventory_PortsNull(t *testing.T) {
+	e, path := newInvEnv(t)
+	require.NoError(t, os.WriteFile(path, []byte(`{"at":"2026-11-14T10:00:00Z","version":"v1"}`), 0o600))
+	w := e.call("GET", "/api/v1/server/inventory", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"ports":null`)
 }
 
 func TestInventory_AgeNeverNegative(t *testing.T) {

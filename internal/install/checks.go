@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/basalith/basalith/internal/acme"
@@ -15,7 +16,6 @@ import (
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
-	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/system"
 )
 
@@ -48,6 +48,34 @@ func (i *Installer) Recheck(ctx context.Context, in Inputs, prev []hostcheck.Res
 // public or private, to install with.
 const MsgNoPublicIP = "No IP address found on this server: give it with --ip <address>, or give a domain with --domain"
 
+// MsgPortNumber is the answer refused when another Postgres port is asked.
+const MsgPortNumber = "Enter a port number between 1 and 65535."
+
+// ParsePostgresPort reads the answer to the question asked when the Postgres
+// port is taken (hostcheck.PostgresPortQuestion): empty takes suggested.
+func ParsePostgresPort(answer string, suggested int) (int, error) {
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		answer = strconv.Itoa(suggested)
+	}
+	n, err := strconv.Atoi(answer)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, errors.New(MsgPortNumber)
+	}
+	return n, nil
+}
+
+// PostgresPortTaken returns what the conflicts check says of a taken
+// Postgres port, or nil.
+func PostgresPortTaken(results []hostcheck.Result) *hostcheck.TakenPort {
+	for _, r := range results {
+		if r.ID == "conflicts" && r.Status == hostcheck.Failed && r.PostgresPortTaken != nil {
+			return r.PostgresPortTaken
+		}
+	}
+	return nil
+}
+
 // checkCount is the number of results of Checks.
 const checkCount = 6
 
@@ -72,7 +100,8 @@ func (i *Installer) checkSettings(in Inputs) config.Settings {
 }
 
 // wantedPorts are the ports Basalith will listen on: Postgres and the pooler
-// always, the console, port 80 and the cache depending on their modules.
+// always, the console, port 80 (certificate module with a domain) and the
+// cache depending on their modules.
 func wantedPorts(s config.Settings) []hostcheck.PortUse {
 	ports := []hostcheck.PortUse{
 		{Port: s.PostgresPort, What: hostcheck.WhatPostgres, Owner: "postgres"},
@@ -81,7 +110,7 @@ func wantedPorts(s config.Settings) []hostcheck.PortUse {
 	if s.Modules.On(modules.Console) {
 		ports = append(ports, hostcheck.PortUse{Port: s.ConsolePort, What: hostcheck.WhatConsole, Owner: "basalith"})
 	}
-	if s.Modules.On(modules.Certificate) {
+	if !closesHTTP(s) {
 		ports = append(ports, hostcheck.PortUse{Port: 80, What: hostcheck.WhatLetsEncrypt})
 	}
 	if s.Modules.On(modules.Cache) {
@@ -197,138 +226,6 @@ func (i *Installer) checks(ctx context.Context, in Inputs, prev []hostcheck.Resu
 // on: the cache port is checked the same way, from the user's computer.
 func CacheProbeLine(host string, port int) string {
 	return fmt.Sprintf("; for the cache: nc -vz %s %d", host, port)
-}
-
-// Exposed lists, without changing anything, the ports listening publicly that the
-// Basalith firewall would close and that can be offered for the list
-// of open ports: not SSH, not the pooler, not 80 (certificate module), not the
-// list of the merged settings. The Postgres port and the console port are
-// never returned here (the list refuses them): see Reserved.
-func (i *Installer) Exposed(ctx context.Context, in Inputs) ([]hostcheck.Exposed, error) {
-	offered, _, err := i.exposed(ctx, in)
-	return offered, err
-}
-
-// WhatDockerPublished: a port published by a Docker container
-// (docker-proxy). Its traffic goes through the forward chain (DNAT): the Basalith
-// input table does not close it, there is nothing to offer.
-const WhatDockerPublished = "docker"
-
-// Reserved is a program listening publicly about which no question
-// is asked: a foreign program on the Postgres port or the
-// console port (the firewall will close it), or a port published by Docker (the
-// firewall does not close it). What is hostcheck.WhatPostgres,
-// hostcheck.WhatConsole or WhatDockerPublished.
-type Reserved struct {
-	hostcheck.Exposed
-	What string
-}
-
-// Reserved lists, without changing anything, the programs listening publicly on the
-// Postgres port or the console port, to report them (ReservedNotice).
-func (i *Installer) Reserved(ctx context.Context, in Inputs) ([]Reserved, error) {
-	_, reserved, err := i.exposed(ctx, in)
-	return reserved, err
-}
-
-func (i *Installer) exposed(ctx context.Context, in Inputs) ([]hostcheck.Exposed, []Reserved, error) {
-	s, err := i.settings(in)
-	if err != nil {
-		return nil, nil, err
-	}
-	// With UFW active, Basalith adds only its own openings and does not
-	// close anything: a listening port stays as the user's UFW rules
-	// say. Offering it "to stay open" would open it to the
-	// Internet while UFW was closing it.
-	if ufw, err := i.ufwActive(ctx); err != nil || ufw {
-		return nil, nil, err
-	}
-	known, err := hostcheck.SSHPorts(ctx, i.Runner, i.Files)
-	if err != nil {
-		return nil, nil, err
-	}
-	known = append(known, s.PoolerPort)
-	// After a port change, PgBouncer still listens on the old one
-	// until step 5: it is not a program to keep open. The port
-	// comes from ss (container PID), not from pgbouncer.ini, which step 5
-	// writes before restarting PgBouncer. It only extends known.
-	known = append(known, poolersetup.RunningPorts(ctx, i.Runner)...)
-	// Docker silent (RunningPorts empty): the port applied by the last
-	// installation stays PgBouncer's until step 5.
-	if b, err := i.base(); err == nil {
-		applied, _ := appliedPorts(b.conf, s)
-		known = append(known, applied)
-	}
-	if s.Modules.On(modules.Certificate) {
-		known = append(known, 80)
-	}
-	// Valkey: the cache module opens its port itself (0 when off).
-	if p := cachePort(s); p != 0 {
-		known = append(known, p)
-	}
-	known = append(known, s.ExtraPorts...)
-	all, err := i.Host.Exposed(ctx, known)
-	if err != nil {
-		return nil, nil, err
-	}
-	var offered []hostcheck.Exposed
-	var reserved []Reserved
-	for _, e := range all {
-		switch e.Port {
-		case s.PostgresPort:
-			reserved = append(reserved, Reserved{Exposed: e, What: hostcheck.WhatPostgres})
-		case s.ConsolePort:
-			reserved = append(reserved, Reserved{Exposed: e, What: hostcheck.WhatConsole})
-		default:
-			if e.Program == "docker-proxy" {
-				reserved = append(reserved, Reserved{Exposed: e, What: WhatDockerPublished})
-				continue
-			}
-			offered = append(offered, e)
-		}
-	}
-	return offered, reserved, nil
-}
-
-// ufwActive says whether UFW is active (mode of the Basalith firewall).
-func (i *Installer) ufwActive(ctx context.Context) (bool, error) {
-	mode, err := firewall.Mode(ctx, i.Runner)
-	if err != nil {
-		return false, err
-	}
-	return mode == "ufw", nil
-}
-
-// ReservedNotice is the information line for a port with no question:
-// reserved (the port will be closed) or published by Docker (it is not).
-func ReservedNotice(r Reserved) string {
-	if r.What == WhatDockerPublished {
-		return fmt.Sprintf("%s is listening on %d: port published by a Docker container, which the Basalith firewall does not close: nothing to add.", programOf(r.Exposed), r.Port)
-	}
-	owner := "the Basalith console"
-	if r.What == hostcheck.WhatPostgres {
-		owner = "the Basalith Postgres"
-	}
-	return fmt.Sprintf("%s is listening on %d: this port will be closed (port reserved for %s).", programOf(r.Exposed), r.Port, owner)
-}
-
-// programOf names the program of an exposed port, or "a program" when it is unknown.
-func programOf(e hostcheck.Exposed) string {
-	if e.Program == "" {
-		return "a program"
-	}
-	return e.Program
-}
-
-// UFWNotice is the information line when UFW is active: Basalith adds
-// only its own openings there and closes nothing, so no question about
-// the other listening ports.
-const UFWNotice = "UFW is active: your other ports stay managed by your UFW rules."
-
-// ExposedQuestion is the question asked for an exposed port; the caller
-// adds only "[Y/n]" or "(Y/n)".
-func ExposedQuestion(e hostcheck.Exposed) string {
-	return fmt.Sprintf("%s is listening on %d: this port will be closed. Add it to the list?", programOf(e), e.Port)
 }
 
 // keepsCert says whether step 3 would keep the certificate in place: obtained from

@@ -8,8 +8,8 @@ table inet basalith {
 		meta l4proto { icmp, ipv6-icmp } accept
 		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
 		tcp dport { 22 } accept
+		iifname { "wg*", "tailscale0", "docker0", "br-*" } accept
 		tcp dport { 80, 6432 } accept
-		iifname "tailscale0" accept
 		udp dport 41641 accept
 	}
 }

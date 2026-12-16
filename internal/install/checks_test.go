@@ -21,21 +21,20 @@ import (
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolersetup"
-	"github.com/basalith/basalith/internal/system"
 )
 
 // checkWhitelist: the only commands that the checks are allowed to
 // run. All are read only.
 var checkWhitelist = []string{
 	"ss ", "dpkg-query ", "systemctl is-active ", "docker ps ", "docker version ", "docker --version",
-	"tailscale status", "getent passwd 999",
+	"tailscale status",
 }
 
 // isReadOnly adds to the checks the reading of the SSH ports (summary)
 // and that of the PID of the PgBouncer container (port in service, list of the ports
 // exposed).
 func isReadOnly(line string) bool {
-	for _, p := range append(checkWhitelist, "systemctl show ", "systemctl is-enabled ", "sshd -T", "ufw status",
+	for _, p := range append(checkWhitelist, "systemctl show ", "systemctl is-enabled ", "sshd -T", "ufw status", "nft list table ",
 		"docker inspect -f {{.State.Pid}} basalith-pgbouncer") {
 		if strings.HasPrefix(line, p) {
 			return true
@@ -144,6 +143,7 @@ func TestChecks_Port80Explained(t *testing.T) {
 func TestChecks_ResumedOwnPortsOK(t *testing.T) {
 	fx := newFixture(t)
 	fx.markDone(1, 2, 3, 4, 5)
+	procCgroup(t, fx.root, 10, "0::/system.slice/docker-3f2a9c0d1e.scope\n")
 	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"+
 		"LISTEN 0 244 0.0.0.0:6432 0.0.0.0:* users:((\"pgbouncer\",pid=11,fd=3))\n"), nil)
 	res := fx.inst.Checks(context.Background(), fx.inputs())
@@ -155,7 +155,43 @@ func TestChecks_ResumedOwnPortsOK(t *testing.T) {
 	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"nginx\",pid=10,fd=3))\n"), nil)
 	res = fx.inst.Checks(context.Background(), fx.inputs())
 	assert.Equal(t, hostcheck.Failed, res[1].Status)
-	assert.Contains(t, res[1].Detail, "nginx is listening on 5432")
+	assert.Equal(t, "Port 5432 is used by nginx.", res[1].Detail)
+}
+
+// An apt Postgres is no refusal: with Basalith on another port, the check
+// passes and says where each one is.
+func TestChecks_AptPostgresOtherPort(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.settings()
+	s.PostgresPort = 5433
+	fx.writeConf(confWith(s, nil))
+	fx.fake.On("dpkg-query", out("ii  postgresql-16\nii  postgresql-common\n"), nil)
+	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"), nil)
+	res := fx.inst.Checks(context.Background(), fx.inputs())
+	assert.Equal(t, hostcheck.OK, res[1].Status, res[1].Detail)
+	assert.Contains(t, res[1].Detail, "A Postgres installed with apt is on port 5432: Basalith uses port 5433.")
+	assert.NotContains(t, res[1].Detail+res[1].Fix, "purge")
+}
+
+// The Postgres port taken: blocking refusal with the exact texts and what
+// the interfaces need to ask for another port.
+func TestChecks_PostgresPortTaken(t *testing.T) {
+	fx := newFixture(t)
+	fx.fake.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"), nil)
+	res := fx.inst.Checks(context.Background(), fx.inputs())
+	assert.Equal(t, hostcheck.Failed, res[1].Status)
+	assert.True(t, res[1].Blocking)
+	assert.Equal(t, "Port 5432 is used by postgres.", res[1].Detail)
+	assert.Equal(t, "Choose another port: sudo basalith install --postgres-port 5433", res[1].Fix)
+	assert.Equal(t, &hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}, res[1].PostgresPortTaken)
+
+	// The port given with --postgres-port is the one checked.
+	in := fx.inputs()
+	in.PostgresPort = 5433
+	res = fx.inst.Checks(context.Background(), in)
+	assert.Equal(t, hostcheck.OK, res[1].Status, res[1].Detail)
+	assert.Contains(t, res[1].Detail, "Basalith uses port 5433.")
 }
 
 func TestPoolerProbe_IgnoresLocal(t *testing.T) {
@@ -379,178 +415,6 @@ func TestChecks_ConsoleOffPortFree(t *testing.T) {
 	assert.Contains(t, res[1].Detail, "nginx is listening on 7400")
 }
 
-const ssNginx443 = "LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=1,fd=7))\n" +
-	"LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"nginx\",pid=1,fd=6))\n" +
-	"LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=2,fd=3))\n" +
-	"LISTEN 0 128 0.0.0.0:6432 0.0.0.0:* users:((\"pgbouncer\",pid=3,fd=3))\n"
-
-func TestInstallerExposed_KnownPorts(t *testing.T) {
-	fx := newFixture(t)
-	fx.fake.On("ss", out(ssNginx443), nil)
-	got, err := fx.inst.Exposed(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Equal(t, []hostcheck.Exposed{{Port: 443, Program: "nginx"}}, got)
-
-	in := fx.inputs()
-	in.ExtraPorts = []int{443}
-	got, err = fx.inst.Exposed(context.Background(), in)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-
-	// Without the certificate module, port 80 is no longer opened by Basalith.
-	fx.certOff()
-	got, err = fx.inst.Exposed(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Equal(t, []hostcheck.Exposed{{Port: 80, Program: "nginx"}, {Port: 443, Program: "nginx"}}, got)
-}
-
-// Pooler port changed in basalith.conf (6432 → 6433): before step 5,
-// PgBouncer still listens on 6432. This port is not a foreign program to
-// keep open: with --yes, it ended up in BASALITH_FIREWALL_EXTRA_PORTS
-// and stayed open forever (observed on the VM of task 16). The port
-// in service is read from ss (container PID), not from pgbouncer.ini, which
-// step 5 writes before restarting PgBouncer.
-func TestInstallerExposed_OldPoolerPortNotOffered(t *testing.T) {
-	for _, tc := range iniCases {
-		t.Run(tc.name, func(t *testing.T) {
-			fx := newFixture(t)
-			s := fx.settings()
-			s.PoolerPort = 6433
-			fx.writeConf(confWith(s, nil))
-			fx.poolerIni(tc.ini)
-			fx.fake.On("ss", out(ssNginx443), nil) // pgbouncer, PID 3, on 6432
-			fx.fake.On("docker inspect -f {{.State.Pid}} basalith-pgbouncer", out("3\n"), nil)
-			in := fx.inputs()
-			in.PoolerPort = 6433
-			got, err := fx.inst.Exposed(context.Background(), in)
-			require.NoError(t, err)
-			assert.Equal(t, []hostcheck.Exposed{{Port: 443, Program: "nginx"}}, got)
-			for _, l := range fx.fake.Lines() {
-				assert.True(t, isReadOnly(l), "command outside reading: %s", l)
-			}
-		})
-	}
-}
-
-// A program called "pgbouncer" without being the container of
-// Basalith is still offered: only the container PID is authoritative.
-func TestInstallerExposed_ForeignPgbouncerStillOffered(t *testing.T) {
-	for name, pid := range map[string]system.Result{
-		"container absent":      {},
-		"container, other PID":  out("77\n"),
-		"container stopped (0)": out("0\n"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			fx := newFixture(t)
-			s := fx.settings()
-			s.PoolerPort = 6433
-			fx.writeConf(confWith(s, nil))
-			fx.poolerIni(6432)
-			fx.fake.On("ss", out(ssNginx443), nil) // "pgbouncer", PID 3, on 6432
-			if pid.Stdout != nil {
-				fx.fake.On("docker inspect -f {{.State.Pid}} basalith-pgbouncer", pid, nil)
-			}
-			in := fx.inputs()
-			in.PoolerPort = 6433
-			got, err := fx.inst.Exposed(context.Background(), in)
-			require.NoError(t, err)
-			assert.Equal(t, []hostcheck.Exposed{{Port: 443, Program: "nginx"}, {Port: 6432, Program: "pgbouncer"}}, got)
-		})
-	}
-}
-
-// The Postgres port and the console port are never offered: the
-// list of open ports refuses them.
-func TestInstallerExposed_NeverPostgresNorConsole(t *testing.T) {
-	fx := newFixture(t)
-	fx.fake.On("ss", out("LISTEN 0 511 0.0.0.0:5432 0.0.0.0:* users:((\"x\",pid=1,fd=6))\n"+
-		"LISTEN 0 511 0.0.0.0:7400 0.0.0.0:* users:((\"y\",pid=2,fd=6))\n"), nil)
-	got, err := fx.inst.Exposed(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	for _, l := range fx.fake.Lines() {
-		assert.True(t, isReadOnly(l), "command outside reading: %s", l)
-	}
-}
-
-func TestExposedQuestion(t *testing.T) {
-	assert.Equal(t, "nginx is listening on 443: this port will be closed. Add it to the list?",
-		ExposedQuestion(hostcheck.Exposed{Port: 443, Program: "nginx"}))
-	assert.Equal(t, "a program is listening on 3000: this port will be closed. Add it to the list?",
-		ExposedQuestion(hostcheck.Exposed{Port: 3000}))
-}
-
-// A foreign program listening publicly on the Postgres or console
-// port is not offered, but it is returned apart to be reported.
-func TestInstallerReserved_PostgresAndConsoleListeners(t *testing.T) {
-	fx := newFixture(t)
-	s := fx.settings()
-	s.Modules[modules.Console] = false
-	fx.writeConf(confWith(s, nil))
-	fx.fake.On("ss", out("LISTEN 0 511 0.0.0.0:7400 0.0.0.0:* users:((\"nginx\",pid=1,fd=6))\n"+
-		"LISTEN 0 511 [::]:5432 [::]:* users:((\"x\",pid=2,fd=6))\n"+
-		"LISTEN 0 511 127.0.0.1:5433 0.0.0.0:* users:((\"y\",pid=3,fd=6))\n"+
-		"LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=1,fd=7))\n"), nil)
-	got, err := fx.inst.Reserved(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Equal(t, []Reserved{
-		{Exposed: hostcheck.Exposed{Port: 5432, Program: "x"}, What: hostcheck.WhatPostgres},
-		{Exposed: hostcheck.Exposed{Port: 7400, Program: "nginx"}, What: hostcheck.WhatConsole},
-	}, got)
-	for _, l := range fx.fake.Lines() {
-		assert.True(t, isReadOnly(l), "command outside reading: %s", l)
-	}
-}
-
-func TestReservedNotice(t *testing.T) {
-	assert.Equal(t, "nginx is listening on 7400: this port will be closed (port reserved for the Basalith console).",
-		ReservedNotice(Reserved{Exposed: hostcheck.Exposed{Port: 7400, Program: "nginx"}, What: hostcheck.WhatConsole}))
-	assert.Equal(t, "a program is listening on 5432: this port will be closed (port reserved for the Basalith Postgres).",
-		ReservedNotice(Reserved{Exposed: hostcheck.Exposed{Port: 5432}, What: hostcheck.WhatPostgres}))
-}
-
-// C-1: with UFW active, Basalith closes nothing (it only adds allows). A
-// listening port that the user's UFW closes must be neither offered nor
-// added: the question "this port will be closed" opened it to the Internet.
-const ssRedis = "LISTEN 0 511 0.0.0.0:6379 0.0.0.0:* users:((\"redis-server\",pid=9,fd=6))\n" +
-	"LISTEN 0 511 0.0.0.0:5432 0.0.0.0:* users:((\"x\",pid=10,fd=6))\n"
-
-func TestInstallerExposed_UFWNothingOffered(t *testing.T) {
-	fx := newFixture(t)
-	fx.ufwActive("22/tcp                     ALLOW IN    Anywhere")
-	fx.fake.On("ss", out(ssRedis), nil)
-	got, err := fx.inst.Exposed(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Empty(t, got, "UFW already closes this port: nothing to offer")
-	reserved, err := fx.inst.Reserved(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Empty(t, reserved, "UFW decides: Basalith does not close the Postgres port either")
-	for _, l := range fx.fake.Lines() {
-		assert.True(t, isReadOnly(l), "command outside reading: %s", l)
-	}
-}
-
-// install --yes with UFW active: what the CLI would add (everything
-// Exposed offers) adds no rule on the Redis port.
-func TestRun_UFWYesAddsNoRuleForListeningPort(t *testing.T) {
-	fx := newFixture(t)
-	fx.ufwActive("22/tcp                     ALLOW IN    Anywhere")
-	fx.fake.On("ss", out(ssRedis), nil)
-	in := fx.inputs()
-	offered, err := fx.inst.Exposed(context.Background(), in)
-	require.NoError(t, err)
-	for _, e := range offered { // what --yes does
-		in.ExtraPorts = append(in.ExtraPorts, e.Port)
-	}
-	_, err = fx.inst.Run(context.Background(), in)
-	require.NoError(t, err)
-	for _, l := range fx.fake.Lines() {
-		assert.False(t, strings.HasPrefix(l, "ufw allow 6379"), l)
-		assert.False(t, strings.HasPrefix(l, "ufw allow from ::/0 to any port 6379"), l)
-	}
-	assert.NotContains(t, fx.conf()["BASALITH_FIREWALL_EXTRA_PORTS"], "6379")
-}
-
 // I-5: installation resumed to apply a setting, certificate module
 // already active, Let's Encrypt certificate in place for the same domain and
 // valid more than 30 days: the real ACME test (port 80) is not redone.
@@ -587,43 +451,6 @@ func TestChecks_Port80KeptWhenCertDue(t *testing.T) {
 	res := fx.inst.Checks(context.Background(), fx.inputs())
 	assert.Equal(t, n+1, fx.reachable)
 	assert.Equal(t, hostcheck.OK, res[4].Status)
-}
-
-// M-1: docker inspect failing while PgBouncer still runs on
-// the old port: the applied port (pooler administration DSN) is not
-// offered, otherwise --yes would add it to the list and leave it open with
-// nothing behind it.
-func TestInstallerExposed_AppliedPoolerPortNotOffered(t *testing.T) {
-	fx := newFixture(t)
-	fx.installed()
-	conf := fx.conf()
-	conf["BASALITH_POOLER_PORT"] = "6433"
-	fx.writeConf(conf)
-	fx.fake.On("ss", out(ssNginx443), nil) // pgbouncer on 6432
-	fx.fake.On("docker inspect -f {{.State.Pid}} basalith-pgbouncer", system.Result{}, exitErr(1, "Cannot connect to the Docker daemon"))
-	in := fx.inputs()
-	in.PoolerPort = 0
-	got, err := fx.inst.Exposed(context.Background(), in)
-	require.NoError(t, err)
-	assert.Equal(t, []hostcheck.Exposed{{Port: 443, Program: "nginx"}}, got)
-}
-
-// M-14: a port published by a Docker container (docker-proxy) goes through
-// the forward chain (DNAT): the Basalith input table does not close it. It
-// is not offered; a line says so.
-func TestInstallerExposed_DockerProxyNotOffered(t *testing.T) {
-	fx := newFixture(t)
-	fx.fake.On("ss", out("LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:((\"docker-proxy\",pid=7,fd=4))\n"+
-		"LISTEN 0 4096 [::]:8080 [::]:* users:((\"docker-proxy\",pid=8,fd=4))\n"), nil)
-	got, err := fx.inst.Exposed(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	reserved, err := fx.inst.Reserved(context.Background(), fx.inputs())
-	require.NoError(t, err)
-	require.Len(t, reserved, 1)
-	assert.Equal(t, WhatDockerPublished, reserved[0].What)
-	assert.Equal(t, "docker-proxy is listening on 8080: port published by a Docker container, which the Basalith firewall does not close: nothing to add.",
-		ReservedNotice(reserved[0]))
 }
 
 // UFW active without a rule on 80: the port 80 test says so, before calling
@@ -763,4 +590,49 @@ func TestChecks_IPWithCertificateOffUsesProvidedCert(t *testing.T) {
 	res := fx.inst.Checks(context.Background(), in)
 	assert.Equal(t, "address", res[3].ID)
 	assert.Equal(t, "provided-cert", res[4].ID)
+}
+
+// procCgroup writes /proc/<pid>/cgroup under root.
+func procCgroup(t *testing.T, root string, pid int, content string) {
+	t.Helper()
+	dir := filepath.Join(root, "proc", strconv.Itoa(pid))
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cgroup"), []byte(content), 0o644))
+}
+
+// Resumed install, an apt Postgres started on Basalith's port: same process
+// name as Basalith's own, but not in a container, so the port is taken.
+func TestChecks_ResumedAptPostgresOnBasalithPort(t *testing.T) {
+	fx := newFixture(t)
+	fx.markDone(1, 2, 3)
+	fx.fake.On("dpkg-query", out("ii  postgresql-16\n"), nil)
+	fx.fake.On("systemctl is-active postgresql", out("active\n"), nil)
+	fx.fake.On("ss", out("LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=10,fd=3))\n"), nil)
+	procCgroup(t, fx.root, 10, "0::/system.slice/system-postgresql.slice/postgresql@16-main.service\n")
+	res := fx.inst.Checks(context.Background(), fx.inputs())
+	assert.Equal(t, hostcheck.Failed, res[1].Status, res[1].Detail)
+	assert.Equal(t, "Port 5432 is used by postgres.", res[1].Detail)
+	assert.Equal(t, &hostcheck.TakenPort{Port: 5432, Program: "postgres", Free: 5433}, res[1].PostgresPortTaken)
+
+	// Basalith's own Postgres, in its container: not taken.
+	procCgroup(t, fx.root, 10, "0::/system.slice/docker-3f2a9c0d1e.scope\n")
+	res = fx.inst.Checks(context.Background(), fx.inputs())
+	assert.NotEqual(t, hostcheck.Failed, res[1].Status, res[1].Detail)
+	assert.Nil(t, res[1].PostgresPortTaken)
+}
+
+func TestParsePostgresPort(t *testing.T) {
+	n, err := ParsePostgresPort("", 5433)
+	assert.NoError(t, err)
+	assert.Equal(t, 5433, n)
+	n, err = ParsePostgresPort(" 6000 ", 5433)
+	assert.NoError(t, err)
+	assert.Equal(t, 6000, n)
+	for _, a := range []string{"abc", "0", "65536", "-1"} {
+		_, err = ParsePostgresPort(a, 5433)
+		assert.EqualError(t, err, MsgPortNumber, a)
+	}
+	// No free port was found: an empty answer is not port 0.
+	_, err = ParsePostgresPort("", 0)
+	assert.EqualError(t, err, MsgPortNumber)
 }

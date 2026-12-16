@@ -94,6 +94,7 @@ const serverPages: [string, string][] = [
   ["Server health", "/server"],
   ["Modules", "/server/modules"],
   ["Services", "/server/services"],
+  ["Ports", "/server/ports"],
   ["Updates", "/server/updates"],
   ["Alerts", "/server/alerts"],
   ["Configuration", "/server/configuration"],

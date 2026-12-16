@@ -14,7 +14,7 @@ import (
 func TestLogsTrimCommand(t *testing.T) {
 	var out bytes.Buffer
 	root := NewRootCommand(Deps{Out: &out, Err: io.Discard, IsRoot: func() bool { return true },
-		TrimLogs: func(context.Context) ([]string, error) { return []string{"postgresql-Mon-14.json"}, nil }})
+		TrimLogs: func(context.Context) ([]string, error) { return []string{"Log emptied: postgresql-Mon-14.json"}, nil }})
 	root.SetArgs([]string{"logs", "trim"})
 	require.NoError(t, root.Execute())
 	assert.Equal(t, "Log emptied: postgresql-Mon-14.json\n", out.String())

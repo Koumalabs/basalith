@@ -58,9 +58,40 @@ type State struct {
 	// Steps is the number of steps the numbering of Done counts. Absent: a
 	// state from before the cache step (8 steps); Load migrates it.
 	Steps int `json:"steps,omitempty"`
+	// Installed is what Basalith put on the server, file by file and
+	// package by package, so that uninstall names only that. Nil: a state
+	// from an earlier version, unknown.
+	Installed *Installed `json:"installed,omitempty"`
 
 	files system.Files
 	path  string
+}
+
+// Installed is what Basalith installed or wrote on the server. Empty fields:
+// nothing of that kind (Docker already there, for example).
+type Installed struct {
+	// DockerPackages are the Docker packages Basalith installed (docker-ce
+	// and its companions, or the distribution's docker.io).
+	DockerPackages []string `json:"dockerPackages,omitempty"`
+	// DockerChecked: written only by step 1 (recordDocker) once it knows
+	// which Docker packages Basalith installed; DockerPackages empty then
+	// means Docker was already there. False: unknown (the record was
+	// created by something else, such as MemoryBase, on an older server).
+	DockerChecked bool `json:"dockerChecked,omitempty"`
+	// DockerSource, DockerKey: Basalith wrote /etc/apt/sources.list.d/docker.sources,
+	// /etc/apt/keyrings/docker.asc (a source or key already there is never
+	// Basalith's).
+	DockerSource bool `json:"dockerSource,omitempty"`
+	DockerKey    bool `json:"dockerKey,omitempty"`
+	// Packages are the other packages Basalith installed (fail2ban and its
+	// companions, see guard.Packages).
+	Packages []string `json:"packages,omitempty"`
+	// PackagesChecked: the fail2ban step ran with this version and knew what
+	// was there before it; a package of guard.Packages missing from Packages
+	// was then already there. False: unknown.
+	PackagesChecked bool `json:"packagesChecked,omitempty"`
+	// MemoryBase is the memory, in bytes, the settings are computed from.
+	MemoryBase uint64 `json:"memoryBase,omitempty"`
 }
 
 // Load reads the state; a missing file gives an empty state.

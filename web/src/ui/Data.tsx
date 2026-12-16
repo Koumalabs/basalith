@@ -115,13 +115,15 @@ const COPY_LABEL = { idle: "Copy", ok: "Copied", fail: "Copy failed" } as const;
 /**
  * Code block. `code` is the copied text; `children` replaces its display
  * (colored code, masked text). `copy`: false for no button, or a button
- * supplied by the caller in place of the icon button.
+ * supplied by the caller in place of the icon button. `copyName`: what the
+ * button's accessible name adds after "Copy" (a command among several).
  */
 export function CodeBlock({
   code,
   lang,
   header,
   copy = true,
+  copyName,
   className,
   children,
 }: {
@@ -129,6 +131,7 @@ export function CodeBlock({
   lang?: string;
   header?: ReactNode;
   copy?: boolean | ReactNode;
+  copyName?: string;
   className?: string;
   children?: ReactNode;
 }) {
@@ -140,7 +143,7 @@ export function CodeBlock({
       size="sm"
       variant="ghost"
       copied={state === "ok"}
-      aria-label={COPY_LABEL[state]}
+      aria-label={copyName ? `${COPY_LABEL[state]} ${copyName}` : COPY_LABEL[state]}
       title={COPY_LABEL[state]}
       onClick={() => void doCopy(code)}
     >

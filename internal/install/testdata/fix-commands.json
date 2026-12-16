@@ -117,11 +117,14 @@
   ]
  },
  {
-  "fix": "Look at ls -ld /run/basalith, delete what is not a folder of root (sudo rm), then run sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf.",
+  "fix": "Look at ls -ld /run/basalith /run/basalith/pool; move aside what is not a folder of root (sudo mv -T /run/basalith/pool /run/basalith/pool.old and sudo mv -T /run/basalith /run/basalith.old), then run sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf.",
   "commands": [
+   "sudo mv -T /run/basalith/pool /run/basalith/pool.old",
+   "sudo mv -T /run/basalith /run/basalith.old",
    "sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf"
   ],
   "vars": [
+   "/run/basalith/pool",
    "/run/basalith",
    "/etc/tmpfiles.d/basalith-requests.conf"
   ]
@@ -242,7 +245,7 @@
   ]
  },
  {
-  "fix": "Stop that program, or give the console another port (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
+  "fix": "To keep it, choose another port for the console (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
   "commands": [
    "sudo basalith install"
   ],
@@ -277,15 +280,35 @@
   ]
  },
  {
-  "fix": "Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active.",
+  "fix": "Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.",
   "commands": [
-   "sudo ss -ltnp"
+   "sudo ss -ltnup"
   ]
  },
  {
-  "fix": "Find the program (sudo ss -ltnp) and stop it if it is useless, or filter them in your firewall.",
+  "fix": "To let it in from outside, run sudo basalith firewall open 8080/tcp.",
   "commands": [
-   "sudo ss -ltnp"
+   "sudo basalith firewall open 8080/tcp"
+  ],
+  "vars": [
+   "sudo basalith firewall open 8080/tcp"
+  ]
+ },
+ {
+  "fix": "To let them in from outside, run sudo basalith firewall open 3000/tcp and sudo basalith firewall open 51820/udp.",
+  "commands": [
+   "sudo basalith firewall open 3000/tcp",
+   "sudo basalith firewall open 51820/udp"
+  ],
+  "vars": [
+   "sudo basalith firewall open 3000/tcp",
+   "sudo basalith firewall open 51820/udp"
+  ]
+ },
+ {
+  "fix": "Run sudo basalith firewall refresh.",
+  "commands": [
+   "sudo basalith firewall refresh"
   ]
  },
  {
@@ -309,6 +332,15 @@
   ],
   "vars": [
    "5432"
+  ]
+ },
+ {
+  "fix": "Run sudo ufw allow 51820/udp.",
+  "commands": [
+   "sudo ufw allow 51820/udp"
+  ],
+  "vars": [
+   "51820"
   ]
  },
  {
@@ -354,10 +386,9 @@
   "commands": []
  },
  {
-  "fix": "Free up space: sudo journalctl --vacuum-size=200M, sudo docker image prune, a shorter backup retention (BASALITH_BACKUP_RETENTION_DAYS), or enlarge the disk at your hosting provider.",
+  "fix": "Free up space: sudo journalctl --vacuum-size=200M for the whole system journal, a shorter backup retention (BASALITH_BACKUP_RETENTION_DAYS), or enlarge the disk at your hosting provider.",
   "commands": [
-   "sudo journalctl --vacuum-size=200M",
-   "sudo docker image prune"
+   "sudo journalctl --vacuum-size=200M"
   ]
  },
  {
@@ -440,6 +471,34 @@
   "fix": "Run \"sudo systemctl enable basalith-firewall.service\", then run sudo basalith install again.",
   "commands": [
    "sudo systemctl enable basalith-firewall.service",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run \"sudo systemctl daemon-reload\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl daemon-reload",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run \"sudo systemctl enable --now basalith-firewall-ssh.path\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl enable --now basalith-firewall-ssh.path",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Run \"sudo systemctl enable basalith-firewall-nftables.service\", then run sudo basalith install again.",
+  "commands": [
+   "sudo systemctl enable basalith-firewall-nftables.service",
+   "sudo basalith install"
+  ]
+ },
+ {
+  "fix": "Look at \"sudo journalctl -u basalith-firewall-nftables.service -n 50\", then run sudo basalith install again.",
+  "commands": [
+   "sudo journalctl -u basalith-firewall-nftables.service -n 50",
    "sudo basalith install"
   ]
  },

@@ -48,6 +48,7 @@ var fixSources = []string{
 var notAFix = map[string]string{
 	"The automatic firewall rollback could not be scheduled: the Basalith rules were removed and the server is not filtered until sudo basalith install has succeeded.": "a cause (detail), not a fix",
 	" available (sudo basalith upgrade)": "the detail of a successful check (an info), not a fix",
+	": they would be loaded at the next boot without a check. Run sudo basalith install again before any reboot.": "appended to the cause of a failed firewall load when its files cannot be put back; the Fix stays the load's own",
 }
 
 // goStrings returns the string literals of the files, and the runs of

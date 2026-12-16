@@ -44,11 +44,12 @@ type service interface {
 	Run(ctx context.Context, in install.Inputs) (install.Summary, error)
 	// Preview says the settings that the choices change in basalith.conf.
 	Preview(in install.Inputs) (install.Preview, error)
-	// Exposed lists the ports listening publicly that the firewall would close:
-	// one question per port.
-	Exposed(ctx context.Context, in install.Inputs) ([]hostcheck.Exposed, error)
-	// Reserved lists the programs listening publicly on the Postgres
-	// or console port: reported, closed without a question.
+	// KeepCandidates lists the ports that stay open when the table starts
+	// filtering: a list of checked boxes.
+	KeepCandidates(ctx context.Context, in install.Inputs) ([]install.Keep, error)
+	// Reserved lists the programs listening on the Postgres or console
+	// port (reported, closed without a question) and the ports published
+	// by Docker.
 	Reserved(ctx context.Context, in install.Inputs) ([]install.Reserved, error)
 }
 
@@ -79,7 +80,8 @@ type config struct {
 	// addresses of this server, named in the hint.
 	detectedIP string
 	otherIPs   []string
-	// ramGo is the RAM displayed during the Postgres step ("7.8").
+	// ramGo is the memory Postgres is sized from, displayed during the
+	// Postgres step ("7.8").
 	ramGo string
 	// probe listens on the pooler port (install.PoolerProbe). local: the
 	// server is installed on a private address, a connection from the local

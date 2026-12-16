@@ -420,7 +420,7 @@ describe("Status: inventory checks", () => {
     snap.checks = [
       { id: "containers", title: "Containers", status: "failed", detail: "basalith-pgbouncer: stopped (exited)", fix: "Run sudo docker start basalith-pgbouncer, then look at sudo docker logs --tail 50 basalith-pgbouncer.", blocking: true },
       { id: "cert", title: "Certificate", status: "failed", detail: "expired since Nov 10, 2026", fix: "Run sudo basalith cert renew --force.", blocking: true },
-      { id: "ports", title: "Other ports", status: "failed", detail: "ports open to everyone, unknown to Basalith: 8080", fix: "Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active.", blocking: false },
+      { id: "ports", title: "Other ports", status: "failed", detail: "ports open to everyone, unknown to Basalith: 8080", fix: "Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.", blocking: false },
     ];
     mockFetch();
     renderPage();
@@ -436,12 +436,12 @@ describe("Status: inventory checks", () => {
       "sudo docker start basalith-pgbouncer",
       "sudo docker logs --tail 50 basalith-pgbouncer",
       "sudo basalith cert renew --force",
-      "sudo ss -ltnp",
+      "sudo ss -ltnup",
     ]);
     const cmd = within(v).getByText("sudo docker start basalith-pgbouncer");
-    expect(within(cmd.closest("[data-cmd]")! as HTMLElement).getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    expect(within(cmd.closest("[data-cmd]")! as HTMLElement).getByRole("button", { name: "Copy sudo docker start basalith-pgbouncer" })).toBeInTheDocument();
     // The whole sentence stays readable around the commands.
-    expect(v).toHaveTextContent("Find the program (sudo ss -ltnp) and stop it if it is useless; the firewall blocks these ports from outside as long as it is active.");
+    expect(v).toHaveTextContent("Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.");
     // A tag (Tag): lowercase, in the text font.
     expect(within(v).getByText("to look at")).not.toHaveClass("font-mono", "uppercase");
     expect(await legacyClasses(v)).toEqual([]);

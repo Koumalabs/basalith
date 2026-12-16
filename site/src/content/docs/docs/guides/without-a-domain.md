@@ -44,8 +44,11 @@ Loopback (`127.0.0.1`, `::1`), link-local (`169.254.x.x`, `fe80::`), unspecified
 ### What changes during the installation
 
 - The **Address** check replaces the **DNS** and **Port 80** checks. Nothing is resolved, and **Port 80** shows `no domain: not needed`.
+- Port 80 is not opened and not used. A web server already on port 80 is not a conflict.
 - Basalith does not call Let's Encrypt. Step 3 makes a self-signed certificate: ECDSA P-256, valid for 10 years, naming only the IP address (step detail: `self-signed for <address> (valid until <date>)`).
 - The summary screen says `1. No DNS record needed: applications connect to <address>`, followed by `Behind a NAT, check that this address reaches this server.`
+
+Older versions opened port 80 even without a domain. When you update such a server, Basalith closes it, unless a program is listening on it (an Nginx, for example): then port 80 stays open, and the install log says `Port 80 stays open: nginx is listening on it (kept open; close it with sudo basalith firewall close 80/tcp).` The port is added to `BASALITH_FIREWALL_EXTRA_PORTS`. A server with nothing on port 80 ends with it closed. When you later add a domain with `sudo basalith domain set`, Basalith opens port 80 for the Let's Encrypt test.
 
 Running the installation again, or an update, keeps the same certificate as long as it covers the address and has more than 30 days left, so its fingerprint does not change. The renewal timer stays installed (it is used once you add a domain), but it never calls Let's Encrypt for this certificate: `sudo basalith cert renew` prints `Self-signed certificate: nothing to renew.`
 

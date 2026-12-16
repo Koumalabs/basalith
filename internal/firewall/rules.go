@@ -6,6 +6,7 @@ package firewall
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +42,9 @@ type Spec struct {
 	ConsolePort  int `json:"console_port,omitempty"`
 	// ExtraPorts are the TCP ports opened in addition (firewall module).
 	ExtraPorts []int `json:"extra_ports,omitempty"`
+	// ExtraUDPPorts are the UDP ports opened in addition (firewall module).
+	// Basalith listens only in TCP: none is reserved.
+	ExtraUDPPorts []int `json:"extra_udp_ports,omitempty"`
 	// CachePort is the Valkey TLS port (cache module); zero: no cache. In
 	// nftables mode, new connections to it are limited per source address.
 	CachePort int `json:"cache_port,omitempty"`
@@ -51,6 +55,9 @@ type Spec struct {
 	// found nothing). With UFW, no rule is then deleted: it
 	// could be the one of the real SSH port. Never saved.
 	SSHGuessed bool `json:"-"`
+	// ProbePort is the SSH port the probe checks (one sshd uses now), named
+	// when the probe fails; zero: the first of SSHPorts. Never saved.
+	ProbePort int `json:"-"`
 }
 
 // portHTTP serves the Let's Encrypt HTTP-01 challenge.
@@ -132,8 +139,25 @@ func (s Spec) Validate() error {
 			return &Error{Cause: fmt.Sprintf("Port %d is the console one: Basalith never opens it.", p), Fix: extraFix}
 		}
 	}
+	for _, p := range s.ExtraUDPPorts {
+		if p < 1 || p > 65535 {
+			return &Error{Cause: fmt.Sprintf("The UDP port to open %d is invalid: it must be between 1 and 65535.", p), Fix: extraFix}
+		}
+	}
 	return nil
 }
+
+// UDPPorts returns the UDP ports opened in addition, sorted, without duplicates.
+func (s Spec) UDPPorts() []int { return uniqueSorted(s.ExtraUDPPorts) }
+
+// TailscalePort is Tailscale's UDP port, opened when Tailscale runs (Spec.Tailscale).
+const TailscalePort = 41641
+
+// internalIfaces: VPN (WireGuard, Tailscale) and Docker networks (default
+// bridge, user networks). What comes in through them is accepted: a
+// service listening on a private or Docker address stays reachable from
+// there, whatever the open ports.
+const internalIfaces = `iifname { "wg*", "tailscale0", "docker0", "br-*" } accept`
 
 // validateCache refuses a cache port that is invalid or taken by another
 // component. Zero: no cache.
@@ -206,10 +230,17 @@ func (s Spec) Nft() ([]byte, error) {
 		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache4 { ip saddr timeout 60s %s } drop\n", s.CachePort, cacheLimit)
 		fmt.Fprintf(&b, "\t\ttcp dport %d ct state new meter basalith_cache6 { ip6 saddr and ffff:ffff:ffff:ffff:: timeout 60s %s } drop\n", s.CachePort, cacheLimit)
 	}
+	// After the cache meters: they limit every source, VPN and container
+	// networks included.
+	b.WriteString("\t\t" + internalIfaces + "\n")
 	fmt.Fprintf(&b, "\t\ttcp dport { %s } accept\n", JoinPorts(s.OpenPorts()))
+	if udp := s.UDPPorts(); len(udp) > 0 {
+		fmt.Fprintf(&b, "\t\tudp dport { %s } accept\n", JoinPorts(udp))
+	}
 	if s.Tailscale {
-		b.WriteString("\t\tiifname \"tailscale0\" accept\n")
-		b.WriteString("\t\tudp dport 41641 accept\n")
+		// The tailscale0 interface is in internalIfaces; its UDP port lets
+		// direct connections in.
+		fmt.Fprintf(&b, "\t\tudp dport %d accept\n", TailscalePort)
 	}
 	b.WriteString("\t}\n}\n")
 	return b.Bytes(), nil
@@ -217,12 +248,14 @@ func (s Spec) Nft() ([]byte, error) {
 
 // Unit returns basalith-firewall.service, which reloads the table at startup
 // ("basalith firewall boot"). Firewall order according to systemd.special(7):
-// before network-pre.target, without default dependencies.
+// before network-pre.target, without default dependencies. After
+// nftables.service (ordering only, no cycle: both come before network-pre):
+// its "flush ruleset" at boot comes first and does not remove the table.
 func Unit() []byte {
 	return []byte(`[Unit]
 Description=Basalith firewall
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target nftables.service
 Before=network-pre.target shutdown.target
 Wants=network-pre.target
 Conflicts=shutdown.target
@@ -235,4 +268,92 @@ ExecStart=` + BinaryPath + ` firewall boot
 [Install]
 WantedBy=multi-user.target
 `)
+}
+
+// Names of the units that come with the boot unit in nftables mode.
+const (
+	// NftablesUnitName reloads the table after nftables.service (NftablesUnit).
+	NftablesUnitName = "basalith-firewall-nftables.service"
+	// SSHPathName watches the SSH configuration (SSHPathUnit).
+	SSHPathName = "basalith-firewall-ssh.path"
+	// SSHServiceName adds a new SSH port (SSHServiceUnit).
+	SSHServiceName = "basalith-firewall-ssh.service"
+)
+
+// RootHardening: the hardening of the root services that need the whole
+// machine (nft, sshd -T, ss, docker): only the settings that cannot get in
+// their way.
+const RootHardening = `NoNewPrivileges=yes
+PrivateTmp=yes
+`
+
+// UnitNames lists the firewall units of the nftables mode: the install
+// writes and enables them, and removes them in UFW mode or without the
+// module.
+func UnitNames() []string {
+	return []string{path.Base(UnitPath), NftablesUnitName, SSHPathName, SSHServiceName}
+}
+
+// NftablesUnit returns basalith-firewall-nftables.service, which reloads the
+// table each time nftables.service flushes the ruleset:
+//   - "systemctl restart nftables": PartOf restarts it, After puts it after;
+//   - "systemctl stop nftables" then "start": PartOf stops it, then the
+//     nftables.service.wants link (WantedBy) starts it again;
+//   - "systemctl reload nftables": ReloadPropagatedFrom runs ExecReload.
+//
+// A separate unit: the boot unit, active since the boot (RemainAfterExit),
+// would not run again when nftables starts. nftables.service disabled on the
+// host: enabling this unit only creates the wants link.
+func NftablesUnit() []byte {
+	return []byte(`[Unit]
+Description=Basalith firewall: reload after nftables
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=` + BinaryPath + ` firewall boot
+ExecReload=` + BinaryPath + ` firewall boot
+` + RootHardening + `
+[Install]
+WantedBy=nftables.service
+`)
+}
+
+// SSHPathUnit returns basalith-firewall-ssh.path: a change to the sshd
+// configuration or to a drop-in of ssh.socket starts SSHServiceUnit, before
+// sshd restarts on a new port. The generator folder is rewritten at each
+// daemon-reload (Ubuntu's sshd-socket-generator): refresh runs again then.
+// A spurious start is harmless: refresh only adds new ports.
+func SSHPathUnit() []byte {
+	return []byte(`[Unit]
+Description=Basalith firewall: watch the SSH configuration
+
+[Path]
+PathChanged=/etc/ssh/sshd_config
+PathChanged=/etc/ssh/sshd_config.d
+PathChanged=/etc/systemd/system/ssh.socket.d
+PathChanged=/run/systemd/generator/ssh.socket.d
+Unit=` + SSHServiceName + `
+
+[Install]
+WantedBy=paths.target
+`)
+}
+
+// SSHServiceUnit returns basalith-firewall-ssh.service, which runs "basalith
+// firewall refresh": the new SSH ports are added, none is removed. No start
+// timeout: refresh waits for the common lock as long as an install or an
+// update holds it, and the oneshot is never retried.
+func SSHServiceUnit() []byte {
+	return []byte(`[Unit]
+Description=Basalith firewall: add a new SSH port
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+ExecStart=` + BinaryPath + ` firewall refresh
+` + RootHardening)
 }

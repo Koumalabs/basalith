@@ -71,6 +71,9 @@ type Result struct {
 	// TLS handshake ("tls" result; zero: unknown). Alerts
 	// prefer it to the copy on disk, which PgBouncer may not serve.
 	CertNotAfter time.Time
+	// PostgresPortTaken: Basalith's Postgres port is held by another
+	// program ("conflicts" result); the installer asks for another port.
+	PostgresPortTaken *TakenPort
 }
 
 // Resolver resolves names (net.Resolver fits).
@@ -97,6 +100,10 @@ type Host struct {
 	// Resources returns cores, total RAM, free disk under /var/lib and
 	// architecture. When it is nil, the machine is measured (gopsutil).
 	Resources func() (cores int, ramBytes, freeDiskBytes uint64, arch string, err error)
+	// MemAvailable returns the memory available to new programs
+	// (MemAvailable of /proc/meminfo). When it is nil, the machine is
+	// measured (gopsutil).
+	MemAvailable func() (uint64, error)
 }
 
 func (h Host) resolver() Resolver {

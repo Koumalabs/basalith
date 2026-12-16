@@ -96,3 +96,31 @@ func TestState_RejectsUnknownVersionAndGarbage(t *testing.T) {
 	_, err = Load(f, StatePath)
 	assert.Error(t, err)
 }
+
+// Installed: absent from earlier states (nil: unknown), written with stable
+// keys once known.
+func TestState_InstalledJSON(t *testing.T) {
+	root := t.TempDir()
+	f := system.Files{Root: root}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "/var/lib/basalith"), 0o755))
+	s, err := Load(f, StatePath)
+	require.NoError(t, err)
+	require.NoError(t, s.Save())
+	raw, err := os.ReadFile(filepath.Join(root, StatePath))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "installed")
+
+	s.Installed = &Installed{DockerPackages: []string{"docker.io"}, DockerSource: true, DockerKey: true, Packages: []string{"fail2ban"}, MemoryBase: 1 << 30}
+	require.NoError(t, s.Save())
+	raw, err = os.ReadFile(filepath.Join(root, StatePath))
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, map[string]any{
+		"dockerPackages": []any{"docker.io"}, "dockerSource": true, "dockerKey": true,
+		"packages": []any{"fail2ban"}, "memoryBase": float64(1 << 30),
+	}, got["installed"])
+	again, err := Load(f, StatePath)
+	require.NoError(t, err)
+	assert.Equal(t, s.Installed, again.Installed)
+}

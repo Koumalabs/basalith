@@ -67,3 +67,31 @@ func TestAptInstall_RetriesAfterUpdate(t *testing.T) {
 	require.NoError(t, system.AptInstall(context.Background(), &failFirst{Fake: fk}, "fail2ban", "python3-systemd"))
 	assert.Equal(t, []string{aptI, aptU, aptI}, fk.Lines())
 }
+
+// dpkg's status (second letter of db:Status-Abbrev) decides: a held package
+// ("hi") is installed; removed with its configuration ("rc"), not installed
+// ("un") or unlisted are absent; half-installed ("iF") is neither.
+func TestQueryPackages_Status(t *testing.T) {
+	const q = "dpkg-query -W -f=${Package} ${db:Status-Abbrev}\n a b c d e f"
+	fk := systemtest.New(t).On(q, system.Result{Stdout: []byte("a ii \nb hi \nc rc \nd un \ne iF \n")}, &system.ExitError{Code: 1})
+	p, err := system.QueryPackages(context.Background(), fk, []string{"a", "b", "c", "d", "e", "f"})
+	require.NoError(t, err)
+	assert.True(t, p.Known)
+	for name, want := range map[string][2]bool{"a": {true, false}, "b": {true, false}, "c": {false, true}, "d": {false, true}, "e": {false, false}, "f": {false, true}} {
+		assert.Equal(t, want[0], p.Installed(name), "installed %s", name)
+		assert.Equal(t, want[1], p.Absent(name), "absent %s", name)
+	}
+}
+
+// A failure other than "exit 1" (dpkg-query cannot run, broken database):
+// nothing is known, nothing is absent.
+func TestQueryPackages_FailureIsUnknown(t *testing.T) {
+	for _, err := range []error{errors.New("exec: dpkg-query: not found"), &system.ExitError{Code: 2, Stderr: "database broken"}} {
+		fk := systemtest.New(t).On("dpkg-query", system.Result{}, err)
+		p, qerr := system.QueryPackages(context.Background(), fk, []string{"a"})
+		require.NoError(t, qerr)
+		assert.False(t, p.Known)
+		assert.False(t, p.Installed("a"))
+		assert.False(t, p.Absent("a"))
+	}
+}

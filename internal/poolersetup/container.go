@@ -259,7 +259,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, auth
 	} else if !st.Mode().IsRegular() {
 		return res, &StartError{
 			Cause: ProjectsPath + " is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.",
-			Fix:   "Look at what put it there (ls -l " + ProjectsPath + "), remove it (sudo rm " + ProjectsPath + "), then run sudo basalith install again, which recreates an empty one.",
+			Fix:   "Look at what put it there (ls -l " + ProjectsPath + "), move it aside (sudo mv -T " + ProjectsPath + " " + ProjectsPath + ".old), then run sudo basalith install again, which recreates an empty one.",
 		}
 	}
 
@@ -483,7 +483,7 @@ func fsFailure(err error) error {
 	if errors.Is(err, syscall.ENOSPC) {
 		return &StartError{
 			Cause: "PgBouncer could not be configured: the disk is full.",
-			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M",
+			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.",
 		}
 	}
 	return fmt.Errorf("preparing PgBouncer: %w", err)
@@ -622,13 +622,13 @@ func diagnose(ctx context.Context, r system.Runner, port int, cause error) error
 	case strings.Contains(logs, "no space left on device"):
 		return &StartError{
 			Cause: "The container did not start: the disk is full.",
-			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M",
+			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.",
 		}
 	case strings.Contains(logs, "address already in use") || strings.Contains(logs, "port is already allocated"):
 		p := strconv.Itoa(port)
 		return &StartError{
 			Cause: "Port " + p + " is already used by another program.",
-			Fix:   "Run \"sudo ss -ltnp | grep :" + p + "\" to find it, then stop it.",
+			Fix:   "Run \"sudo ss -ltnp | grep :" + p + "\" to find it. To keep it, choose another port for the pooler (BASALITH_POOLER_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
 		}
 	case strings.Contains(logs, "tls setup") || strings.Contains(logs, "could not load"):
 		return &StartError{

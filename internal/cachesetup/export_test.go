@@ -33,3 +33,9 @@ func SetBootstrap(fn func(ctx context.Context, socket, pw string) error) (restor
 	bootstrapFn = fn
 	return func() { bootstrapFn = old }
 }
+
+func SetPins(p []string) (restore func()) {
+	old := Pins
+	Pins = p
+	return func() { Pins = old }
+}

@@ -76,6 +76,9 @@ func (m Model) viewDone() string {
 	if sum.AutoReboot != "" {
 		lines = append(lines, wrap(sum.AutoReboot, m.width, padTo("  "+st.bold.Render("Automatic restart"), labelColumn), strings.Repeat(" ", labelColumn))...)
 	}
+	if sum.Memory != "" {
+		lines = append(lines, m.wrapStyled(sum.Memory, "  ", "  ", lipgloss.NewStyle())...)
+	}
 	if sum.CertFingerprint != "" {
 		lines = append(lines, m.wrapStyled("Certificate: self-signed, fingerprint "+sum.CertFingerprint, "  ", "  ", lipgloss.NewStyle())...)
 	}

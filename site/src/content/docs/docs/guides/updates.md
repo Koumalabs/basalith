@@ -23,6 +23,8 @@ The command:
 3. replaces the binary and reapplies the configuration;
 4. checks the server again. If the new version does not start, the old binary and the old configuration are put back.
 
+After an update, Basalith removes the Postgres and Valkey images it pinned in earlier versions, except the previous one, which is kept for a rollback and never when a container still uses it. Your own images are not touched.
+
 The rollback covers only the binary and the configuration. If a version damaged data, the backup made just before the update is the only recourse.
 
 Postgres stays on version 18: only its minor version changes.
@@ -78,6 +80,8 @@ Before you go back to a version older than the automatic security updates, turn 
 ```sh
 sudo basalith module enable updates
 ```
+
+A version before 0.3.0 cannot start Postgres when its user ID is not 999 (the ID is 999 when it was free at installation, and another one when another account held it). `upgrade` refuses before any change: `This server's Postgres runs with a user id other than 999, which versions before 0.3.0 cannot start. Stay on this version.` followed by `Nothing was changed.` Servers installed by 0.2.0 or earlier have ID 999 and are not affected.
 
 A version older than the [pool settings](/docs/guides/pool-settings/) ignores them and puts the default values back; see [Going back to an earlier version](/docs/guides/pool-settings/#going-back-to-an-earlier-version).
 

@@ -104,7 +104,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	} else if !st.Mode().IsRegular() {
 		return false, &StartError{
 			Cause: ACLFile + " is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.",
-			Fix:   "Look at what put it there (ls -l " + ACLFile + "), remove it (sudo rm " + ACLFile + "), then run sudo basalith install again, which recreates it.",
+			Fix:   "Look at what put it there (ls -l " + ACLFile + "), move it aside (sudo mv -T " + ACLFile + " " + ACLFile + ".old), then run sudo basalith install again, which recreates it.",
 		}
 	}
 
@@ -116,12 +116,14 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	if err != nil {
 		return false, err
 	}
+	replaced := "" // the image of a container replaced by one on Image
 	if exists {
 		image, err := containerImage(ctx, r)
 		if err != nil {
 			return false, err
 		}
 		if image != Image {
+			replaced = image
 			if err := remove(ctx, r); err != nil {
 				return false, diagnose(ctx, r, c.Port, err)
 			}
@@ -183,6 +185,10 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	defer a.Close()
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
 		return false, err
+	}
+	if replaced != "" {
+		// Basalith's former images, keeping the replaced one for a rollback.
+		pgsetup.PruneFormerImages(ctx, r, Pins, Image, replaced)
 	}
 	return changed, nil
 }
@@ -357,7 +363,7 @@ func fsFailure(err error) error {
 	if errors.Is(err, syscall.ENOSPC) {
 		return &StartError{
 			Cause: "Valkey could not be configured: the disk is full.",
-			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M",
+			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.",
 		}
 	}
 	return fmt.Errorf("preparing Valkey: %w", err)
@@ -418,13 +424,13 @@ func diagnose(ctx context.Context, r system.Runner, port int, cause error) error
 	case strings.Contains(logs, "no space left on device"):
 		return &StartError{
 			Cause: "The container did not start: the disk is full.",
-			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M",
+			Fix:   "Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.",
 		}
 	case strings.Contains(logs, "address already in use") || strings.Contains(logs, "port is already allocated"):
 		p := strconv.Itoa(port)
 		return &StartError{
 			Cause: "Port " + p + " is already used by another program.",
-			Fix:   "Run \"sudo ss -ltnp | grep :" + p + "\" to find it, then stop it or choose another BASALITH_CACHE_PORT.",
+			Fix:   "Run \"sudo ss -ltnp | grep :" + p + "\" to find it. To keep it, choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.",
 		}
 	case strings.Contains(logs, "tls") && (strings.Contains(logs, "permission denied") || strings.Contains(logs, "could not load") || strings.Contains(logs, "error loading")):
 		return &StartError{

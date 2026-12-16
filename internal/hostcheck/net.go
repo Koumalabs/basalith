@@ -64,6 +64,8 @@ type proc struct {
 }
 
 type socket struct {
+	// proto is "tcp" or "udp" when ss prints the Netid column (-u), else empty.
+	proto string
 	// addr is the local address without the port, brackets or zone
 	// ("0.0.0.0", "*", "::", "127.0.0.53").
 	addr  string
@@ -75,6 +77,11 @@ func parseSS(out []byte) []socket {
 	var res []socket
 	for _, l := range strings.Split(string(out), "\n") {
 		f := strings.Fields(l)
+		// With -u, ss prints a first column, Netid ("tcp", "udp").
+		proto := ""
+		if len(f) > 0 && (f[0] == "tcp" || f[0] == "udp") {
+			proto, f = f[0], f[1:]
+		}
 		if len(f) < 4 {
 			continue
 		}
@@ -87,7 +94,7 @@ func parseSS(out []byte) []socket {
 		if err != nil {
 			continue
 		}
-		s := socket{addr: hostOf(local[:i]), port: port}
+		s := socket{proto: proto, addr: hostOf(local[:i]), port: port}
 		// A process name may contain spaces, quotes, even
 		// imitate another tuple: ss does not escape it. Only anchoring from the
 		// right ("),pid=N,fd=M)") is reliable; at the slightest doubt, the line
@@ -120,6 +127,41 @@ func (s socket) public() bool {
 	}
 	ip := net.ParseIP(s.addr)
 	return ip != nil && len(PublicIPs([]net.Addr{&net.IPAddr{IP: ip}})) == 1
+}
+
+// Listener is a listening socket, TCP or UDP. Program is displayable
+// (quoted if doubtful, empty if unknown); Loopback says that it only listens on
+// 127.0.0.0/8 or ::1.
+type Listener struct {
+	Port     int
+	Proto    string
+	Addr     string
+	Program  string
+	Loopback bool
+}
+
+// Listeners lists the TCP and UDP listening sockets ("ss -ltnupH"), in the
+// order of ss, one per address. Read-only.
+func (h Host) Listeners(ctx context.Context) ([]Listener, error) {
+	res, err := run(ctx, h.Runner, "ss", "-ltnupH")
+	if err != nil {
+		return nil, err
+	}
+	var out []Listener
+	for _, s := range parseSS(res.Stdout) {
+		if s.proto == "" {
+			continue
+		}
+		l := Listener{Port: s.port, Proto: s.proto, Addr: s.addr}
+		if len(s.procs) > 0 {
+			l.Program = display(s.procs[0].name)
+		}
+		if ip := net.ParseIP(s.addr); ip != nil && ip.IsLoopback() {
+			l.Loopback = true
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 // Exposed is a port listening publicly and the program that holds it
@@ -409,4 +451,115 @@ func Tailscale(ctx context.Context, r system.Runner) (ip4 string, dnsName string
 		return "", "", false
 	}
 	return ip4, strings.TrimSuffix(st.Self.DNSName, "."), true
+}
+
+// sshSocketDropIns: the ssh.socket drop-in folders, written by the admin and
+// by sshd-socket-generator (Ubuntu, from sshd_config, at daemon-reload).
+var sshSocketDropIns = []string{"/etc/systemd/system/ssh.socket.d", "/run/systemd/generator/ssh.socket.d"}
+
+// CandidateSSHPorts is for "basalith firewall refresh", which only adds
+// ports: the union of every source, read before sshd or ssh.socket restarts.
+// That is FindSSHPorts when it really found ports (never the guess 22), plus
+// "sshd -T" even when ssh.socket gives ports (it reads sshd_config, ahead of
+// a systemd not yet reloaded), plus the ListenStream= lines of the .conf
+// drop-ins of ssh.socket. An empty ListenStream= (reset) and a non-port
+// value (a path) add nothing. FindSSHPorts itself is unchanged: its other
+// callers (install, close, uninstall) keep its choice of sources.
+func CandidateSSHPorts(ctx context.Context, r system.Runner, files system.Files) ([]int, error) {
+	found, ok, err := FindSSHPorts(ctx, r, files)
+	if err != nil {
+		return nil, err
+	}
+	set := map[int]bool{}
+	if ok {
+		for _, p := range found {
+			set[p] = true
+		}
+	}
+	// On a socket host, "sshd -T" prints sshd's default port 22 when nothing
+	// sets one: it counts only if the configuration (the generator's input)
+	// has a Port line, otherwise a closed 22 would come back.
+	if !socketUnitInUse(ctx, r) || sshdConfigSetsPort(files) {
+		if res, err := run(ctx, r, "sshd", "-T"); err == nil {
+			for _, m := range sshdPortLine.FindAllStringSubmatch(string(res.Stdout), -1) {
+				if p, err := strconv.Atoi(m[1]); err == nil && p > 0 && p < 65536 {
+					set[p] = true
+				}
+			}
+		}
+	}
+	for _, dir := range sshSocketDropIns {
+		names, err := files.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, n := range names {
+			if !strings.HasSuffix(n, ".conf") {
+				continue
+			}
+			data, err := files.Read(dir + "/" + n)
+			if err != nil {
+				continue
+			}
+			for _, p := range listenStreamPorts(string(data)) {
+				set[p] = true
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ports := make([]int, 0, len(set))
+	for p := range set {
+		ports = append(ports, p)
+	}
+	sort.Ints(ports)
+	return ports, nil
+}
+
+// sshdPortSet: a Port line that is not commented out.
+var sshdPortSet = regexp.MustCompile(`(?mi)^[ \t]*port[ \t]+\d+`)
+
+// sshdConfigSetsPort says whether sshd_config or a .conf of sshd_config.d
+// sets Port.
+func sshdConfigSetsPort(files system.Files) bool {
+	paths := []string{"/etc/ssh/sshd_config"}
+	if names, err := files.ReadDir("/etc/ssh/sshd_config.d"); err == nil {
+		for _, n := range names {
+			if strings.HasSuffix(n, ".conf") {
+				paths = append(paths, "/etc/ssh/sshd_config.d/"+n)
+			}
+		}
+	}
+	for _, p := range paths {
+		if data, err := files.Read(p); err == nil && sshdPortSet.Match(data) {
+			return true
+		}
+	}
+	return false
+}
+
+// listenStreamPorts reads the ports of the ListenStream= lines: "2222",
+// "0.0.0.0:2222", "[::]:2222". An empty value (reset), a path and a loopback
+// address (not reachable from outside) are skipped.
+func listenStreamPorts(conf string) []int {
+	var ports []int
+	for _, l := range strings.Split(conf, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
+		if !ok || strings.TrimSpace(k) != "ListenStream" {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if i := strings.LastIndex(v, ":"); i >= 0 {
+			host := strings.Trim(v[:i], "[]")
+			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+				continue
+			}
+			v = v[i+1:]
+		}
+		if p, err := strconv.Atoi(v); err == nil && p > 0 && p < 65536 {
+			ports = append(ports, p)
+		}
+	}
+	return ports
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 )
 
@@ -29,6 +30,8 @@ type Snapshot struct {
 	Modules    []Module  `json:"modules"`
 	Services   []Service `json:"services"`
 	Config     []Group   `json:"config"`
+	// Ports: the Ports page; nil (JSON null) when they could not be read.
+	Ports *Ports `json:"ports"`
 	// Logs: key = Service.ID; nothing for a missing or disabled service.
 	Logs map[string]Log `json:"logs"`
 }
@@ -80,13 +83,42 @@ type Service struct {
 	LastResult string     `json:"lastResult"`
 	NextRun    *time.Time `json:"nextRun"`
 	Error      string     `json:"error,omitempty"`
-	// Note: missing without being an error (NoteUFW).
+	// Note: missing or inactive without being an error (NoteUFW,
+	// NoteNftables).
 	Note string `json:"note,omitempty"`
 }
 
 // NoteUFW: basalith-firewall.service does not exist because the firewall
 // goes through UFW; the installation then removes it (install/steps.go).
 const NoteUFW = "ufw"
+
+// NoteNftables: basalith-firewall-nftables.service is inactive because
+// nftables.service is inactive or absent (the default on Ubuntu and Debian):
+// it only runs after nftables, so it is waiting, not stopped.
+const NoteNftables = "nftables"
+
+// Ports are the three lists of the Ports page (ports.View), read only: the
+// console shows them and never opens nor closes a port. Mode is nftables,
+// ufw or off (firewall module disabled).
+type Ports struct {
+	Mode    string `json:"mode"`
+	Open    []Port `json:"open"`
+	Docker  []Port `json:"docker"`
+	Blocked []Port `json:"blocked"`
+	Note    string `json:"note"`
+	// NoteCommand: the command the note ends on, empty when it has none.
+	NoteCommand string `json:"noteCommand"`
+}
+
+// Port is a port of one of the lists (ports.Entry). Command is the command
+// the owner may run on the server, empty when there is nothing to do.
+type Port struct {
+	Port    int    `json:"port"`
+	Proto   string `json:"proto"`
+	Program string `json:"program"`
+	Origin  string `json:"origin"`
+	Command string `json:"command"`
+}
 
 // Log is a service's log: the last lines, the most recent
 // last. Filtered: detail lines removed (Postgres and pooler).
@@ -134,6 +166,9 @@ type Deps struct {
 	// PG reads the Postgres settings: the keys of PGSettings, and
 	// PGStatStatements being "on" if the extension is installed.
 	PG func(ctx context.Context) (map[string]string, error)
+	// Ports reads the port lists (ports.Collect); nil or an error: Ports
+	// is null.
+	Ports func(ctx context.Context) (ports.View, error)
 	// CertMode: the certificate mode (letsencrypt, provided, selfsigned, none).
 	CertMode string
 	// CertProbe reads the end date of the certificate served by the pooler (nil:

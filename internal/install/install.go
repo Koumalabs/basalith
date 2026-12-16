@@ -36,6 +36,7 @@ import (
 	"github.com/basalith/basalith/internal/pgsetup"
 	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/poolsettings"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
 )
@@ -77,6 +78,10 @@ type Inputs struct {
 	// ExtraPorts: the ports to open in addition; non nil, it replaces the list
 	// of the file.
 	ExtraPorts []int
+	// ClosePorts: the ports listening when the Basalith table starts
+	// filtering that the user chose to close (KeepCandidates); every other
+	// candidate is added to the extra lists and stays open.
+	ClosePorts []firewall.PortProto
 	// UseTailscale is always a choice made (options, question or resume).
 	UseTailscale bool
 	// AutoReboot: --auto-reboot, --no-auto-reboot or the answer to the
@@ -132,6 +137,10 @@ type Summary struct {
 	// AlertsOff: the alerts module is off at the end of the run; the end
 	// prints AlertsOffer (one line, nothing is asked).
 	AlertsOff bool
+	// Memory: what Postgres and the cache take, "Postgres memory: 1.0 GB
+	// (shared buffers), cache: 410 MB" (no cache part with the module off);
+	// empty when the memory could not be measured.
+	Memory string
 }
 
 // AlertsOffer is the last line of the summary when the alerts module is off.
@@ -358,8 +367,83 @@ func (i *Installer) ram() (uint64, error) {
 	return vm.Total, nil
 }
 
-// RAMGo returns the total RAM in GB, written as in the steps ("7.8").
+// memoryFloor is the smallest base measured at a first install on a busy
+// server.
+const memoryFloor uint64 = 512 << 20
+
+// postgresStep is the number of the Postgres step: done, Postgres was sized.
+const postgresStep = 4
+
+// memAvailable returns the memory available to new programs (MemAvailable).
+func (i *Installer) memAvailable() (uint64, error) {
+	if i.Host.MemAvailable != nil {
+		return i.Host.MemAvailable()
+	}
+	vm, err := mem.VirtualMemory()
+	if err != nil {
+		return 0, err
+	}
+	return vm.Available, nil
+}
+
+// measureBase measures the base of a first install: the total RAM on an
+// almost empty server (80 % of it or more available), otherwise what is
+// available, 512 MiB at least. The free memory unreadable: the total RAM,
+// as before. total is the RAM measured.
+func (i *Installer) measureBase() (base, total uint64, err error) {
+	if total, err = i.ram(); err != nil {
+		return 0, 0, err
+	}
+	avail, err := i.memAvailable()
+	if err != nil {
+		i.logf("   free memory unreadable (%s): Postgres is sized from the total RAM", shortErr(err))
+		return total, total, nil
+	}
+	if avail >= total/10*8 {
+		return total, total, nil
+	}
+	return min(max(avail, memoryFloor), total), total, nil
+}
+
+// memoryBase returns the memory, in bytes, Postgres and the cache are sized
+// from: BASALITH_POSTGRES_MEMORY when set (at most the total RAM); otherwise the base recorded at
+// the first install; otherwise, Postgres already sized (an installation
+// that recorded none: an earlier version, or a dedicated server), the total
+// RAM as before; otherwise (first install) the measure of measureBase.
+// Read only: stepPostgres records the measure (recordMemoryBase).
+func (i *Installer) memoryBase(st State, set config.Settings) (uint64, error) {
+	if set.PostgresMemory > 0 {
+		// Never beyond the machine: shared_buffers past the RAM keeps
+		// Postgres from starting (a "20G" typo on an 8 GB server).
+		want := uint64(set.PostgresMemory)
+		total, err := i.ram()
+		if err != nil || want <= total {
+			return want, nil
+		}
+		i.logf("   %s (%s) is more than this machine's memory (%s): Basalith uses %s.", config.KeyPostgresMemory, sizeText(want), sizeText(total), sizeText(total))
+		return total, nil
+	}
+	if st.Installed != nil && st.Installed.MemoryBase > 0 {
+		return st.Installed.MemoryBase, nil
+	}
+	if st.IsDone(postgresStep) {
+		return i.ram()
+	}
+	base, _, err := i.measureBase()
+	return base, err
+}
+
+// RAMGo returns the memory Postgres is sized from, in GB, written as in the
+// steps ("7.8"): that of memoryBase when the state and basalith.conf read,
+// the total RAM otherwise.
 func (i *Installer) RAMGo() (string, error) {
+	if b, err := i.base(); err == nil {
+		if set, err := parseSettings(withLegacy(b.conf, b.st)); err == nil {
+			if base, err := i.memoryBase(b.st, set); err == nil {
+				return formatGo(base), nil
+			}
+		}
+	}
 	ram, err := i.ram()
 	if err != nil {
 		return "", err
@@ -481,8 +565,7 @@ func (i *Installer) Preview(in Inputs) (Preview, error) {
 // Put does not write at their default value (updates module, slot,
 // network, pool settings): a move from off to the default value is a change.
 func settingValues(s config.Settings) map[string]string {
-	vals := map[string]string{}
-	s.Put(vals)
+	vals := s.Values()
 	if _, ok := vals[modules.Updates.Key()]; !ok {
 		vals[modules.Updates.Key()] = onOff(s.Modules.On(modules.Updates))
 	}
@@ -696,11 +779,11 @@ func mergeSettings(conf map[string]string, st State, in Inputs, tailscale bool) 
 	set(config.KeyTLSCertFile, in.CertFile)
 	set(config.KeyTLSKeyFile, in.KeyFile)
 	if in.ExtraPorts != nil {
-		var ps []string
-		for _, p := range in.ExtraPorts {
-			ps = append(ps, strconv.Itoa(p))
-		}
-		vals[config.KeyExtraPorts] = strings.Join(ps, ",")
+		// in.ExtraPorts replaces the TCP list; the UDP ports already in
+		// basalith.conf stay. An unreadable old value is replaced whole,
+		// UDP ports included (as before, the flag overwrote the key).
+		_, udp, _ := config.ParseExtraPorts(vals[config.KeyExtraPorts])
+		vals[config.KeyExtraPorts] = config.FormatExtraPorts(in.ExtraPorts, udp)
 	}
 	s, err := parseSettings(vals)
 	if err != nil {
@@ -804,6 +887,19 @@ type run struct {
 	// moduleChange: "module enable|disable" (ApplyModule). modules.json
 	// is written only once the change succeeded.
 	moduleChange bool
+	// moduleFirewall: the module change replays step 2 (firewall,
+	// certificate, cache): the table may be loaded.
+	moduleFirewall bool
+}
+
+// loadsFirewall says whether this run may load the Basalith table: step 2
+// runs (not done yet, settings changed, update) or the module change
+// replays it.
+func (r *run) loadsFirewall(st State, s config.Settings) bool {
+	if r.moduleChange {
+		return r.moduleFirewall
+	}
+	return r.reconcile || !st.IsDone(2) || st.SettingsDigest != s.Digest()
 }
 
 func (r *run) detail(d string) {
@@ -856,10 +952,12 @@ func canonicalIP(s string) (string, bool) {
 
 // IsIPHost says whether host (BASALITH_PUBLIC_HOST) is an IP address and not
 // a domain name.
-func IsIPHost(host string) bool {
-	_, ok := canonicalIP(host)
-	return ok
-}
+func IsIPHost(host string) bool { return ports.IsIPHost(host) }
+
+// closesHTTP says whether the firewall leaves port 80 closed: without the
+// certificate module, or without a domain (IP mode), Basalith does not
+// listen on it (ports.ClosesHTTP, the one rule).
+func closesHTTP(s config.Settings) bool { return ports.ClosesHTTP(s) }
 
 // IPMode says whether the server runs in IP mode: its host is an IP address
 // and the certificate module is on (Basalith makes the certificate). With the
@@ -1144,6 +1242,42 @@ func (r *run) prepare() (State, error) {
 	}
 	if err := r.offCacheCheck(st); err != nil {
 		return State{}, err
+	}
+	// The table is about to filter while it did not just before: the
+	// services already running stay reachable. Only when step 2 will run:
+	// a resume that skips it, or a module change that does not replay it,
+	// loads no table.
+	if r.loadsFirewall(st, settings) {
+		kept, err := i.keepOpen(r.ctx, &settings, r.in.ClosePorts)
+		var fw *firewall.Error
+		if err != nil && (errors.As(err, &fw) || r.ctx.Err() != nil) {
+			// Already a cause and an action, or a cancellation.
+			return State{}, err
+		}
+		if err != nil {
+			return State{}, &StepError{Cause: "Cannot list the ports to keep open: " + shortErr(err) + ".",
+				Fix: "Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run again."}
+		}
+		if len(kept) > 0 {
+			i.logf("   %s", KeepLine(kept))
+			r.settings = settings
+			r.in = r.in.withSettings(settings)
+		}
+		// IP mode: 80 is no longer opened for Basalith; a site already on
+		// it stays reachable.
+		k, err := i.keepHTTP(r.ctx, &settings, r.in.ClosePorts)
+		if err != nil && r.ctx.Err() != nil {
+			return State{}, err
+		}
+		if err != nil {
+			return State{}, &StepError{Cause: "Cannot check whether a program is using port 80: " + shortErr(err) + ".",
+				Fix: "Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run again."}
+		}
+		if k != nil {
+			i.logf("   %s", KeepHTTPLine(*k))
+			r.settings = settings
+			r.in = r.in.withSettings(settings)
+		}
 	}
 
 	if r.in.UseTailscale {
@@ -1641,10 +1775,37 @@ func (r *run) autoReboot() string {
 	return AutoRebootOff
 }
 
+// memoryLine is Summary.Memory.
+func (r *run) memoryLine() string {
+	base, err := r.memoryBase()
+	if err != nil {
+		return ""
+	}
+	t := pgsetup.Tune(base, r.settings.Pool.MaxConnections)
+	line := "Postgres memory: " + sizeText(uint64(t.SharedBuffersMB)<<20) + " (shared buffers)"
+	if r.settings.Modules.On(modules.Cache) {
+		c := r.settings.CacheMaxMemory
+		if c == 0 {
+			c = config.CacheMaxMemoryFor(int64(base))
+		}
+		line += ", cache: " + sizeText(uint64(c))
+	}
+	return line
+}
+
+// sizeText writes a size as "410 MB", or "1.0 GB" from 1024 MB.
+func sizeText(b uint64) string {
+	mb := uint64(math.Round(float64(b) / (1 << 20)))
+	if mb < 1024 {
+		return strconv.FormatUint(mb, 10) + " MB"
+	}
+	return formatGo(b) + " GB"
+}
+
 func (r *run) summary(ctx context.Context) Summary {
 	if !r.settings.Modules.On(modules.Console) {
 		return Summary{ConsoleOff: true, LogDir: LogDir, ProvidedCert: !r.settings.Modules.On(modules.Certificate), CertFingerprint: r.certFingerprint(),
-			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress(), AutoReboot: r.autoReboot(), AlertsOff: !r.settings.Modules.On(modules.Alerts)}
+			UnprovenAddress: r.unprovenAddress(), PrivateAddress: r.privateAddress(), AutoReboot: r.autoReboot(), AlertsOff: !r.settings.Modules.On(modules.Alerts), Memory: r.memoryLine()}
 	}
 	user := r.h.getenv("SUDO_USER")
 	if user == "" {
@@ -1681,6 +1842,7 @@ func (r *run) summary(ctx context.Context) Summary {
 		PrivateAddress:  r.privateAddress(),
 		AutoReboot:      r.autoReboot(),
 		AlertsOff:       !r.settings.Modules.On(modules.Alerts),
+		Memory:          r.memoryLine(),
 	}
 	if r.in.UseTailscale && r.tsIP != "" {
 		sum.TailscaleURL = "http://" + net.JoinHostPort(r.tsIP, strconv.Itoa(port))

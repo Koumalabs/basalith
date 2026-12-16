@@ -10,14 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/basalith/basalith/internal/acme"
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolersetup"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/units"
 )
@@ -135,7 +138,7 @@ func (i *Installer) AddDomain(ctx context.Context, domain string, o DomainOption
 	}
 	conf[keySSLMode] = sslMode(next)
 
-	const kept = " The server keeps its IP address: nothing changed."
+	const kept = keptIP
 	r.detail(MsgPinnedAppsStop)
 	dns := CheckDomainDNS(ctx, i.Host, domain, cur.PublicHost)
 	if ctx.Err() != nil {
@@ -146,7 +149,19 @@ func (i *Installer) AddDomain(ctx context.Context, domain string, o DomainOption
 	}
 	r.detail("DNS: " + dns.Detail)
 
+	// IP mode leaves 80 closed: Let's Encrypt needs it from now on.
+	reopened, err := i.reopenHTTP(ctx, cur, next)
+	if err != nil {
+		return r.lines, err
+	}
 	if err := r.domainCert(ctx, domain, o, kept); err != nil {
+		if reopened {
+			// Back to the rules of IP mode: 80 closed again.
+			if rerr := i.applyRulesOf(context.WithoutCancel(ctx), cur); rerr != nil {
+				i.logf("   the rules of IP mode could not be loaded again: %v", rerr)
+				return r.lines, notFiltered(err, rerr)
+			}
+		}
 		return r.lines, err
 	}
 	// From here the certificate for the domain is in place. A failed RELOAD
@@ -380,4 +395,101 @@ func (s servedFiles) restore(i *Installer) {
 	put(poolersetup.KeyFile, s.key, 0o640, "basalith-pgbouncer")
 	put(poolersetup.CertFile, s.cert, 0o644, "root")
 	put(CertSourcePath, s.marker, 0o644, "root")
+}
+
+// keptIP ends the cause of a failed "domain set" that changed nothing.
+const keptIP = " The server keeps its IP address: nothing changed."
+
+// reopenHTTP loads the rules of next (a domain: 80 open for Let's Encrypt)
+// when those of cur (IP mode) leave 80 closed and Basalith filters: firewall
+// module on, and the nftables table loaded or saved, or UFW active. Rules
+// that open 80 already (a version before, or 80 kept) are left as they are.
+// It says whether the rules were reloaded. A failed load puts the previous
+// rules back; if they cannot be loaded again, the error says the server is
+// not filtered.
+func (i *Installer) reopenHTTP(ctx context.Context, cur, next config.Settings) (bool, error) {
+	if !cur.Modules.On(modules.Firewall) || !closesHTTP(cur) || closesHTTP(next) || slices.Contains(cur.ExtraPorts, httpPort) {
+		return false, nil
+	}
+	unread := func(err error) error {
+		return &StepError{Cause: "Cannot read the state of the firewall: " + shortErr(err) + "." + keptIP,
+			Fix: "Check that nft and ufw work (sudo nft list tables, sudo ufw status), then try again."}
+	}
+	mode, err := firewall.Mode(ctx, i.Runner)
+	if err != nil {
+		return false, unread(err)
+	}
+	if mode != "ufw" {
+		filtering, err := firewall.Filtering(ctx, i.Runner)
+		if err != nil {
+			return false, unread(err)
+		}
+		if !filtering && !firewall.Saved(i.Files) {
+			// Not filtering: 80 is not closed by Basalith.
+			return false, nil
+		}
+	}
+	open, err := i.rulesOpenHTTP(ctx)
+	if err != nil {
+		return false, unread(err)
+	}
+	if open {
+		// A rollback to cur would close 80 under the program on it.
+		return false, nil
+	}
+	// Load and confirm, or put back, without being cut halfway.
+	bg := context.WithoutCancel(ctx)
+	if err := i.applyRulesOf(bg, next); err != nil {
+		if rerr := i.applyRulesOf(bg, cur); rerr != nil {
+			i.logf("   the previous firewall rules could not be loaded again: %v", rerr)
+			return false, notFiltered(err, rerr)
+		}
+		se := toStepError(err, nil)
+		se.Cause = "Port 80 could not be opened for Let's Encrypt: " + strings.TrimSuffix(se.Cause, ".") + "." + keptIP
+		return false, se
+	}
+	i.logf("   port 80 opened for Let's Encrypt")
+	return true, nil
+}
+
+// notFiltered is the error of a failed "domain set" (err) whose previous
+// firewall rules could not be loaded again (rerr): the server keeps its IP
+// address but may not be filtered, so "nothing changed" is not said.
+func notFiltered(err, rerr error) *StepError {
+	cause := strings.TrimSuffix(strings.TrimSuffix(toStepError(err, nil).Cause, keptIP), ".")
+	return &StepError{
+		Cause: cause + ". The server keeps its IP address, but the previous firewall rules could not be loaded again (" +
+			strings.TrimSuffix(toStepError(rerr, nil).Cause, ".") + "): the server is not filtered until sudo basalith install has succeeded.",
+		Fix: "Run sudo basalith install now: it loads the firewall rules again.",
+		Log: LogPath,
+	}
+}
+
+// applyRulesOf loads the rules basalith.conf set gives (ports.SpecOf), with
+// the SSH ports sshd uses now and the saved ones, behind the usual safety
+// net (rollback timer and SSH probe).
+func (i *Installer) applyRulesOf(ctx context.Context, set config.Settings) error {
+	sshNow, found, err := hostcheck.FindSSHPorts(ctx, i.Runner, i.Files)
+	if err != nil {
+		return err
+	}
+	d := set.WithDefaultPorts()
+	saved, err := savedSSH(i.Files, d.PostgresPort, d.ConsolePort)
+	if err != nil {
+		return err
+	}
+	ssh := append(slices.Clone(sshNow), saved...)
+	slices.Sort(ssh)
+	spec := ports.SpecOf(set, slices.Compact(ssh))
+	spec.SSHGuessed = !found
+	spec.ProbePort = sshNow[0]
+	_, _, spec.Tailscale = hostcheck.Tailscale(ctx, i.Runner)
+	rep, err := firewall.ApplyReport(ctx, i.Runner, i.Files, spec, i.hooks.withDefaults().sshProbe(sshNow[0]))
+	if err != nil && rep.Loaded {
+		// The rules are confirmed and loaded: only a unit failed, which
+		// the next sudo basalith install redoes.
+		i.logf("   rules loaded, but: %s", toStepError(err, nil).Cause)
+		return nil
+	}
+	return err
 }

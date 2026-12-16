@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -138,4 +139,47 @@ func TestPGSettings_Integration(t *testing.T) {
 	names, err := pg.projects(ctx)
 	require.NoError(t, err)
 	assert.NotNil(t, names)
+}
+
+// The Ports page takes the lists doctor's "ports" check read during Health:
+// never a second reading of the machine. Before Health, nothing.
+func TestInventoryDeps_PortsFromHealth(t *testing.T) {
+	d, closeDeps := inventoryDeps(context.Background(), config.Config{}, system.Files{Root: t.TempDir()})
+	defer closeDeps()
+	require.NotNil(t, d.Ports)
+	_, err := d.Ports(context.Background())
+	assert.Error(t, err, "not read yet")
+}
+
+// After Health, the Ports page gets the very lists the "ports" check read.
+func TestInventoryDeps_PortsAfterHealth(t *testing.T) {
+	cfg := config.Config{Settings: config.DefaultSettings()}
+	cfg.Modules = modules.Defaults()
+	cfg.Modules[modules.Firewall] = false
+	files := system.Files{Root: t.TempDir()}
+	hd := healthDeps(cfg, files)
+	stub := portsStub("tcp LISTEN 0 128 0.0.0.0:3000 0.0.0.0:* users:((\"node\",pid=9,fd=3))\n")
+	hd.Runner, hd.Host.Runner = stub, stub
+	d, closeDeps := inventoryDepsWith(context.Background(), cfg, files, hd)
+	defer closeDeps()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	d.Health(ctx)
+	v, err := d.Ports(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "off", v.Mode)
+	require.Len(t, v.Open, 1)
+	assert.Equal(t, 3000, v.Open[0].Port)
+	assert.Equal(t, "node", v.Open[0].Program)
+}
+
+// portsStub answers ss with out; every other command fails.
+type portsStub string
+
+func (s portsStub) Run(_ context.Context, c system.Cmd) (system.Result, error) {
+	if c.Name == "ss" {
+		return system.Result{Stdout: []byte(s)}, nil
+	}
+	return system.Result{}, errors.New("not on this machine")
 }

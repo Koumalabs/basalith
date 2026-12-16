@@ -16,11 +16,27 @@ import (
 // Cap per file; the folder is pgsetup.HostLogDir.
 const (
 	MaxLogFileBytes = 256 << 20
-	trimOwner       = units.PostgresUID
 
 	trimKeepFor     = 7 * 24 * time.Hour
 	trimKeepEntries = 500
 )
+
+// lookupPostgresUID reads the uid of an account (replaced in the tests).
+var lookupPostgresUID = func(name string) (int, error) {
+	uid, _, err := system.LookupIDs(name, "")
+	return uid, err
+}
+
+// trimOwner is the uid of the log files: that of units.PostgresAccount,
+// which is units.PostgresUID only when that uid was free at install time.
+// Without the account (server installed before it existed), the uid of the
+// image.
+func trimOwner() int {
+	if uid, err := lookupPostgresUID(units.PostgresAccount); err == nil {
+		return uid
+	}
+	return units.PostgresUID
+}
 
 // rotateWait: wait after pg_rotate_logfile(). Nothing signals the
 // end of the rotation to the same name (same file, same inode, nothing in
@@ -68,12 +84,13 @@ func Trim(ctx context.Context, r system.Runner, f system.Files, dir string, maxB
 	var done []string
 	var errs []error
 	var entries []TrimEntry
+	owner := trimOwner()
 	for _, n := range cands {
 		var before func() error
 		if n == current {
 			before = func() error { return rotateLog(ctx, r) }
 		}
-		dropped, err := f.TruncateOversize(dir+"/"+n, maxBytes, trimOwner, before)
+		dropped, err := f.TruncateOversize(dir+"/"+n, maxBytes, owner, before)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -146,4 +163,32 @@ func trimLoss(entries []TrimEntry, saved int64, have bool) (lost, cursor int64) 
 		cursor = max(cursor, t)
 	}
 	return lost, cursor
+}
+
+// MaxPoolerLogBytes caps units.PoolerLogPath. The console's collector
+// empties it after reading (above 16 MiB); this cap holds when the collector
+// does not run.
+const MaxPoolerLogBytes = 50 << 20
+
+// lookupLogsUID reads the uid of the account that writes the pooler log
+// (replaced in the tests).
+var lookupLogsUID = func(name string) (int, error) {
+	uid, _, err := system.LookupIDs(name, "")
+	return uid, err
+}
+
+// TrimPoolerLog keeps the last maxBytes of the pooler log (cut at a line
+// boundary), on the same inode: basalith-pooler-log.service appends to it
+// and goes on at the new end. Only a regular file of the basalith-logs
+// account is touched. Returns the number of bytes dropped (0: nothing done).
+func TrimPoolerLog(f system.Files, path string, maxBytes int64) (int64, error) {
+	owner := -1
+	if f.Root == "" {
+		uid, err := lookupLogsUID(units.PoolerLogOwner)
+		if err != nil {
+			return 0, nil // no account: Basalith's log is not there
+		}
+		owner = uid
+	}
+	return f.KeepTail(path, maxBytes, owner)
 }

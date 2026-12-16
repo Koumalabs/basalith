@@ -3,11 +3,11 @@ package inventory
 import (
 	"context"
 	"errors"
-	"path"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/basalith/basalith/internal/cachesetup"
@@ -127,7 +127,15 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 			query = append(query, u)
 		}
 	}
+	// nftables.service is read, not listed: it tells whether the unit that
+	// runs after it is waiting or stopped.
+	if slices.Contains(query, firewall.NftablesUnitName) {
+		query = append(query, nftablesService)
+	}
 	props, err := showUnits(ctx, d.Runner, query)
+	// UFW is read at most once per collection, and only when a firewall
+	// unit is missing.
+	ufw := sync.OnceValue(func() bool { return usesUFW(ctx, d.Runner) })
 
 	out := make([]Service, 0, len(all))
 	for _, u := range all {
@@ -149,18 +157,37 @@ func unitServices(ctx context.Context, d Deps, m *system.Masker, logs map[string
 		case err != nil:
 			s.Error = ErrSystemdUnreadable
 		case p == nil || p["LoadState"] == "not-found":
-			if u == path.Base(firewall.UnitPath) && usesUFW(ctx, d.Runner) {
+			if slices.Contains(firewall.UnitNames(), u) && ufw() {
 				s.Note = NoteUFW
 			} else {
 				s.Error = ErrAbsent
 			}
 		default:
 			fillUnit(&s, p, props)
+			if u == firewall.NftablesUnitName && s.Active == "inactive" && !running(props[nftablesService]) {
+				s.Note = NoteNftables
+			}
 			logs[u] = unitLog(ctx, d.Runner, m, u)
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// nftablesService: the host's nftables unit, after which
+// basalith-firewall-nftables.service runs.
+const nftablesService = "nftables.service"
+
+// running: the unit is loaded and active (or starting).
+func running(p map[string]string) bool {
+	if p == nil || p["LoadState"] != "loaded" {
+		return false
+	}
+	switch p["ActiveState"] {
+	case "active", "activating", "reloading":
+		return true
+	}
+	return false
 }
 
 func fillUnit(s *Service, p map[string]string, props map[string]map[string]string) {

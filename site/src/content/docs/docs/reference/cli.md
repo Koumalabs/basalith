@@ -201,6 +201,45 @@ Changing a domain already in place is not supported.
 basalith domain set <domain>
 ```
 
+## basalith firewall
+
+Show the ports open to the outside, those published by Docker and those that listen but are
+blocked by the firewall, with the command that changes each one.
+
+```sh
+basalith firewall
+```
+
+- [`basalith firewall close`](#basalith-firewall-close): Close a port kept open
+- [`basalith firewall open`](#basalith-firewall-open): Open a port to the outside
+- [`basalith firewall refresh`](#basalith-firewall-refresh): Add the SSH ports sshd now uses to the firewall
+
+### basalith firewall close
+
+Close a port kept open (TCP when no protocol is given). An SSH port sshd uses and the ports of Basalith are refused.
+The rules are reloaded with the usual safety net: if SSH no longer answers, they are removed.
+
+```sh
+basalith firewall close <port>[/tcp|/udp]
+```
+
+### basalith firewall open
+
+Open a port to the outside (TCP when no protocol is given). Postgres and the console are never opened.
+The rules are reloaded with the usual safety net: if SSH no longer answers, they are removed.
+
+```sh
+basalith firewall open <port>[/tcp|/udp]
+```
+
+### basalith firewall refresh
+
+Add the SSH ports sshd now uses to the firewall.
+
+```sh
+basalith firewall refresh
+```
+
 ## basalith install
 
 Install Basalith on this server.

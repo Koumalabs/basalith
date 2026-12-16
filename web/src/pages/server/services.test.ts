@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { InventoryService } from "../../api-types";
-import { stateText, tone, toneLabel } from "./services";
+import type { InventoryModule, InventoryService } from "../../api-types";
+import { moduleLine, stateText, tone, toneLabel } from "./services";
 
 const AT = Date.parse("2026-11-14T10:00:00Z");
 const ago = (s: number) => new Date(AT - s * 1000).toISOString();
@@ -51,6 +51,44 @@ describe("firewall unit with UFW", () => {
     expect(tone(s, [s])).toBe("mute");
     expect(toneLabel(s, [s])).toBe("Not needed");
     expect(stateText(s, [s], AT)).toBe("not needed: the firewall goes through UFW");
+  });
+});
+
+// nftables.service is inactive by default on Ubuntu and Debian: the unit that
+// reloads Basalith's table after it waits, it is not stopped.
+describe("firewall reload unit while nftables is inactive", () => {
+  const s = svc({ id: "basalith-firewall-nftables.service", module: "firewall", note: "nftables" });
+
+  it("neutral badge, never Stopped", () => {
+    expect(tone(s, [s])).toBe("mute");
+    expect(toneLabel(s, [s])).toBe("Waiting for nftables");
+    expect(stateText(s, [s], AT)).toBe("waiting for nftables.service, which is not running");
+  });
+
+  it("without the note, an inactive unit is Stopped", () => {
+    const stopped = svc({ id: "basalith-firewall-nftables.service", module: "firewall" });
+    expect(toneLabel(stopped, [stopped])).toBe("Stopped");
+  });
+});
+
+// The module card names the .path unit, not the service it starts.
+describe("firewall module card", () => {
+  const mod: InventoryModule = {
+    name: "firewall", on: true, title: "Firewall", whenOn: "", whenOff: "", userMustDo: "",
+    units: ["basalith-firewall.service", "basalith-firewall-nftables.service", "basalith-firewall-ssh.path", "basalith-firewall-ssh.service"],
+    channels: [],
+  };
+  const list = [
+    svc({ id: "basalith-firewall.service", module: "firewall", active: "active", sub: "exited" }),
+    svc({ id: "basalith-firewall-nftables.service", module: "firewall", note: "nftables" }),
+    svc({ id: "basalith-firewall-ssh.path", module: "firewall", active: "active", sub: "waiting" }),
+    svc({ id: "basalith-firewall-ssh.service", module: "firewall" }),
+  ];
+
+  it("hides the SSH service behind its path unit", () => {
+    expect(moduleLine(mod, list, AT)).toBe(
+      "basalith-firewall.service · active; basalith-firewall-nftables.service · waiting for nftables.service, which is not running; basalith-firewall-ssh.path · active",
+    );
   });
 });
 

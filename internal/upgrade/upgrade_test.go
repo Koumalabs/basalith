@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/install"
 	"github.com/basalith/basalith/internal/modules"
@@ -99,6 +100,7 @@ type env struct {
 	onApply     func()     // called at the start of the fake apply
 	preflight   error      // refusal of the current installation (Deps.Preflight)
 	ipMode      bool       // the server has no domain (Deps.IPMode)
+	pgUID       int        // uid of basalith-postgres (Deps.PostgresUID)
 }
 
 func newEnv(t *testing.T) *env {
@@ -107,6 +109,7 @@ func newEnv(t *testing.T) *env {
 		root:      t.TempDir(),
 		versions:  map[string]string{oldBin: "v0.3.0", newBin: "v0.4.0"},
 		applyErr:  map[string]error{},
+		pgUID:     999,
 		release:   release.Release{Version: "v0.4.0", Binary: []byte(newBin)},
 		writeFail: map[string]error{},
 		noApply:   map[string]bool{},
@@ -238,8 +241,9 @@ func (e *env) deps() Deps {
 			e.calls = append(e.calls, "preflight")
 			return e.preflight
 		},
-		IPMode:   func() (bool, error) { e.calls = append(e.calls, "ipmode"); return e.ipMode, nil },
-		ProbeDir: filepath.Join(e.root, "/var/lib/basalith"),
+		IPMode:      func() (bool, error) { e.calls = append(e.calls, "ipmode"); return e.ipMode, nil },
+		PostgresUID: func() (int, error) { e.calls = append(e.calls, "pguid"); return e.pgUID, nil },
+		ProbeDir:    filepath.Join(e.root, "/var/lib/basalith"),
 		ForgetUnits: func(context.Context) error {
 			e.calls = append(e.calls, "forget-units")
 			return e.forgetErr
@@ -1381,7 +1385,7 @@ func TestUpgradeApply_ConsoleExposureBesideNewCheckIsRegression(t *testing.T) {
 	held := "nginx is listening on console port 7400"
 	exposed := "The console is listening on 0.0.0.0:7400: reachable from outside the server"
 	r := hostcheck.Result{ID: "sockets", Title: "Listening ports", Detail: held + "; " + exposed, Status: hostcheck.Failed, Blocking: true,
-		Failures: []string{held, exposed}, FailureDetails: []string{held, exposed}, NewChecks: []string{held}, NewCheckFixes: []string{"Stop that program."}}
+		Failures: []string{held, exposed}, FailureDetails: []string{held, exposed}, NewChecks: []string{held}, NewCheckFixes: []string{"To keep it, choose another port for the console (BASALITH_CONSOLE_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again."}}
 	_, err := applyWith(t, nil, r)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), exposed)
@@ -1599,6 +1603,25 @@ func TestWaitLock(t *testing.T) {
 	got()
 }
 
+// WaitForever: no limit, only a stop signal or the release ends the wait.
+func TestWaitLock_Forever(t *testing.T) {
+	root := t.TempDir()
+	files := system.Files{Root: root}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(LockPath)), 0o755))
+	unlock, err := FileLock(files)()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	_, err = WaitLock(ctx, files, WaitForever)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "still waiting, not ErrBusy")
+
+	go func() { time.Sleep(100 * time.Millisecond); unlock() }()
+	got, err := WaitLock(context.Background(), files, WaitForever)
+	require.NoError(t, err)
+	got()
+}
+
 // N-1: the reconcile would refuse (firewall turned off by hand under
 // UFW without a rule for the pooler); the binary in place says so before any
 // backup or write, otherwise the rollback (old binary) would remove
@@ -1663,6 +1686,48 @@ func TestUpgrade_RefusesDowngradeBelowIPMode(t *testing.T) {
 	})
 }
 
+// A server whose Postgres runs as another uid than 999 (uid 999 was held
+// by another account at install time) cannot go back to a version that runs
+// Postgres without --user: the container would run as 999, which does not
+// own the data.
+func TestUpgrade_RefusesDowngradeBelowCustomPostgresUID(t *testing.T) {
+	const msg = "This server's Postgres runs with a user id other than 999, which versions before 0.3.0 cannot start. Stay on this version."
+	assert.Equal(t, "0.3.0", MinVersionCustomPostgresUID)
+	setup := func(t *testing.T, uid int, target string) *env {
+		e := newEnv(t)
+		e.versions[oldBin] = "v0.4.0"
+		e.versions[newBin] = target
+		e.pgUID = uid
+		e.file = filepath.Join(t.TempDir(), "basalith")
+		require.NoError(t, os.WriteFile(e.file, []byte(newBin), 0o755))
+		return e
+	}
+	t.Run("uid 998, v0.2.0: refused before any change", func(t *testing.T) {
+		e := setup(t, 998, "v0.2.0")
+		err := e.run(Options{File: e.file, AllowDowngrade: true, Yes: true})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), msg)
+		assert.ErrorIs(t, err, ErrNothingChanged)
+		assert.Empty(t, only(e.calls, "backup", "write:", "apply:", "preflight"))
+		assert.Equal(t, oldBin, e.get(BinaryPath))
+	})
+	t.Run("uid 999, v0.2.0: allowed as before", func(t *testing.T) {
+		e := setup(t, 999, "v0.2.0")
+		require.NoError(t, e.run(Options{File: e.file, AllowDowngrade: true, Yes: true}))
+		assert.Equal(t, newBin, e.get(BinaryPath))
+	})
+	t.Run("uid 998, version that knows --user: allowed", func(t *testing.T) {
+		e := setup(t, 998, "v"+MinVersionCustomPostgresUID)
+		require.NoError(t, e.run(Options{File: e.file, AllowDowngrade: true, Yes: true}))
+		assert.Equal(t, newBin, e.get(BinaryPath))
+	})
+	t.Run("uid 998, development version: not refused", func(t *testing.T) {
+		e := setup(t, 998, "dev")
+		require.NoError(t, e.run(Options{File: e.file, Yes: true}))
+		assert.Equal(t, newBin, e.get(BinaryPath))
+	})
+}
+
 // A binary without modules does not know "basalith inventory": its
 // timer would fail every minute.
 func TestForgottenUnits_IncludeInventory(t *testing.T) {
@@ -1675,7 +1740,16 @@ func TestForgottenUnits_IncludeInventory(t *testing.T) {
 func TestForgottenUnits_IncludeUpdatesVerif(t *testing.T) {
 	assert.Contains(t, ForgottenUnits, units.UpdatesCheckService)
 	assert.Contains(t, ForgottenUnits, units.UpdatesCheckTimer)
-	assert.Equal(t, []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath}, StoppedOnRollback)
+	assert.Equal(t, []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath,
+		firewall.SSHPathName, firewall.SSHServiceName}, StoppedOnRollback)
+}
+
+// v0.2.0 does not know "firewall refresh": after a rollback to it, the SSH
+// path unit would start a service that fails at each change of the sshd
+// configuration. Both are stopped; the next install enables them again.
+func TestStoppedOnRollback_FirewallSSHUnits(t *testing.T) {
+	assert.Contains(t, StoppedOnRollback, firewall.SSHPathName)
+	assert.Contains(t, StoppedOnRollback, firewall.SSHServiceName)
 }
 
 // Every rollback stops the inventory timer before the apply of the old
@@ -1685,7 +1759,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 	e := newEnv(t)
 	e.applyErr[newBin] = errors.New("new failure")
 	require.Error(t, e.run(Options{}))
-	assert.Equal(t, []string{"apply:" + newBin, "disable:" + units.InventoryTimer + " " + units.UpdatesCheckTimer + " " + units.UpdatesAutoTimer + " " + units.AlertsRequestPath + " " + units.PoolRequestPath + " " + units.DomainRequestPath, "apply:" + oldBin},
+	assert.Equal(t, []string{"apply:" + newBin, "disable:" + units.InventoryTimer + " " + units.UpdatesCheckTimer + " " + units.UpdatesAutoTimer + " " + units.AlertsRequestPath + " " + units.PoolRequestPath + " " + units.DomainRequestPath + " " + firewall.SSHPathName + " " + firewall.SSHServiceName, "apply:" + oldBin},
 		only(e.calls, "apply:", "disable:"))
 
 	t.Run("old without upgrade apply", func(t *testing.T) {
@@ -1693,7 +1767,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 		e.noApply[oldBin] = true
 		e.applyErr[newBin] = errors.New("new failure")
 		require.Error(t, e.run(Options{Yes: true}))
-		assert.Contains(t, e.calls, "disable:"+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath)
+		assert.Contains(t, e.calls, "disable:"+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName)
 	})
 	t.Run("stop failure: reported, the rollback goes to the end", func(t *testing.T) {
 		e := newEnv(t)
@@ -1704,7 +1778,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 		assert.NotContains(t, err.Error(), "inconsistent")
 		assert.Contains(t, e.calls, "apply:"+oldBin)
 		assert.Equal(t, Phase(RolledBack), e.state().Phase)
-		assert.Contains(t, e.out.String(), "Warning: basalith-inventory.timer, basalith-updates-check.timer, basalith-updates-auto.timer, basalith-alerts-request.path, basalith-pool-request.path and basalith-domain-request.path could not be stopped; run sudo systemctl disable --now "+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+".")
+		assert.Contains(t, e.out.String(), "Warning: basalith-inventory.timer, basalith-updates-check.timer, basalith-updates-auto.timer, basalith-alerts-request.path, basalith-pool-request.path, basalith-domain-request.path, basalith-firewall-ssh.path and basalith-firewall-ssh.service could not be stopped; run sudo systemctl disable --now "+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName+".")
 	})
 	t.Run("no rollback: nothing is stopped", func(t *testing.T) {
 		e := newEnv(t)
@@ -2074,4 +2148,19 @@ func TestReport_OldCandidateHasNoPause(t *testing.T) {
 	var r Report
 	require.NoError(t, json.Unmarshal([]byte(`{"postgresRestarted":true,"poolerRecreated":false}`), &r))
 	assert.Equal(t, Report{PostgresRestarted: true}, r)
+}
+
+// "ssh-rules" (doctor, since the flexible firewall) names no item: an update
+// on a server where it already fails is let through by its exact message.
+// From a binary without the check, a failure after the update is a
+// regression: the reconcile has just reloaded the rules with every SSH port
+// sshd uses, so an SSH port still missing is real and the update rolls back.
+func TestKnownFailures_SSHRules(t *testing.T) {
+	failing := []hostcheck.Result{{ID: "ssh-rules", Title: "SSH in the firewall",
+		Detail: "sshd listens on 2222, which the firewall does not let in", Fix: "Run sudo basalith firewall refresh.",
+		Status: hostcheck.Failed, Blocking: true}}
+	assert.Empty(t, regressions(failing, []string{"ssh-rules|sshd listens on 2222, which the firewall does not let in"}), "already failing")
+	assert.Len(t, regressions(failing, nil), 1, "new after the update")
+	assert.Len(t, regressions(failing, []string{"firewall|SSH port 2222 is not accepted by the inet basalith table"}), 1,
+		"the old firewall message does not cover the new check")
 }

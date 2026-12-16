@@ -44,6 +44,17 @@ export function makeSnap(): InventoryResponse {
       { id: "server", title: "Server", rows: [{ label: "Public address", value: "db.exemple.fr", mono: true, secret: false }] },
       { id: "postgres", title: "Postgres", error: "postgres_unreachable", rows: [{ label: "Port", value: "5432", mono: true, secret: false }] },
     ],
+    ports: {
+      mode: "nftables", note: "",
+      open: [
+        { port: 22, proto: "tcp", program: "sshd", origin: "SSH", command: "" },
+        { port: 80, proto: "tcp", program: "", origin: "Basalith", command: "" },
+        { port: 443, proto: "tcp", program: "nginx", origin: "kept open", command: "sudo basalith firewall close 443/tcp" },
+        { port: 6432, proto: "tcp", program: "pgbouncer", origin: "Basalith", command: "" },
+      ],
+      docker: [{ port: 8080, proto: "tcp", program: "docker-proxy", origin: "published by Docker", command: "" }],
+      blocked: [{ port: 3000, proto: "tcp", program: "node", origin: "", command: "sudo basalith firewall open 3000/tcp" }],
+    },
   };
 }
 

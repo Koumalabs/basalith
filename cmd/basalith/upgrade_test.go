@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -123,4 +124,41 @@ func TestUpdatesNetwork(t *testing.T) {
 			t.Fatalf("%q: %v", conf, got)
 		}
 	}
+}
+
+// disableUnits leaves out the units that are not installed (the firewall's
+// SSH units with UFW or the firewall module off): systemctl disable fails on
+// a missing unit file, and the others would not be stopped.
+func TestDisableUnits_SkipsMissing(t *testing.T) {
+	root := t.TempDir()
+	f := system.Files{Root: root}
+	if err := os.MkdirAll(filepath.Join(root, units.UnitDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, units.UnitDir, units.InventoryTimer), []byte("[Timer]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	r := runnerFunc(func(c system.Cmd) { lines = append(lines, strings.Join(append([]string{c.Name}, c.Args...), " ")) })
+	if err := disableUnits(context.Background(), r, f, units.InventoryTimer, "basalith-firewall-ssh.path"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lines, []string{"systemctl disable --now " + units.InventoryTimer}) {
+		t.Fatalf("commands: %q", lines)
+	}
+
+	lines = nil
+	if err := disableUnits(context.Background(), r, f, "basalith-firewall-ssh.path"); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 0 {
+		t.Fatalf("nothing installed, nothing run: %q", lines)
+	}
+}
+
+type runnerFunc func(system.Cmd)
+
+func (f runnerFunc) Run(_ context.Context, c system.Cmd) (system.Result, error) {
+	f(c)
+	return system.Result{}, nil
 }

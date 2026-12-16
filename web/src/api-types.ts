@@ -454,13 +454,26 @@ export type InventoryService = {
   active: string; sub: string; since: string | null; restarts: number;
   lastRun: string | null; lastResult: string; nextRun: string | null; error?: string;
   // note "ufw": basalith-firewall.service absent because the firewall goes through UFW.
+  // note "nftables": basalith-firewall-nftables.service inactive because nftables.service is.
   note?: string;
 };
 export type InventoryRow = { label: string; value: string; mono: boolean; secret: boolean };
 export type InventoryGroup = { id: string; title: string; rows: InventoryRow[]; error?: string };
+// Ports page: the three lists the firewall sees, read only (the console
+// never opens nor closes a port). origin and command are already the texts
+// to show; command empty: nothing to do. mode "off": the firewall module is
+// disabled. noteCommand: the command the note ends on (absent from older
+// binaries, empty when there is none).
+export type PortEntry = { port: number; proto: "tcp" | "udp"; program: string; origin: string; command: string };
+export type InventoryPorts = {
+  mode: "nftables" | "ufw" | "off"; open: PortEntry[]; docker: PortEntry[]; blocked: PortEntry[]; note: string; noteCommand?: string;
+};
 export type InventoryResponse = {
   at: string; version: string; durationMs: number; ageSeconds: number;
   checks: InventoryCheck[]; modules: InventoryModule[]; services: InventoryService[]; config: InventoryGroup[];
+  // null: the ports could not be read; absent from an inventory taken by an
+  // older binary.
+  ports?: InventoryPorts | null;
 };
 // filtered: detail lines removed (Postgres and pooler).
 export type InventoryLog = {

@@ -125,6 +125,52 @@ The console shows this message (code `pooler_unavailable`, status 503).
 
 **What to do.** Try again once `install` is finished. If it lasts, `sudo basalith doctor` tells you why (`sudo docker ps`).
 
+### Other ports and SSH in the firewall
+
+`sudo basalith doctor` has an `Other ports` line and an `SSH in the firewall` line. `Other ports` never blocks an update; `SSH in the firewall` does.
+
+#### A port is blocked by the firewall
+
+```text
+doctor: Other ports · 8080/tcp (node): blocked by the firewall
+Action: To let it in from outside, run sudo basalith firewall open 8080/tcp.
+```
+
+**Why.** A program listens on this port, but Basalith's firewall (or UFW) does not let it in from the Internet. It may be what you want.
+
+**What to do.** If it must be reachable, run the command from the action. Otherwise nothing: the port stays closed. `sudo basalith firewall` lists every blocked port.
+
+#### A port is published by Docker
+
+```text
+doctor: Other ports · 5432/tcp (docker-proxy): published by Docker, reachable from outside, not filtered by Basalith
+Action: A port Docker publishes is reachable from outside: publish it on 127.0.0.1 if it must stay local.
+```
+
+**Why.** Docker opens its published ports itself, ahead of Basalith's table. Basalith does not filter them, and neither does UFW.
+
+**What to do.** Publish the container's port on `127.0.0.1` (`-p 127.0.0.1:5432:5432`) if it must stay local.
+
+#### With the firewall module off
+
+```text
+doctor: Other ports · 9000/tcp (node): not filtered by Basalith
+Action: Find the program with sudo ss -ltnup. If you do not need it reachable from the Internet, close its port in your firewall: the Basalith firewall module is off.
+```
+
+**Why.** The `firewall` module is off: Basalith filters nothing and tells you about listening ports it does not know. The program is yours: Basalith never asks you to stop it.
+
+#### SSH is not let in
+
+```text
+doctor: SSH in the firewall · sshd listens on 2222, which the firewall does not let in
+Action: Run sudo basalith firewall refresh.
+```
+
+**Why.** sshd listens on a port that Basalith's table does not open, for example after a change of the SSH port while the watch was not running. A new connection on that port would be refused.
+
+**What to do.** Run `sudo basalith firewall refresh`. It prints `SSH port 2222 added to the firewall.` An old SSH port that sshd no longer uses is not removed: close it with `sudo basalith firewall close <port>` once you are sure.
+
 ### Cache
 
 With the `cache` module on, `sudo basalith doctor` has a `Cache` line. It makes a TLS handshake with Valkey on the public address, like an app would, looks for a Valkey that listens without TLS, and asks Valkey through its admin socket whether it is safe (the `default` user off, `basalith-admin` present, memory limited). When everything is right, it reads for example `Valkey 9 on port 6380 · default user off, memory limited, no port in clear`.
@@ -249,13 +295,13 @@ Action: Run again with --cert (full certificate, chain included) and --key, for 
 #### A program is listening on 80: Let's Encrypt needs it
 
 ```text
-Message: … is listening on 80: Let's Encrypt needs it for the certificate module.
-Action: Stop that program or make it listen on another port, then run sudo basalith module enable certificate again.
+Message: … is listening on 80, wanted by Let's Encrypt (certificate module).
+Action: Let's Encrypt needs port 80 for the certificate: to keep your program on it, leave the certificate module off; Basalith goes on serving your own certificate (--cert, --key).
 ```
 
-**Why.** You ran `module enable certificate`, and a program, often an Nginx, holds port 80.
+**Why.** You ran `module enable certificate` on a server with a domain, and a program, often an Nginx, holds port 80. On a server without a domain, the module makes a self-signed certificate: port 80 is not used and this refusal never happens.
 
-**What to do.** Stop the program or move it to another port. If the module cannot be turned back on, keep the provided certificate.
+**What to do.** Nothing, if your program must keep port 80: the module stays off and Basalith goes on serving the certificate you provide. Basalith never asks you to stop your program.
 
 #### Let's Encrypt cannot reach this server on port 80 (module)
 
@@ -314,12 +360,12 @@ Action: First run sudo ufw allow 6432/tcp, then run sudo basalith upgrade again.
 
 ```text
 Message: … is listening on 6380: the cache needs this port.
-Action: Stop that program, or choose another BASALITH_CACHE_PORT in /etc/basalith/basalith.conf and apply it with sudo basalith install, then run sudo basalith module enable cache again.
+Action: To keep it, choose another port for the cache (BASALITH_CACHE_PORT in /etc/basalith/basalith.conf) and apply it with sudo basalith install, then run sudo basalith module enable cache again.
 ```
 
 **Why.** You ran `module enable cache`, and another program, often a Redis or a Valkey of your own, holds the cache port.
 
-**What to do.** Stop the program, or choose another port and apply it, then run the command again.
+**What to do.** Choose another port for the cache and apply it, then run the command again. Your program keeps its port.
 
 #### Disabling the cache must be confirmed
 
@@ -673,7 +719,7 @@ doctor: Console · requests folder refused: /run/basalith/domain is not a 1730 r
 
 **Why.** The folder the console drops its requests in does not have the expected type, owner or mode.
 
-**What to do.** Follow the action `doctor` gives: `ls -ld`, delete what is not a folder of root, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`.
+**What to do.** Follow the action `doctor` gives: `ls -ld`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/basalith-requests.conf`, which resets the owner and mode of a folder of root and creates a missing one. Only a link, a file or a folder of another account is moved aside first (`sudo mv -T <path> <path>.old`, never deleted for you): `doctor` names it.
 
 #### The domain request command
 
@@ -1031,6 +1077,17 @@ This server has no domain: Basalith <version> cannot run it. Add a domain first 
 **Why.** `upgrade` refuses, before any change, to install a version older than the first one that knows IP mode (`--file` with an old binary, or `--version`) on a server that runs without a domain. That version would ask Let's Encrypt for an IP address, or reject the configuration. A server with a domain is not affected, nor is the automatic return to the previous binary after a failed update. A version that cannot be read (development build) is not checked.
 
 **What to do.** Add a domain first (console, Server > Domain, or `sudo basalith domain set db.example.com`), then run the update again.
+
+#### Postgres runs with another user ID
+
+```text
+This server's Postgres runs with a user id other than 999, which versions before 0.3.0 cannot start. Stay on this version.
+Nothing was changed.
+```
+
+**Why.** You asked `upgrade` to go back to a version before 0.3.0, and the `basalith-postgres` account on this server does not have ID 999 (another account held it at installation). That version would start Postgres as 999, which does not own the data.
+
+**What to do.** Stay on this version. A server installed by 0.2.0 or earlier has ID 999 and can go back.
 
 #### Basalith does not know the modules
 

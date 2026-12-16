@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -145,6 +144,9 @@ func newFixture(t *testing.T) *fixture {
 	fake.On("getent passwd 999", out("basalith-postgres:x:999:985::/nonexistent:/usr/sbin/nologin\n"), nil)
 	fake.On("id -u basalith", out("998\n"), nil)
 	fake.On("id -u basalith-pgbouncer", out("997\n"), nil)
+	// basalith-postgres on uid 999 (free at install time): no --user.
+	fake.On("id -u basalith-postgres", out("999\n"), nil)
+	fake.On("id -g basalith-postgres", out("985\n"), nil)
 	fake.On("getent group basalith", out("basalith:x:998:\n"), nil)
 	fake.On("getent group basalith-pgbouncer", out("basalith-pgbouncer:x:997:\n"), nil)
 	fake.On("systemd-tmpfiles", out(""), nil)
@@ -162,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	fake.On("docker inspect -f {{range .Config.Env}}{{println .}}{{end}} basalith-postgres", out("PGPORT=5432\n"), nil)
 	fake.On("docker exec basalith-postgres pg_isready", out("accepting connections\n"), nil)
 	// Step 6.
-	fake.On("dpkg-query -W -f ${Status}\n", out(strings.Repeat("install ok installed\n", 3)), nil)
+	fake.On(guardDpkg, out("fail2ban ii \npython3-systemd ii \nnftables ii \n"), nil)
 	fake.On("systemctl is-active fail2ban", out("active\n"), nil)
 	fake.On("fail2ban-client", out(""), nil)
 
@@ -184,6 +186,8 @@ func newFixture(t *testing.T) *fixture {
 			Resources: func() (int, uint64, uint64, string, error) {
 				return 4, testRAM, 76 << 30, "amd64", nil
 			},
+			// A dedicated machine: almost all its memory is free.
+			MemAvailable: func() (uint64, error) { return testRAM - 200<<20, nil },
 		},
 		Version: "1.0.0-test",
 		Events:  fx.events,

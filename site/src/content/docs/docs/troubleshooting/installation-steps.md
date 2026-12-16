@@ -233,13 +233,37 @@ Action: Install Docker by hand (https://docs.docker.com/engine/install/), then r
 ### Docker too old
 
 ```text
-Message: …, but Basalith needs Docker …
-Action: Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then run sudo basalith install again.
+Message: Docker … is installed; Basalith needs version 24 or later.
+Action: Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then run sudo basalith install again.
 ```
 
-**Why.** The Docker on the server is older than the version Basalith needs.
+**Why.** The Docker on the server is older than the version Basalith needs. Basalith never removes a Docker that is already there.
 
-**What to do.** Remove it with the command in the action; the installer then installs a recent one.
+**What to do.** Install a recent Docker by following Docker's documentation, then run the installation again.
+
+### Docker from your distribution is not running
+
+```text
+Message: Docker from your distribution is installed but not running.
+Action: Start it (sudo systemctl start docker) or fix it, then run sudo basalith install again.
+```
+
+**Why.** The `docker` command is there and the `docker.io`, `containerd` or `runc` package of your distribution is installed, but the service does not answer. Basalith does not install Docker's own packages next to it and does not remove yours.
+
+**What to do.** Start Docker or fix it, then run the installation again.
+
+### containerd or runc from your distribution, without Docker
+
+```text
+Message: The packages containerd and runc from your distribution are installed, without Docker: Basalith does not install Docker over them, Docker's packages would replace them.
+Action: Install Docker 24 or later yourself, then run sudo basalith install again.
+```
+
+The message names the packages it found (`containerd`, `runc`, or both).
+
+**Why.** There is no `docker` command, but the distribution's `containerd` or `runc` is installed, often for another container tool. Docker's packages (`containerd.io`) would replace it, so Basalith installs nothing and removes nothing.
+
+**What to do.** Install Docker 24 or later in a way that suits the tools that use these packages, then run the installation again.
 
 ### Docker installed but silent
 
@@ -281,6 +305,28 @@ Action: Check that download.docker.com answers (curl -I https://download.docker.
 
 **What to do.** Follow the action: read the log, run `sudo apt-get update`, or test access to `download.docker.com`.
 
+### apt fails after Docker's source was added
+
+```text
+Message: apt-get update failed with the Docker source Basalith added: Basalith removed it, apt is as before.
+Action: Look at the log (/var/log/basalith/install.log) to see the error, then run sudo basalith install again.
+```
+
+**Why.** Basalith wrote Docker's apt source and `apt-get update` then failed because of it. Basalith removed the source and the key it had written, so apt works as before. If an `apt-get update` already failed before, because of another repository, Basalith goes on and says so in the log.
+
+**What to do.** Read the log, fix the error, then run the installation again. If Basalith could not remove a file it wrote, the message names it: remove it by hand.
+
+### apt fails with a Docker source that was already there
+
+```text
+Message: apt-get update fails, with the Docker source already in <file>.
+Action: Run sudo apt-get update to see the error and fix it, then run sudo basalith install again.
+```
+
+**Why.** The server already has a Docker source (`download.docker.com`, for example in `/etc/apt/sources.list.d/docker.list`). Basalith uses it, writes no second one, and does not change it.
+
+**What to do.** Run `sudo apt-get update`, fix the error, then run the installation again.
+
 ### The Docker repository key does not match
 
 ```text
@@ -319,6 +365,38 @@ UFW is active: your other ports stay managed by your UFW rules.
 **Why.** An information line, not an error. With UFW, Basalith adds only its own openings and closes nothing else: no question about listening ports, and nothing is added on its own.
 
 **What to do.** Nothing.
+
+### These ports stay open
+
+```text
+These ports stay open: 443/tcp (nginx), 5000/tcp (app), 51820/udp
+Type the ports to close (for example 8080/tcp 51820/udp), or press Enter to keep them all:
+```
+
+**Why.** An information line and a question, not an error. When Basalith's firewall starts filtering for the first time, every port already listening on a non-loopback address (TCP and UDP) stays open, so your services keep working. In the interface it is a checklist; with `--yes` all are kept. An update never adds a port.
+
+**What to do.** Press Enter to keep them all, or type the ports to close. You can change it later with `sudo basalith firewall close <port>/<tcp|udp>`.
+
+### Cannot list the ports to keep open
+
+```text
+Cannot list the ports to keep open: …
+Action: Check that ss (iproute2) and nft work (sudo ss -ltnup, sudo nft list tables), then run again.
+```
+
+**Why.** Basalith could not read the listening ports or the firewall state. Nothing was changed.
+
+**What to do.** Run the two commands from the action to see the error, then run the installation again.
+
+### A port is reserved
+
+```text
+node is listening on 7400: this port will be closed (port reserved for the Basalith console).
+```
+
+**Why.** An information line. A program listens on the Postgres port or the console port, which Basalith never opens to the Internet. The firewall closes it.
+
+**What to do.** Move that program to another port if it must be reachable.
 
 ### Port published by a Docker container
 
@@ -589,7 +667,7 @@ Action: Run "sudo docker logs …", then look at "sudo ls …" to see the cause.
 
 ```text
 Message: The container did not start: the disk is full
-Action: Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M
+Action: Free at least 5 GB, for example: sudo journalctl --vacuum-size=200M for the whole system journal.
 ```
 
 **Why.** Postgres needs free space to start.
@@ -614,7 +692,7 @@ Action: Run "sudo docker logs …" to see the cause.
 ```text
 Message: The container did not start: the disk is full.
 Message: PgBouncer could not be configured: the disk is full.
-Action: Free some space, for example: sudo journalctl --vacuum-size=200M
+Action: Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.
 ```
 
 **Why.** No space left on the disk.
@@ -625,12 +703,12 @@ Action: Free some space, for example: sudo journalctl --vacuum-size=200M
 
 ```text
 Message: Port … is already used by another program.
-Action: Run "sudo ss -ltnp | grep :…
+Action: Run "sudo ss -ltnp | grep :…" to find it. To keep it, choose another port for the pooler (BASALITH_POOLER_PORT in /etc/basalith/basalith.conf), then run sudo basalith install again.
 ```
 
 **Why.** Another program took the pooler port.
 
-**What to do.** Find it with `sudo ss -ltnp`, then stop it or choose another pooler port (`--pooler-port`).
+**What to do.** Find it with `sudo ss -ltnp`, then choose another pooler port (`BASALITH_POOLER_PORT`, or `--pooler-port`). Basalith never asks you to stop the program.
 
 ### PgBouncer could not read the TLS certificate or its key
 
@@ -824,12 +902,12 @@ Action: Run "id basalith-valkey" and "getent group basalith basalith-pgbouncer" 
 
 ```text
 Message: /var/lib/basalith/valkey-acl/users.acl is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.
-Action: Look at what put it there (ls -l /var/lib/basalith/valkey-acl/users.acl), remove it (sudo rm /var/lib/basalith/valkey-acl/users.acl), then run sudo basalith install again, which recreates it.
+Action: Look at what put it there (ls -l /var/lib/basalith/valkey-acl/users.acl), move it aside (sudo mv -T /var/lib/basalith/valkey-acl/users.acl /var/lib/basalith/valkey-acl/users.acl.old), then run sudo basalith install again, which recreates it.
 ```
 
 **Why.** The file that holds the cache users (password hashes only) was replaced by a link or a special file. Basalith never follows it.
 
-**What to do.** Follow the action. Removing the file loses the cache accesses: the **Cache** page can create them again, with new passwords.
+**What to do.** Follow the action. Moving the file aside loses the cache accesses: the **Cache** page can create them again, with new passwords.
 
 ### Valkey does not start
 
@@ -846,8 +924,8 @@ Action: …, or Run "sudo docker logs basalith-valkey" to see the cause.
 
 **What to do.**
 
-- **Disk full**: free some space, for example `sudo journalctl --vacuum-size=200M`.
-- **Port used**: `sudo ss -ltnp | grep :6380` finds the program. Stop it, or choose another `BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`.
+- **Disk full**: free some space, for example `sudo journalctl --vacuum-size=200M` for the whole system journal.
+- **Port used**: `sudo ss -ltnp | grep :6380` finds the program. To keep it, choose another port for the cache (`BASALITH_CACHE_PORT` in `/etc/basalith/basalith.conf`), then run the installation again.
 - **Certificate**: check that `/etc/basalith/tls/fullchain.pem` and `privkey.pem` exist and that the `basalith-pgbouncer` group can read them.
 - **Permission**: check the permissions of `/etc/basalith/valkey`, `/var/lib/basalith/valkey-acl` (0700, owner `basalith-valkey`) and `/run/basalith/valkey`.
 - **Other**: read `sudo docker logs basalith-valkey`, then run the installation again.
@@ -880,7 +958,7 @@ Action: Check /etc/basalith/valkey/valkey.conf and /var/lib/basalith/valkey-acl/
 
 ```text
 Message: Valkey could not be configured: the disk is full.
-Action: Free some space, for example: sudo journalctl --vacuum-size=200M
+Action: Free some space, for example: sudo journalctl --vacuum-size=200M for the whole system journal.
 ```
 
 **Why.** The configuration or the ACL file could not be written.

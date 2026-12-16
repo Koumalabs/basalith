@@ -166,7 +166,8 @@ func TestPlanModule_EnableCertificate_Port80Busy(t *testing.T) {
 	_, err := fx.inst.PlanModule(context.Background(), modules.Certificate, true, ModuleOptions{})
 	var se *StepError
 	require.ErrorAs(t, err, &se)
-	assert.Contains(t, se.Cause, "nginx is listening on 80")
+	assert.Equal(t, "nginx is listening on 80, wanted by Let's Encrypt (certificate module).", se.Cause)
+	assert.NotContains(t, strings.ToLower(se.Fix), "stop")
 	assert.Equal(t, reachable, fx.reachable, "PlanModule does not call Let's Encrypt")
 }
 
@@ -282,24 +283,6 @@ func TestApplyModule_DisableFirewall_RemovesOnlyOurs(t *testing.T) {
 	assert.Equal(t, "off", fx.conf()["BASALITH_MODULE_FIREWALL"])
 }
 
-func TestApplyModule_EnableFirewall_AddsAnsweredPorts(t *testing.T) {
-	fx := newFixture(t)
-	fx.installed(modules.Firewall)
-	fx.fake.On("ss -ltnpH", out(`LISTEN 0 511 0.0.0.0:443 0.0.0.0:* users:(("caddy",pid=1234,fd=6))`+"\n"), nil)
-
-	p, err := fx.inst.PlanModule(context.Background(), modules.Firewall, true, ModuleOptions{})
-	require.NoError(t, err)
-	require.Len(t, p.Exposed, 1)
-	assert.Equal(t, 443, p.Exposed[0].Port)
-	p.AddPorts = []int{443}
-	_, err = fx.inst.ApplyModule(context.Background(), p)
-	require.NoError(t, err)
-	conf := fx.conf()
-	assert.Equal(t, "443", conf["BASALITH_FIREWALL_EXTRA_PORTS"])
-	assert.Equal(t, "on", conf["BASALITH_MODULE_FIREWALL"])
-	assert.Contains(t, fx.read(firewall.NftPath), "443")
-}
-
 func TestPlanModule_EnableFirewall_SSHNotFound(t *testing.T) {
 	fx := newFixture(t)
 	fx.installed(modules.Firewall)
@@ -313,12 +296,13 @@ func TestPlanModule_EnableFirewall_SSHNotFound(t *testing.T) {
 func TestPlanModule_EnableFirewall_Reserved(t *testing.T) {
 	fx := newFixture(t)
 	fx.installed(modules.Firewall)
-	fx.fake.On("ss -ltnpH", out(`LISTEN 0 511 0.0.0.0:5432 0.0.0.0:* users:(("postgres",pid=1234,fd=6))`+"\n"), nil)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(`tcp LISTEN 0 511 0.0.0.0:5432 0.0.0.0:* users:(("postgres",pid=1234,fd=6))`+"\n"), nil)
 	p, err := fx.inst.PlanModule(context.Background(), modules.Firewall, true, ModuleOptions{})
 	require.NoError(t, err)
 	require.Len(t, p.Reserved, 1)
 	assert.Equal(t, 5432, p.Reserved[0].Port)
-	assert.Empty(t, p.Exposed)
+	assert.Empty(t, p.Keep)
 }
 
 func TestApplyModule_DisableBackupsKeepsBackups(t *testing.T) {
@@ -588,17 +572,15 @@ func TestApplyModule_EnableFirewall_UFWAddsNoListeningPort(t *testing.T) {
 	fx := newFixture(t)
 	fx.installed(modules.Firewall)
 	fx.ufwActive("22/tcp                     ALLOW IN    Anywhere")
-	fx.fake.On("ss -ltnpH", out(`LISTEN 0 511 0.0.0.0:6379 0.0.0.0:* users:(("redis-server",pid=1234,fd=6))`+"\n"), nil)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(`tcp LISTEN 0 511 0.0.0.0:6379 0.0.0.0:* users:(("redis-server",pid=1234,fd=6))`+"\n"), nil)
 	n := len(fx.fake.Lines())
 
 	p, err := fx.inst.PlanModule(context.Background(), modules.Firewall, true, ModuleOptions{})
 	require.NoError(t, err)
-	assert.Empty(t, p.Exposed)
+	assert.Empty(t, p.Keep)
 	assert.Empty(t, p.Reserved)
 	assert.Contains(t, p.Actions, UFWNotice)
-	for _, e := range p.Exposed { // what --yes does
-		p.AddPorts = append(p.AddPorts, e.Port)
-	}
 	_, err = fx.inst.ApplyModule(context.Background(), p)
 	require.NoError(t, err)
 	for _, l := range fx.since(n) {
@@ -998,12 +980,12 @@ func TestPlanModule_EnableFirewall_CachePortNotOffered(t *testing.T) {
 	_, err := fx.inst.Run(context.Background(), in)
 	require.NoError(t, err)
 	fx.asInstalled()
-	fx.fake.On("ss -ltnpH", out(`LISTEN 0 511 0.0.0.0:6380 0.0.0.0:* users:(("valkey-server",pid=1234,fd=6))`+"\n"+
-		`LISTEN 0 511 0.0.0.0:443 0.0.0.0:* users:(("caddy",pid=1235,fd=6))`+"\n"), nil)
+	fx.tableAbsent()
+	fx.fake.On("ss -ltnupH", out(`tcp LISTEN 0 511 0.0.0.0:6380 0.0.0.0:* users:(("valkey-server",pid=1234,fd=6))`+"\n"+
+		`tcp LISTEN 0 511 0.0.0.0:443 0.0.0.0:* users:(("caddy",pid=1235,fd=6))`+"\n"), nil)
 	p, err := fx.inst.PlanModule(context.Background(), modules.Firewall, true, ModuleOptions{})
 	require.NoError(t, err)
-	require.Len(t, p.Exposed, 1)
-	assert.Equal(t, 443, p.Exposed[0].Port)
+	assert.Equal(t, []Keep{tcpKeep(443, "caddy")}, p.Keep)
 }
 
 // The console and the collector read the cache module at their start: both

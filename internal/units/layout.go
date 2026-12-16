@@ -14,6 +14,9 @@ const (
 	userValkey    = "basalith-valkey"
 )
 
+// PoolerLogOwner: the account that writes PoolerLogPath.
+const PoolerLogOwner = userLogs
+
 // CacheLockPath: the lock (flock) of the operations that change a cache
 // access. The console (basalith) and the root command line both open it,
 // hence basalith:basalith 0660. It holds nothing.

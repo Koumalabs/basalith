@@ -145,8 +145,10 @@ func (h Host) Docker(ctx context.Context) Result {
 	}
 	major, perr := strconv.Atoi(strings.SplitN(version, ".", 2)[0])
 	if perr == nil && major < 24 {
-		return fail(id, title, fmt.Sprintf("Docker %s is too old (24 minimum)", version),
-			"Remove the old Docker (sudo apt-get remove docker.io docker-doc docker-compose podman-docker containerd runc), then press Enter.")
+		// Never "apt-get remove": that Docker is not Basalith's, other
+		// containers may depend on it.
+		return fail(id, title, fmt.Sprintf("Docker %s is installed; Basalith needs version 24 or later", version),
+			"Install Docker 24 or later from Docker's repository (https://docs.docker.com/engine/install/), then press Enter.")
 	}
 	return ok(id, title, fmt.Sprintf("Docker %s is installed", version))
 }

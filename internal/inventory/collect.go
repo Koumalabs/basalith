@@ -10,6 +10,7 @@ import (
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/ports"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/units"
 )
@@ -39,6 +40,7 @@ func Collect(ctx context.Context, d Deps) Snapshot {
 	s.Modules = moduleList(d)
 	s.Services = collectServices(ctx, d, m, s.Logs)
 	s.Config = configGroups(ctx, d, results, m)
+	s.Ports = portLists(ctx, d, m)
 	s.DurationMs = now().Sub(start).Milliseconds()
 	return s
 }
@@ -106,6 +108,30 @@ func moduleList(d Deps) []Module {
 		out = append(out, md)
 	}
 	return out
+}
+
+// portLists reads the port lists after Health: the production Deps.Ports
+// returns the reading doctor's "ports" check has just made. The error text
+// is never kept (it may quote a command's output).
+func portLists(ctx context.Context, d Deps, m *system.Masker) *Ports {
+	if d.Ports == nil {
+		return nil
+	}
+	v, err := d.Ports(ctx)
+	if err != nil {
+		return nil
+	}
+	conv := func(es []ports.Entry) []Port {
+		out := make([]Port, 0, len(es))
+		for _, e := range es {
+			out = append(out, Port{
+				Port: e.Port, Proto: e.Proto, Program: truncate(m.Mask(e.Program)),
+				Origin: string(e.Origin), Command: e.Command,
+			})
+		}
+		return out
+	}
+	return &Ports{Mode: v.Mode, Open: conv(v.Open), Docker: conv(v.Docker), Blocked: conv(v.Blocked), Note: v.Note, NoteCommand: v.NoteCommand}
 }
 
 func nonNil[T any](s []T) []T {

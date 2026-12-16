@@ -293,22 +293,21 @@ func TestPut_DefaultDigestPinned(t *testing.T) {
 	vals := map[string]string{}
 	s.Put(vals)
 	assert.Equal(t, map[string]string{
-		"BASALITH_ACME_EMAIL":           "toi@exemple.com",
-		"BASALITH_ADMIN_EMAIL":          "toi@exemple.com",
-		"BASALITH_CONSOLE_PORT":         "7400",
-		"BASALITH_CONSOLE_TAILSCALE":    "off",
-		"BASALITH_FIREWALL_EXTRA_PORTS": "",
-		"BASALITH_MODULE_ALERTS":        "off",
-		"BASALITH_MODULE_CERTIFICATE":   "on",
-		"BASALITH_MODULE_CONSOLE":       "on",
-		"BASALITH_MODULE_FIREWALL":      "on",
-		"BASALITH_MODULE_PROTECTION":    "on",
-		"BASALITH_MODULE_BACKUPS":       "on",
-		"BASALITH_POOLER_PORT":          "6432",
-		"BASALITH_POSTGRES_PORT":        "5432",
-		"BASALITH_PUBLIC_HOST":          "db.exemple.com",
-		"BASALITH_TLS_CERT_FILE":        "",
-		"BASALITH_TLS_KEY_FILE":         "",
+		"BASALITH_ACME_EMAIL":         "toi@exemple.com",
+		"BASALITH_ADMIN_EMAIL":        "toi@exemple.com",
+		"BASALITH_CONSOLE_PORT":       "7400",
+		"BASALITH_CONSOLE_TAILSCALE":  "off",
+		"BASALITH_MODULE_ALERTS":      "off",
+		"BASALITH_MODULE_CERTIFICATE": "on",
+		"BASALITH_MODULE_CONSOLE":     "on",
+		"BASALITH_MODULE_FIREWALL":    "on",
+		"BASALITH_MODULE_PROTECTION":  "on",
+		"BASALITH_MODULE_BACKUPS":     "on",
+		"BASALITH_POOLER_PORT":        "6432",
+		"BASALITH_POSTGRES_PORT":      "5432",
+		"BASALITH_PUBLIC_HOST":        "db.exemple.com",
+		"BASALITH_TLS_CERT_FILE":      "",
+		"BASALITH_TLS_KEY_FILE":       "",
 	}, vals)
 	assert.Equal(t, "aef2b1b2c3741eac837b6f77aa3d083cb25eddd48d4a058b96968d694be07abb", s.Digest())
 }
@@ -556,4 +555,49 @@ func TestSettings_UpdatesReboot(t *testing.T) {
 	vals = map[string]string{KeyUpdatesReboot: "on"}
 	DefaultSettings().Put(vals)
 	assert.NotContains(t, vals, "BASALITH_UPDATES_REBOOT")
+}
+
+func TestParseSettings_ExtraPortsUDP(t *testing.T) {
+	s, err := ParseSettings(map[string]string{KeyExtraPorts: "443,51820/udp,8080/tcp"})
+	require.NoError(t, err)
+	assert.Equal(t, []int{443, 8080}, s.ExtraPorts)
+	assert.Equal(t, []int{51820}, s.ExtraUDPPorts)
+	vals := map[string]string{}
+	s.Put(vals)
+	assert.Equal(t, "443,8080,51820/udp", vals[KeyExtraPorts])
+
+	// UDP only, unsorted, duplicated.
+	s, err = ParseSettings(map[string]string{KeyExtraPorts: "53/udp, 51820/udp,53/udp"})
+	require.NoError(t, err)
+	assert.Nil(t, s.ExtraPorts)
+	assert.Equal(t, []int{53, 51820}, s.ExtraUDPPorts)
+	vals = map[string]string{}
+	s.Put(vals)
+	assert.Equal(t, "53/udp,51820/udp", vals[KeyExtraPorts])
+
+	// Basalith listens only in TCP: no UDP port is reserved.
+	s, err = ParseSettings(map[string]string{KeyExtraPorts: "5432/udp,7400/udp,6380/udp,6432/udp"})
+	require.NoError(t, err)
+	assert.Equal(t, []int{5432, 6380, 6432, 7400}, s.ExtraUDPPorts)
+
+	_, err = ParseSettings(map[string]string{KeyExtraPorts: "5432"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "contains 5432, the Postgres port")
+
+	for _, v := range []string{"1/xyz", "0/udp", "65536/udp", "443/", "/udp", "x-secret/udp"} {
+		_, err = ParseSettings(map[string]string{KeyExtraPorts: v})
+		require.Error(t, err, v)
+		assert.Contains(t, err.Error(), KeyExtraPorts, v)
+		assert.NotContains(t, err.Error(), "secret", v)
+	}
+}
+
+func TestPut_ExtraPortsAbsentWhenEmpty(t *testing.T) {
+	vals := map[string]string{KeyExtraPorts: "8080"}
+	DefaultSettings().Put(vals)
+	assert.NotContains(t, vals, KeyExtraPorts)
+
+	s := DefaultSettings()
+	s.ExtraUDPPorts = []int{0}
+	assert.Error(t, s.Validate())
 }

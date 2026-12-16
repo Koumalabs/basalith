@@ -51,10 +51,15 @@ The **Server** group has one page per topic:
 | **Server health** (`/server`) | the state of the server |
 | **Modules** | which modules are on or off ([Alongside other services](/docs/guides/alongside-other-services/)) |
 | **Services** | the services Basalith runs |
+| **Ports** (`/server/ports`) | the ports open to the outside, those published by Docker and those that listen but are blocked, with the command to copy ([Alongside other services](/docs/guides/alongside-other-services/#see-open-and-close-ports)) |
 | **Updates** | Basalith versions and security updates ([Updates](/docs/guides/updates/)) |
 | **Alerts** | Telegram and Discord alerts ([Alerts](/docs/guides/alerts/)) |
 | **Configuration** (`/server/configuration`) | the server configuration |
 | **Domain** | the domain and the certificate ([Add a domain](/docs/guides/add-a-domain/)) |
+
+### The Ports page
+
+**Ports** lists three groups: **Open to the outside**, **Published by Docker** and **Listening, blocked by the firewall**. Each port shows its program and who opened it. Under a blocked port, the command to open it (for example `sudo basalith firewall open 8080/tcp`) comes with a copy button. The page is read only: **the console never opens or closes a port**. Run the command on the server.
 
 ### Inside a database
 
