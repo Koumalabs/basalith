@@ -190,7 +190,7 @@ function FrameBody() {
   const title = pageTitle(pathname, name);
   // The notices (updates, disabled backups): in the bell, and the due
   // security notice in one line under the header. No banner in the page anymore.
-  const { notices, dismissInfo } = useNotices(server?.backupsEnabled === false);
+  const { notices, dismissInfo } = useNotices(server?.backupsEnabled === false, server?.diskPercent ?? null);
   // The explorer follows the board ("Shell"): its secondary panel touches the sidebar, no margin.
   // The schema map and the SQL editor too: they fill the whole surface.
   const inTables = useMatch("/projects/:name/tables/*") !== null;

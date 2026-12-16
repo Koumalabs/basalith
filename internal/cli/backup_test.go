@@ -143,15 +143,23 @@ func TestBackupCommand_NeedsRoot(t *testing.T) {
 	assert.Empty(t, e.fake.Calls())
 }
 
-func TestBackupCommand_PrunesAfterDump(t *testing.T) {
+// Pruning runs before the dump: of two expired backups the older goes, the
+// newest stays (it was the most recent when pruning ran).
+func TestBackupCommand_PrunesBeforeDump(t *testing.T) {
 	e := newBackupEnv(t)
 	e.fake.On(pgd, system.Result{Stdout: []byte("PGDMP-ok")}, nil)
-	old := filepath.Join(e.dir, "blog", "blog-20260901T000000Z.dump")
-	require.NoError(t, os.MkdirAll(filepath.Dir(old), 0o770))
-	require.NoError(t, os.WriteFile(old, []byte("x"), 0o640))
+	seed := func(name string) string {
+		p := filepath.Join(e.dir, "blog", name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o770))
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o640))
+		return p
+	}
+	older := seed("blog-20260801T000000Z.dump")
+	newest := seed("blog-20260901T000000Z.dump")
 	_, errs, code := e.exec(t, &fakeService{infos: []engine.ProjectInfo{{Name: "blog"}}}, true, "backup", "run")
 	assert.Equal(t, 0, code, errs)
-	assert.NoFileExists(t, old)
+	assert.NoFileExists(t, older)
+	assert.FileExists(t, newest)
 }
 
 func TestBackupListCommand(t *testing.T) {

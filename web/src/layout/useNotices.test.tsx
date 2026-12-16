@@ -17,8 +17,8 @@ const updates = {
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 
-function Probe({ off = false }: { off?: boolean }) {
-  const { notices, dismissInfo } = useNotices(off);
+function Probe({ off = false, disk = null }: { off?: boolean; disk?: number | null }) {
+  const { notices, dismissInfo } = useNotices(off, disk);
   return (
     <>
       <p data-testid="kinds">{notices.map((n) => n.kind).join(",")}</p>
@@ -42,6 +42,17 @@ describe("useNotices", () => {
     render(<Probe off />);
     await settle();
     expect(kinds()).toBe("security,backups,installed");
+  });
+
+  it("adds the disk notice, first, and none when the disk is unknown", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(updates)));
+    const { unmount } = render(<Probe disk={92} />);
+    await settle();
+    expect(kinds()).toBe("disk,security,installed");
+    unmount();
+    render(<Probe disk={null} />);
+    await settle();
+    expect(kinds()).toBe("security,installed");
   });
 
   it("dismissing the installed notice removes it at once", async () => {

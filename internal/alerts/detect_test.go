@@ -156,7 +156,7 @@ func TestDetect_BackupsSkippedWhenDisabled(t *testing.T) {
 
 func TestDetect_Disk90(t *testing.T) {
 	d := baseDeps(t0)
-	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 11)
+	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 21)
 	assert.NotContains(t, keys(Detect(context.Background(), d)), "disk")
 
 	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 9)
@@ -165,6 +165,18 @@ func TestDetect_Disk90(t *testing.T) {
 	assert.Equal(t, "9% free on /var/lib (more than 10% needed)", p.Detail)
 	assert.Contains(t, p.Fix, "sudo journalctl --vacuum-size=200M")
 	assert.Equal(t, RemindEvery, p.Repeat)
+	assert.Equal(t, StageDiskFull, p.Stage)
+}
+
+// 80 % used: one alert, never reminded.
+func TestDetect_Disk80(t *testing.T) {
+	d := baseDeps(t0)
+	d.Health = realHealth(t, modules.Defaults(), t0, time.Hour, 15)
+	p := find(t, Detect(context.Background(), d), "disk")
+	assert.Equal(t, Problem{Key: "disk", Title: "Disk", Detail: "15% free on /var/lib: the disk is filling up",
+		Fix: p.Fix, Stage: StageDiskFilling}, p)
+	assert.Contains(t, p.Fix, "sudo journalctl --vacuum-size=200M")
+	assert.Zero(t, p.Repeat)
 }
 
 func memPoints(now time.Time, vals ...float64) []store.MemPoint {
@@ -434,7 +446,8 @@ func TestDetect_Updates(t *testing.T) {
 	now := t0
 	ago := func(h int) time.Time { return now.Add(-time.Duration(h) * time.Hour) }
 	moduleOff := func(d *DetectDeps) { d.Modules[modules.Updates] = false }
-	moduleOn := func(d *DetectDeps) { d.Modules[modules.Updates] = true }
+	moduleOn := func(d *DetectDeps) { d.Modules[modules.Updates] = true; d.AutoReboot = true }
+	moduleOnRebootOff := func(d *DetectDeps) { d.Modules[modules.Updates] = true }
 
 	cases := []struct {
 		name  string
@@ -478,6 +491,12 @@ func TestDetect_Updates(t *testing.T) {
 		{"restart for 30 h, module on, nothing refused", updatesState(now, func(s *updates.State) {
 			s.Reboot = updates.RebootCheck{Required: true, Since: ago(30), Packages: []string{"libc6"}}
 		}), nil, moduleOn, nil},
+		{"restart for 30 h, automatic restart off", updatesState(now, func(s *updates.State) {
+			s.Reboot = updates.RebootCheck{Required: true, Since: ago(30), Packages: []string{"libc6"}}
+		}), nil, moduleOnRebootOff, []string{"updates:reboot"}},
+		{"restart for 10 h, automatic restart off", updatesState(now, func(s *updates.State) {
+			s.Reboot = updates.RebootCheck{Required: true, Since: ago(10), Packages: []string{"libc6"}}
+		}), nil, moduleOnRebootOff, nil},
 		{"restart for 30 h, module off", updatesState(now, func(s *updates.State) {
 			s.Reboot = updates.RebootCheck{Required: true, Since: ago(30), Packages: []string{"libc6"}}
 		}), nil, moduleOff, []string{"updates:reboot"}},
@@ -540,6 +559,23 @@ func TestDetect_Updates(t *testing.T) {
 			assert.ElementsMatch(t, append([]string{}, c.want...), got)
 		})
 	}
+}
+
+// Automatic restart off: the detail says why the server waits; the
+// title and the fix do not change.
+func TestDetect_UpdatesRebootDetail(t *testing.T) {
+	now := t0
+	s := updatesState(now, func(s *updates.State) {
+		s.Reboot = updates.RebootCheck{Required: true, Since: now.Add(-30 * time.Hour), Packages: []string{"libc6"}}
+	})
+	off := find(t, updatesDetect(t, now, s, nil, func(d *DetectDeps) { d.Modules[modules.Updates] = true }), "updates:reboot")
+	assert.Equal(t, "Restart pending", off.Title)
+	assert.Equal(t, "restart pending since "+install.FormatDate(s.Reboot.Since)+", requested by libc6; automatic restart is off", off.Detail)
+	assert.Equal(t, "Restart the server when you can (sudo reboot).", off.Fix)
+
+	refused := []updates.Attempt{{At: now.Add(-20 * time.Hour), Result: updates.ResultBlocked, Packages: []string{"libc6"}, Reason: "the restart did not help: libc6"}}
+	on := find(t, updatesDetect(t, now, s, refused, func(d *DetectDeps) { d.Modules[modules.Updates] = true; d.AutoReboot = true }), "updates:reboot")
+	assert.NotContains(t, on.Detail, "automatic restart is off")
 }
 
 func TestDetect_UpdatesTexts(t *testing.T) {

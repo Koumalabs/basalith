@@ -34,7 +34,7 @@ func TestStatus_UpdatesLine(t *testing.T) {
 	}{
 		"up to date": {ok(), "  ✓ Updates                    up to date (checked 3 h ago)\n", false},
 		"security":   {security, "  ⚠ Updates                    security: v1.4.2 available\n", true},
-		"reboot":     {reboot, "  ⚠ Updates                    reboot pending since Jan 9\n", true},
+		"reboot":     {reboot, "  ⚠ Updates                    restart pending since Jan 9\n", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := append(greenResults(), install.UpdatesResult(c.s, install.UpdatesAuto{}, healthNow))
@@ -50,7 +50,7 @@ func TestStatus_UpdatesLine(t *testing.T) {
 	}
 }
 
-// The Nov 14 of the specification: "⚠ reboot pending since Nov 14".
+// The Nov 14 of the specification: "⚠ restart pending since Nov 14".
 func TestStatus_UpdatesLineRebootDate(t *testing.T) {
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 	s := updates.State{
@@ -60,7 +60,7 @@ func TestStatus_UpdatesLineRebootDate(t *testing.T) {
 		Ubuntu:    updates.UbuntuCheck{Status: updates.StatusOK, Unattended: true},
 		Reboot:    updates.RebootCheck{Required: true, Since: time.Date(2026, 11, 14, 6, 0, 0, 0, time.UTC)},
 	}
-	assert.Equal(t, "reboot pending since Nov 14", install.UpdatesResult(s, install.UpdatesAuto{}, now).Detail)
+	assert.Equal(t, "restart pending since Nov 14", install.UpdatesResult(s, install.UpdatesAuto{}, now).Detail)
 }
 
 // IP mode: the Domain line is a note, and alone it does not point to doctor.

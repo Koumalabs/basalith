@@ -68,9 +68,11 @@ type applyEnv struct {
 	networkOff bool
 	// settings: the settings read again before the update and before the
 	// restart (nil: never read again).
-	settings func() (moduleOn, network bool, err error)
-	checked  updates.State // returned (and written) by Check
-	checkErr error
+	// autoReboot: BASALITH_UPDATES_REBOOT read before the restart.
+	autoReboot func() (bool, error)
+	settings   func() (moduleOn, network bool, err error)
+	checked    updates.State // returned (and written) by Check
+	checkErr   error
 	// versions of the installed packages (dpkg-query); dpkgErr: the command fails.
 	versions map[string]string
 	dpkgOut  string // forced output of dpkg-query
@@ -111,7 +113,8 @@ func newApplyEnv(t *testing.T) *applyEnv {
 	}
 	e := &applyEnv{t: t, root: root, files: system.Files{Root: root}, now: night(0),
 		installed: "v1.4.2", uptime: 3 * time.Hour, supports: true, lastBackup: night(0).Add(-time.Hour),
-		versions: map[string]string{"libc6": "2.39-0ubuntu8.4", "openssl": "3.0.13-0ubuntu3.5", "linux-image-6.8.0-45-generic": "6.8.0-45.45"}}
+		autoReboot: func() (bool, error) { return true, nil },
+		versions:   map[string]string{"libc6": "2.39-0ubuntu8.4", "openssl": "3.0.13-0ubuntu3.5", "linux-image-6.8.0-45-generic": "6.8.0-45.45"}}
 	e.writeState(securityState(e.now.Add(-time.Hour), "v1.4.3"))
 	return e
 }
@@ -206,6 +209,7 @@ func (e *applyEnv) deps() updates.ApplyDeps {
 		},
 		UpgradeRunning: func() bool { return e.running },
 		Settings:       e.settings,
+		AutoReboot:     e.autoReboot,
 	}
 }
 
@@ -1029,4 +1033,69 @@ func TestApply_InstallsSecurityHeld(t *testing.T) {
 	assert.Equal(t, updates.Attempt{At: e.now.UTC(), Version: "v1.4.3", Result: updates.ResultInstalled, DowntimeSeconds: 5, Held: true, Consumed: true}, got[0])
 	assert.Contains(t, e.out.String(), "requests waited 5 s, none refused")
 	assert.NotContains(t, e.out.String(), "downtime")
+}
+
+func TestApply_NoRestartWhenAutoRebootOff(t *testing.T) {
+	e := newApplyEnv(t)
+	e.installed = "v1.4.3"
+	e.requireReboot("libc6")
+	e.autoReboot = func() (bool, error) { return false, nil }
+	assert.Empty(t, e.apply(), "no restart attempt recorded")
+	assert.Empty(t, e.actions())
+	assert.Empty(t, e.attempts())
+	assert.Contains(t, e.out.String(), "Restart requested by Ubuntu (libc6): automatic restart is off. Restart when you can: sudo reboot.")
+}
+
+func TestApply_NoRestartWhenAutoRebootUnreadable(t *testing.T) {
+	e := newApplyEnv(t)
+	e.installed = "v1.4.3"
+	e.requireReboot("libc6")
+	e.autoReboot = func() (bool, error) { return false, errors.New("BASALITH_UPDATES_REBOOT must be on or off") }
+	assert.Empty(t, e.apply())
+	assert.Empty(t, e.actions())
+	assert.Empty(t, e.attempts())
+	assert.Contains(t, e.out.String(), "settings")
+	assert.Contains(t, e.out.String(), "BASALITH_UPDATES_REBOOT must be on or off")
+}
+
+func TestApply_NoRestartWhenAutoRebootNotWired(t *testing.T) {
+	e := newApplyEnv(t)
+	e.installed = "v1.4.3"
+	e.requireReboot("libc6")
+	e.autoReboot = nil
+	assert.Empty(t, e.apply())
+	assert.Empty(t, e.actions())
+}
+
+func TestApply_RestartWhenAutoRebootOn(t *testing.T) {
+	e := newApplyEnv(t)
+	e.installed = "v1.4.3"
+	e.requireReboot("libc6")
+	e.autoReboot = func() (bool, error) { return true, nil }
+	got := e.apply()
+	assert.Equal(t, []string{"reboot"}, e.actions())
+	require.Len(t, got, 1)
+	assert.Equal(t, updates.ResultRebooted, got[0].Result)
+}
+
+func TestApply_AutoRebootTurnedOffBeforeRestart(t *testing.T) {
+	e := newApplyEnv(t)
+	e.installed = "v1.4.3"
+	e.requireReboot("libc6")
+	n := 0
+	e.autoReboot = func() (bool, error) { n++; return n == 1, nil }
+	assert.Empty(t, e.apply())
+	assert.GreaterOrEqual(t, n, 2, "read again just before the restart")
+	assert.Empty(t, e.actions())
+	assert.Empty(t, e.attempts())
+}
+
+func TestApply_ModuleOffAutoRebootOn(t *testing.T) {
+	e := newApplyEnv(t)
+	e.installed = "v1.4.3"
+	e.requireReboot("libc6")
+	e.moduleOff = true
+	e.autoReboot = func() (bool, error) { return true, nil }
+	assert.Empty(t, e.apply())
+	assert.Empty(t, e.actions())
 }

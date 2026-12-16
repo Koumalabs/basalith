@@ -104,6 +104,7 @@ func verifyAlerts(ctx context.Context, now time.Time) error {
 	return alerts.Check(ctx, alerts.CheckDeps{
 		Files: files,
 		Detect: alerts.DetectDeps{
+			AutoReboot: cfg.UpdatesReboot,
 			Health: func(ctx context.Context, databases []string) []hostcheck.Result {
 				d := hd
 				d.Databases = databases

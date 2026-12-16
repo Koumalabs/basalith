@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArchiveX, Bell, CircleCheck, PackageX, RotateCcw, ShieldAlert, type LucideIcon } from "lucide-react";
+import { ArchiveX, Bell, CircleCheck, HardDrive, PackageX, RotateCcw, ShieldAlert, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import CopyButton from "../pages/base/CopyButton";
 import { Button, buttonClass, cn, menuPanelClass } from "../ui";
 import type { Notice, NoticeKind } from "./notices";
 
 const ICON: Record<NoticeKind, LucideIcon> = {
+  disk: HardDrive,
   security: ShieldAlert,
   restart: RotateCcw,
   ubuntu: PackageX,

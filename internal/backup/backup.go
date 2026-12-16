@@ -8,13 +8,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/disk"
 
 	"github.com/basalith/basalith/internal/system"
 )
@@ -129,7 +133,69 @@ type Dumper struct {
 	// Owner and Group own folders and dumps (empty: unchanged).
 	Owner, Group string
 
+	// Space reports the free bytes of the filesystem holding path and its
+	// size as df shows it (used + available, without the blocks reserved
+	// for root), like doctor. Nil: gopsutil disk.Usage.
+	Space func(path string) (free, total uint64, err error)
+
 	wrap func(io.Writer) io.Writer // tests: full disk
+}
+
+// NoSpaceError says a dump was skipped because it would leave less than 10%
+// of the disk free.
+type NoSpaceError struct {
+	Dir               string
+	Need, Free, Total uint64
+}
+
+func (e *NoSpaceError) Error() string {
+	return fmt.Sprintf("not enough disk space: this backup needs about %s, %s free on %s, and 10%% of the disk must stay free. Free up space or grow the disk, then try again.",
+		humanBytes(e.Need), humanBytes(e.Free), e.Dir)
+}
+
+// humanBytes writes a size in base 1024 units, one decimal below 10, like
+// the sizes the CLI shows elsewhere.
+func humanBytes(b uint64) string {
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	v, k := float64(b), 0
+	for k < len(units)-1 && v >= 1023.5 {
+		v /= 1024
+		k++
+	}
+	if k == 0 {
+		return fmt.Sprintf("%d B", b)
+	}
+	if r := math.Round(v*10) / 10; r < 10 {
+		return fmt.Sprintf("%.1f %s", r, units[k])
+	}
+	return fmt.Sprintf("%.0f %s", v, units[k])
+}
+
+// checkSpace refuses a dump that would leave less than 10% of the disk free.
+// The need is the last backup of db plus 20%; unreadable space attempts the dump.
+func (d Dumper) checkSpace(dir, db string) error {
+	space := d.Space
+	if space == nil {
+		space = func(p string) (uint64, uint64, error) {
+			u, err := disk.Usage(p)
+			if err != nil {
+				return 0, 0, err
+			}
+			return u.Free, u.Used + u.Free, nil
+		}
+	}
+	free, total, err := space(dir)
+	if err != nil || total == 0 {
+		return nil
+	}
+	var need uint64
+	if last, ok, lerr := Latest(dir, db); lerr == nil && ok && last.Size > 0 {
+		need = uint64(last.Size) + uint64(last.Size)/5
+	}
+	if free < need || (free-need)*100 < total*10 {
+		return &NoSpaceError{Dir: dir, Need: need, Free: free, Total: total}
+	}
+	return nil
 }
 
 // Run backs up each database of dbs under dir/<db>/<db>-<timestamp>.dump.
@@ -164,6 +230,10 @@ func (d Dumper) runOpen(ctx context.Context, r system.Runner, dir string, dbs []
 	var done []Backup
 	var errs []error
 	for _, db := range dbs {
+		if err := d.checkSpace(dir, db); err != nil {
+			errs = append(errs, &Failure{DB: db, Err: err})
+			continue
+		}
 		b, err := d.dumpOne(ctx, r, root, dir, db, uid, gid, now.UTC())
 		if err != nil {
 			errs = append(errs, &Failure{DB: db, Err: err})
@@ -540,6 +610,14 @@ func CreatedAt(dir, db string) (time.Time, bool, error) {
 // backups go as they pass retention, and the folder once empty. Other empty
 // folders stay.
 func Prune(dir string, retention time.Duration, now time.Time) ([]string, error) {
+	return PruneKeeping(dir, retention, now, nil)
+}
+
+// PruneKeeping is Prune, except that for a database named in live a
+// DeletedMarker is ignored: its most recent backup is kept and its folder is
+// not removed. The backup job prunes before dumping, so a database created
+// again under the same name still has its marker at that point.
+func PruneKeeping(dir string, retention time.Duration, now time.Time, live []string) ([]string, error) {
 	names, err := dbDirs(dir)
 	if err != nil {
 		return nil, err
@@ -558,7 +636,7 @@ func Prune(dir string, retention time.Duration, now time.Time) ([]string, error)
 			continue
 		}
 		_, statErr := root.Lstat(db + "/" + DeletedMarker)
-		deleted := statErr == nil
+		deleted := statErr == nil && !slices.Contains(live, db)
 		keep := min(1, len(l))
 		if deleted {
 			keep = 0

@@ -65,7 +65,7 @@ Alerts only make outgoing HTTPS requests to Telegram and Discord: no port is ope
 
 - A certificate about to expire, whether Basalith manages it (Let's Encrypt) or you provide it.
 - No successful backup for 36 hours (when the `backups` module is on).
-- Less than 10% free disk space on `/var/lib`.
+- A disk filling up: 80% used on `/var/lib` (20% free) sends one message, with no reminder. At 90% used (10% free), the message is sent again as a problem and repeated every 24 hours. Going from 80% to 90% sends a new message.
 - A service that is stopped or restarting in a loop: Postgres, the pooler, and the console if its module is on.
 - An update that rolled back.
 - With the `cache` module: many failed logins on the cache, a cache that stays full, a Lua script that blocked it, or Valkey restarted because of one. See [The cache alerts](/docs/troubleshooting/after-installation/#the-cache-alerts).

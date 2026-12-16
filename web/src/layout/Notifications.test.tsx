@@ -7,7 +7,7 @@ import Notifications from "./Notifications";
 import type { Notice } from "./notices";
 
 const sec: Notice = { key: "security", kind: "security", title: "Security update: Basalith v1.4.3", text: "Install it:", cmd: "sudo basalith upgrade", to: "/server/updates", actionable: true };
-const reboot: Notice = { key: "restart", kind: "restart", title: "Server reboot pending since Nov 15", text: "Reboot the server yourself:", cmd: "sudo reboot", to: "/server/updates", actionable: true };
+const reboot: Notice = { key: "restart", kind: "restart", title: "Server restart pending since Nov 15", text: "Restart the server yourself:", cmd: "sudo reboot", to: "/server/updates", actionable: true };
 const done: Notice = { key: "installed-v1.4.1", kind: "installed", title: "Security update installed on Nov 15 at 04:00.", text: "", to: "/server/updates", actionable: false, version: "v1.4.1" };
 
 function renderBell(notices: Notice[], onDismissInfo = vi.fn()) {

@@ -32,6 +32,9 @@ const (
 	// for updates. Written only when not the default (Put).
 	KeyUpdatesTime    = "BASALITH_UPDATES_TIME"
 	KeyUpdatesNetwork = "BASALITH_UPDATES_NETWORK"
+	// KeyUpdatesReboot: on lets the updates module restart the machine at
+	// night when an update requires it. Off by default.
+	KeyUpdatesReboot = "BASALITH_UPDATES_REBOOT"
 
 	// Pool settings. Written only when not the default (Put).
 	KeyPoolSize         = "BASALITH_POOL_SIZE"
@@ -128,6 +131,8 @@ type Settings struct {
 	// update checks may go on the network.
 	UpdatesHour    string
 	UpdatesNetwork bool
+	// UpdatesReboot: the updates module may restart the machine (opt-in).
+	UpdatesReboot bool
 	// Pool: the PgBouncer settings and the max_connections of Postgres.
 	Pool poolsettings.Values
 }
@@ -236,6 +241,14 @@ func ParseSettings(vals map[string]string) (Settings, error) {
 			s.UpdatesNetwork = v == "on"
 		default:
 			add(KeyUpdatesNetwork + " must be on or off")
+		}
+	}
+	if v := vals[KeyUpdatesReboot]; v != "" {
+		switch v {
+		case "on", "off":
+			s.UpdatesReboot = v == "on"
+		default:
+			add(KeyUpdatesReboot + " must be on or off")
 		}
 	}
 
@@ -523,7 +536,7 @@ func validHour(h string) bool {
 
 // Put writes the setting keys into vals (the derived keys and the secrets
 // are not part of it). The updates module, BASALITH_UPDATES_TIME,
-// BASALITH_UPDATES_NETWORK, the cache keys, BASALITH_POSTGRES_MEMORY and the five pool keys are only written if they
+// BASALITH_UPDATES_NETWORK, BASALITH_UPDATES_REBOOT, the cache keys, BASALITH_POSTGRES_MEMORY and the five pool keys are only written if they
 // differ from their default value, and are removed otherwise: a version that does not know them
 // refuses an unknown key, and a rollback must be able to reread the
 // file.
@@ -558,6 +571,7 @@ func (s Settings) Put(vals map[string]string) {
 		{KeyPostgresMemory, formatMemory(s.PostgresMemory), formatMemory(0)},
 		{KeyUpdatesTime, s.UpdatesHour, d.UpdatesHour},
 		{KeyUpdatesNetwork, onOff(s.UpdatesNetwork), onOff(d.UpdatesNetwork)},
+		{KeyUpdatesReboot, onOff(s.UpdatesReboot), onOff(d.UpdatesReboot)},
 		{KeyPoolSize, strconv.Itoa(s.Pool.PoolSize), strconv.Itoa(d.Pool.PoolSize)},
 		{KeyPoolReserve, strconv.Itoa(s.Pool.Reserve), strconv.Itoa(d.Pool.Reserve)},
 		{KeyPoolMode, s.Pool.Mode, d.Pool.Mode},

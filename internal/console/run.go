@@ -224,7 +224,7 @@ func updatesSettingsReader(path string) func() (api.UpdatesSettings, error) {
 		if !updatesHourRe.MatchString(st.UpdatesHour) {
 			return api.UpdatesSettings{}, fmt.Errorf("%s: %s is invalid", path, config.KeyUpdatesTime)
 		}
-		return api.UpdatesSettings{ModuleOn: st.Modules.On(modules.Updates), Network: st.UpdatesNetwork, Hour: st.UpdatesHour}, nil
+		return api.UpdatesSettings{ModuleOn: st.Modules.On(modules.Updates), Network: st.UpdatesNetwork, Hour: st.UpdatesHour, AutoReboot: st.UpdatesReboot}, nil
 	}
 }
 

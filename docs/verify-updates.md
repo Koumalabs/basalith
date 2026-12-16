@@ -56,7 +56,7 @@ do, without relying on the exit code alone:
 | 1h | `apt-config`: `apt-config dump APT::Periodic::Unattended-Upgrade` | the JSON says whether automatic updates are on, in agreement with this command | |
 | 1i | `dpkg-query`: `dpkg-query -W -f='${Package} ${Version}\n' linux-image-generic` (or a package from `/var/run/reboot-required.pkgs` if it exists) | the JSON lists the packages of the requested restart with their versions, or a restart "not requested" | |
 | 1j | `systemctl is-enabled unattended-upgrades` | the JSON says "enabled" or "disabled" in agreement with this command; turn off `unattended-upgrades` (`sudo systemctl disable --now unattended-upgrades`), run 1a again: the state goes to "needs attention", then **turn it back on** | |
-| 1k | a fake `/var/run/reboot-required` (`sudo touch /var/run/reboot-required`), run 1a again | "reboot pending since …" in the JSON, `status` and `doctor`; **remove** the file afterwards, run 1a again | |
+| 1k | a fake `/var/run/reboot-required` (`sudo touch /var/run/reboot-required`), run 1a again | "restart pending since …" in the JSON, `status` and `doctor`; **remove** the file afterwards, run 1a again | |
 
 If one of these checks fails only under the service (the same command works by
 hand), the sandbox is too strict: note the exact journal line and the directive

@@ -150,7 +150,7 @@ func DescribeAt(n Name, hour string) Info {
 		i.UserMustDo = NothingToDo
 	case Updates:
 		i.Title = "Automatic security updates"
-		i.WhenOn = "installs Basalith security updates by itself and reboots if Ubuntu asks for it, every night at " + hour
+		i.WhenOn = "installs Basalith security updates by itself every night at " + hour + "; never restarts the server unless you allow it"
 		i.WhenOff = "only notifies you"
 		i.UserMustDo = "run sudo basalith upgrade when Basalith reports it"
 	}

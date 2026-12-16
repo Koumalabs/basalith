@@ -6,7 +6,7 @@ import { bannerInfo, bannerWarnings, UPDATES_DETAILS } from "../updates";
 // Notices to act on come first and are counted; the installed update
 // comes last, is not counted and can be hidden.
 
-export type NoticeKind = "security" | "restart" | "ubuntu" | "backups" | "installed";
+export type NoticeKind = "disk" | "security" | "restart" | "ubuntu" | "backups" | "installed";
 export type Notice = {
   key: string;
   kind: NoticeKind;
@@ -19,6 +19,9 @@ export type Notice = {
 };
 
 export const BACKUPS_CMD = "sudo basalith module enable backups";
+// Same thresholds as the Status page (internal/status/verdict.go).
+const DISK_WARN = 80;
+const DISK_FULL = 90;
 const MODULES = "/server/modules";
 const ORDER: NoticeKind[] = ["security", "restart", "ubuntu"];
 
@@ -50,8 +53,20 @@ const SECURITY_KEY = "basalith.updates.security.hidden";
 export const securityHiddenToday = (now: Date) => read(SECURITY_KEY) === day(now);
 export const hideSecurityToday = (now: Date) => write(SECURITY_KEY, day(now));
 
-export function buildNotices(r: UpdatesResponse | null, backupsOff: boolean, now: Date): Notice[] {
+export function buildNotices(r: UpdatesResponse | null, backupsOff: boolean, now: Date, diskPercent: number | null): Notice[] {
   const out: Notice[] = [];
+  // The disk first: at 90% the backups stop, which is more serious than a pending update.
+  const used = diskPercent === null ? null : Math.round(diskPercent);
+  if (used !== null && used >= DISK_WARN) {
+    const full = used >= DISK_FULL;
+    out.push({
+      key: "disk", kind: "disk", to: "/server", actionable: true,
+      title: full ? "Disk almost full" : "Disk filling up",
+      text: full
+        ? `${used}% of the disk is used. Backups stop when less than 10% is free. Free up space or grow the disk.`
+        : `${used}% of the disk is used. Free up space or grow the disk before it fills up.`,
+    });
+  }
   if (r) {
     for (const w of bannerWarnings(r, now)) {
       const kind = w.key as NoticeKind;
