@@ -8,3 +8,8 @@ updates:
     directory: /site
     schedule:
       interval: weekly
+    ignore:
+      # @astrojs/check (latest 0.9.12) only accepts TypeScript ^5 || ^6:
+      # with TypeScript 7, npm install fails. Remove this once it supports 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
