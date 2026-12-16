@@ -565,6 +565,17 @@ func TestClassifyAccount_Partitions(t *testing.T) {
 
 // --- Creation and change (task 2) --------------------------------------------
 
+// With a domain, libpq (pg_dump) verifies against ~/.postgresql/root.crt
+// unless sslrootcert=system: the pg_dump URL and command carry it, the
+// application URL does not (node-postgres would read "system" as a file).
+func TestBuildAccountCredentials_VerifyFullForLibpq(t *testing.T) {
+	s := Settings{PublicHost: "db.example.org", PoolerPort: 6432, SSLMode: "verify-full"}
+	c := BuildAccountCredentials(s, "monapp", "monapp.backup", "abc")
+	require.Equal(t, "postgresql://monapp.backup:abc@db.example.org:6432/monapp?sslmode=verify-full", c.AppURL)
+	require.Equal(t, "postgresql://monapp.backup:abc@db.example.org:6432/monapp_migrate?sslmode=verify-full&sslrootcert=system", c.SessionURL)
+	require.Equal(t, `pg_dump --format=custom --file=monapp.dump "`+c.SessionURL+`"`, c.PgDump)
+}
+
 func TestBuildAccountCredentials(t *testing.T) {
 	s := Settings{PublicHost: "db.example.org", PoolerPort: 6432, SSLMode: "require"}
 	c := BuildAccountCredentials(s, "monapp", "monapp.backup", "abc")

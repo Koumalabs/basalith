@@ -47,6 +47,14 @@ function read(url: string) {
   };
 }
 
+// With sslmode=verify-full, libpq (psql, pg_dump) verifies against
+// ~/.postgresql/root.crt and fails when it is missing, unless
+// sslrootcert=system (libpq 16 or later). For libpq commands only: node-postgres
+// would read "system" as a file name. Mirror of engine.libpqURL.
+export function libpqRoot(sslmode: string): string {
+  return sslmode === "verify-full" ? "&sslrootcert=system" : "";
+}
+
 // Flat connection parameters, for clients that do not take a URL.
 // `psql` never contains the password.
 export function connParams(databaseUrl: string, directUrl: string) {
@@ -59,6 +67,6 @@ export function connParams(databaseUrl: string, directUrl: string) {
     migrateDb: d.db,
     user: a.user,
     sslmode: a.sslmode,
-    psql: `psql "postgresql://${a.user}@${a.host}:${a.port}/${a.db}?sslmode=${a.sslmode}"`,
+    psql: `psql "postgresql://${a.user}@${a.host}:${a.port}/${a.db}?sslmode=${a.sslmode}${libpqRoot(a.sslmode)}"`,
   };
 }

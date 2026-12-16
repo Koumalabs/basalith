@@ -17,6 +17,7 @@ import type {
 import { decodeStrict, type Decoded, type Fields } from "./decode";
 import { revokePublic, syncAccount } from "./pg";
 import { generatePassword, invalidRequest, isResponse, pathProject, poolerURL } from "./projects";
+import { libpqRoot } from "../connect/url";
 import { fail, noContent, ok, route, type DemoRequest, type DemoResponse } from "./router";
 import { MIGRATE_SUFFIX, type DemoAccount, type DemoProject } from "./state";
 
@@ -105,7 +106,8 @@ export function accountBody(p: DemoProject, a: DemoAccount): Account {
 // engine.BuildAccountCredentials.
 export function accountCredentials(base: string, name: string, password: string): AccountCredentials {
   const role = `${base}.${name}`;
-  const session = poolerURL(role, password, base + MIGRATE_SUFFIX);
+  const url = poolerURL(role, password, base + MIGRATE_SUFFIX);
+  const session = url + libpqRoot(new URL(url).searchParams.get("sslmode") ?? "");
   return {
     role, password,
     appUrl: poolerURL(role, password, base),

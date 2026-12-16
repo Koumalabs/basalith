@@ -41,8 +41,8 @@ test("POST accounts: a restricted (custom) account, credentials once", async () 
     role: "shop.support",
     password: pw,
     appUrl: `postgresql://shop.support:${pw}@db.example.com:6432/shop?sslmode=verify-full`,
-    sessionUrl: `postgresql://shop.support:${pw}@db.example.com:6432/shop_migrate?sslmode=verify-full`,
-    pgDump: `pg_dump --format=custom --file=shop.dump "postgresql://shop.support:${pw}@db.example.com:6432/shop_migrate?sslmode=verify-full"`,
+    sessionUrl: `postgresql://shop.support:${pw}@db.example.com:6432/shop_migrate?sslmode=verify-full&sslrootcert=system`,
+    pgDump: `pg_dump --format=custom --file=shop.dump "postgresql://shop.support:${pw}@db.example.com:6432/shop_migrate?sslmode=verify-full&sslrootcert=system"`,
   });
   expect(body.account).toMatchObject({ name: "support", preset: "custom", marked: "custom", allTables: false, connLimit: 3, openConnections: 0 });
   expect(body.account!.tables.map((t) => t.table)).toEqual(["customers", "orders"]);
