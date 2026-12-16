@@ -24,7 +24,7 @@ beforeAll(() => {
 
 test("the page shows the install command twice and the hero title", () => {
   const html = builtHtml();
-  expect(html.match(/curl -fsSL https:\/\/basalith\.dev\/install\.sh \| sh/g)?.length).toBe(2);
+  expect(html.match(/<code[^>]*>curl -fsSL https:\/\/basalith\.dev\/install\.sh \| sh<\/code>/g)?.length).toBe(2);
   expect(html).toContain("Postgres for your serverless apps, on a server you own.");
 });
 test("the nav and the hero link to the demo", () => {
@@ -33,6 +33,14 @@ test("the nav and the hero link to the demo", () => {
   expect(nav).toMatch(/<a[^>]*href="\/demo\/"[^>]*>Demo<\/a>/);
   expect(nav.indexOf(">Demo<")).toBeLessThan(nav.indexOf(">Docs<"));
   expect(html).toMatch(/<a[^>]*href="\/demo\/"[^>]*>\s*Try the demo/);
+});
+test("the hero offers the command for you and the one for your agent", () => {
+  const html = builtHtml();
+  const hero = html.slice(0, html.indexOf("</h1>") + 2000);
+  expect(hero).toMatch(/role="tablist"/);
+  expect(hero).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>For you</);
+  expect(hero).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>For your agent</);
+  expect(html).toMatch(/<code[^>]*class="off[^"]*"[^>]*>npx skills add Koumalabs\/basalith<\/code>/);
 });
 test("terminal lines are visible without animation", () => {
   const css = builtCss();
