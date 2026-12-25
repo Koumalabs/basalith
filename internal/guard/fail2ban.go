@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -227,6 +228,10 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, p Ports) ([]st
 			return installed, writeErr(CacheFilterPath)
 		}
 	}
+	previous, err := f.Read(JailPath)
+	if err != nil {
+		previous = nil // no jail yet, or none that can be read: nothing to compare
+	}
 	if err := f.Write(JailPath, Jail(p), 0o644, "root", "root"); err != nil {
 		return installed, writeErr(JailPath)
 	}
@@ -236,7 +241,11 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, p Ports) ([]st
 		}
 	}
 
-	if err := load(ctx, r); err != nil {
+	if err := load(ctx, r, moved(previous, p)); err != nil {
+		if previous != nil {
+			// The next run must still see that a port changed.
+			_ = f.Write(JailPath, previous, 0o644, "root", "root")
+		}
 		return installed, err
 	}
 	if err := waitJail(ctx, r, PoolerJail, "fail2ban is not watching the pooler."); err != nil {
@@ -286,8 +295,28 @@ func writeErr(path string) error {
 		"Check the disk space (df -h /etc) and look at /var/log/basalith/install.log, "+retry)
 }
 
-// load reloads fail2ban if it runs, otherwise enables and starts it.
-func load(ctx context.Context, r system.Runner) error {
+var jailPort = regexp.MustCompile(`(?m)^\[([a-z-]+)\]\n(?:[^\[\n].*\n)*?port = (\d+)$`)
+
+// moved lists the jails of the previous file whose port changes.
+func moved(previous []byte, p Ports) []string {
+	next := map[string]string{PoolerJail: strconv.Itoa(p.Pooler)}
+	if p.Cache != 0 {
+		next[CacheJail] = strconv.Itoa(p.Cache)
+	}
+	var out []string
+	for _, m := range jailPort.FindAllSubmatch(previous, -1) {
+		if port, ok := next[string(m[1])]; ok && port != string(m[2]) {
+			out = append(out, string(m[1]))
+		}
+	}
+	return out
+}
+
+// load reloads fail2ban if it runs, otherwise enables and starts it. A jail
+// that already banned keeps its firewall rule on the port it was created
+// with, through a reload: the jails that moved are restarted, which puts
+// their bans back on the new port.
+func load(ctx context.Context, r system.Runner, moved []string) error {
 	_, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: []string{"is-active", "fail2ban"}})
 	var ee *system.ExitError
 	switch {
@@ -295,6 +324,12 @@ func load(ctx context.Context, r system.Runner) error {
 		if _, err := r.Run(ctx, system.Cmd{Name: "fail2ban-client", Args: []string{"reload"}}); err != nil {
 			return fail("fail2ban refused the new configuration.",
 				"Run \"sudo fail2ban-client -t\" to see the error, "+retry)
+		}
+		for _, jail := range moved {
+			if _, err := r.Run(ctx, system.Cmd{Name: "fail2ban-client", Args: []string{"reload", "--restart", jail}}); err != nil {
+				return fail("fail2ban did not move the "+jail+" jail to its new port.",
+					"Run \"sudo systemctl restart fail2ban\", "+retry)
+			}
 		}
 		return nil
 	case errors.As(err, &ee):

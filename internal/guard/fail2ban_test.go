@@ -527,3 +527,56 @@ func TestGuardRemove_Cache(t *testing.T) {
 		assert.True(t, os.IsNotExist(err), p)
 	}
 }
+
+// fail2ban keeps the firewall rule of a jail that has banned on the port it
+// was created with: a plain reload would leave the new port unprotected.
+func TestEnsure_PortChangeRestartsTheJail(t *testing.T) {
+	const restart = "fail2ban-client reload --restart "
+	ctx := context.Background()
+	root := t.TempDir()
+	f := system.Files{Root: root}
+	_, err := guard.Ensure(ctx, ensureFake(t), f, bothPorts)
+	require.NoError(t, err)
+
+	fk := ensureFake(t)
+	_, err = guard.Ensure(ctx, fk, f, bothPorts)
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(fk.Lines(), "\n"), "--restart", "same ports")
+
+	fk = ensureFake(t)
+	_, err = guard.Ensure(ctx, fk, f, guard.Ports{Pooler: 6432, Cache: 6400})
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, reload, restart + "basalith-valkey", status, cacheStatus}, fk.Lines())
+
+	fk = ensureFake(t)
+	_, err = guard.Ensure(ctx, fk, f, guard.Ports{Pooler: 7000, Cache: 6400})
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, reload, restart + "basalith-pgbouncer", status, cacheStatus}, fk.Lines())
+
+	// fail2ban that was stopped starts with the new ports: nothing to restart.
+	fk = ensureFake(t).On(active, system.Result{}, &system.ExitError{Code: 3})
+	_, err = guard.Ensure(ctx, fk, f, bothPorts)
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, enable, status, cacheStatus}, fk.Lines())
+}
+
+// A failure leaves the previous file: the next run still sees the change.
+func TestEnsure_PortChangeFailureIsRetried(t *testing.T) {
+	ctx := context.Background()
+	for name, failing := range map[string]string{"reload": reload, "restart": "fail2ban-client reload --restart"} {
+		t.Run(name, func(t *testing.T) {
+			f := system.Files{Root: t.TempDir()}
+			_, err := guard.Ensure(ctx, ensureFake(t), f, bothPorts)
+			require.NoError(t, err)
+			moved := guard.Ports{Pooler: 6432, Cache: 6400}
+			_, err = guard.Ensure(ctx, ensureFake(t).On(failing, system.Result{}, &system.ExitError{Code: 255}), f, moved)
+			var ge *guard.Error
+			require.ErrorAs(t, err, &ge)
+
+			fk := ensureFake(t)
+			_, err = guard.Ensure(ctx, fk, f, moved)
+			require.NoError(t, err)
+			assert.Contains(t, fk.Lines(), "fail2ban-client reload --restart basalith-valkey")
+		})
+	}
+}

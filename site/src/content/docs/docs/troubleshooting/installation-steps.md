@@ -812,6 +812,17 @@ Action: Run "sudo fail2ban-client status …
 
 **What to do.** Run the installation once more before you dig deeper. If it comes back, check the jail with the command in the action.
 
+### fail2ban did not move the jail to its new port
+
+```text
+Message: fail2ban did not move the basalith-valkey jail to its new port.
+Action: Run "sudo systemctl restart fail2ban", then run sudo basalith install again.
+```
+
+**Why.** You changed the port of the pooler or of the cache, and fail2ban still bans on the old one.
+
+**What to do.** Restart fail2ban: it reads the new port. The bans in progress are kept.
+
 ### Could not query systemd about the state of fail2ban
 
 ```text
