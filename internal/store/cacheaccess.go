@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // RecordCacheAccess notes the creation date of a cache access (now); a
@@ -57,4 +59,42 @@ func (s *Store) PruneCacheAccesses(ctx context.Context, keep []string) error {
 		return fmt.Errorf("pruning the cache accesses: %w", err)
 	}
 	return nil
+}
+
+// CacheNamesKept is how long the name of a cache access is remembered after
+// it was last seen in Valkey.
+const CacheNamesKept = 30 * 24 * time.Hour
+
+// SeeCacheNames records when each cache access was last seen, keeping the
+// latest date, and drops the names not seen for CacheNamesKept.
+func (s *Store) SeeCacheNames(ctx context.Context, seen map[string]time.Time) error {
+	names := make([]string, 0, len(seen))
+	dates := make([]time.Time, 0, len(seen))
+	for n, at := range seen {
+		names, dates = append(names, n), append(dates, at)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO cache_names (name, seen_at)
+		SELECT * FROM unnest($1::text[], $2::timestamptz[])
+		ON CONFLICT (name) DO UPDATE SET seen_at = greatest(cache_names.seen_at, excluded.seen_at)`, names, dates); err != nil {
+		return fmt.Errorf("recording the names of the cache accesses: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM cache_names WHERE seen_at < $1`, time.Now().Add(-CacheNamesKept)); err != nil {
+		return fmt.Errorf("dropping the old names of cache accesses: %w", err)
+	}
+	return nil
+}
+
+// RecentCacheNames returns the names of the cache accesses seen within
+// CacheNamesKept, those deleted since included.
+func (s *Store) RecentCacheNames(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT name FROM cache_names WHERE seen_at >= $1`, time.Now().Add(-CacheNamesKept))
+	if err != nil {
+		return nil, fmt.Errorf("reading the recent names of cache accesses: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("reading the recent names of cache accesses: %w", err)
+	}
+	return names, nil
 }

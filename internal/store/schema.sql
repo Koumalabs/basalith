@@ -171,3 +171,12 @@ CREATE TABLE IF NOT EXISTS cache_accesses (
     name       text PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Names of the Valkey cache accesses seen lately, and when last. A login
+-- refused on one of them is an app left with an old URL: it never gets its
+-- address banned. Apart from cache_accesses, which forgets a deleted access
+-- at once.
+CREATE TABLE IF NOT EXISTS cache_names (
+    name    text PRIMARY KEY,
+    seen_at timestamptz NOT NULL
+);
