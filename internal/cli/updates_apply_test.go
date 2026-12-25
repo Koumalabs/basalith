@@ -122,7 +122,7 @@ func (m *updatesMachine) deps() Deps {
 		},
 		// The real check, against the fake server.
 		UpdatesVerify: func(ctx context.Context) error {
-			d := updates.CheckDeps{Files: m.files, Runner: noRunner{}, Latest: m.fetcher().Latest,
+			d := updates.CheckDeps{Files: m.files, Runner: noRunner{}, Latest: m.fetcher().LatestWithComponents,
 				Installed: m.installed(), BaseURL: m.srv.URL, Network: true, Now: func() time.Time { return m.now }}
 			if prev, err := updates.ReadState(m.files); err == nil {
 				d.Previous = prev

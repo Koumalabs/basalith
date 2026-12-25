@@ -29,7 +29,7 @@ func runUpdatesVerify(ctx context.Context) error {
 		// The commands run (systemctl, apt) are not copied: the
 		// service output only says the result.
 		Runner:     system.NewExecRunner(io.Discard),
-		Latest:     f.Latest,
+		Latest:     f.LatestWithComponents,
 		PGVersions: func(ctx context.Context) ([]byte, error) { return updates.FetchPGVersions(ctx, nil) },
 		Installed:  buildinfo.Version,
 		BaseURL:    f.BaseURL,

@@ -29,6 +29,10 @@ func (s State) Sanitized() State {
 	if !pgBouncerRe.MatchString(b.PgBouncer) {
 		b.PgBouncer = ""
 	}
+	b.Components = b.Components.Clean()
+	if b.Latest == "" {
+		b.Components = nil
+	}
 	b.Security = b.Security && b.Available()
 	b.Error = cleanText(b.Error, maxTextRunes)
 	b.Summary = cleanText(b.Summary, maxTextRunes)

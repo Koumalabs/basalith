@@ -29,6 +29,7 @@ type env struct {
 	latestCalls int
 	pgCalls     int
 	manifest    release.Manifest
+	components  release.Components
 	latestErr   error
 	pgRaw       []byte
 	pgErr       error
@@ -62,9 +63,9 @@ func newEnv(t *testing.T) *env {
 		Embedded: "18.6",
 		Files:    system.Files{Root: root},
 		Runner:   e.runner,
-		Latest: func(context.Context) (release.Manifest, error) {
+		Latest: func(context.Context) (release.Manifest, release.Components, error) {
 			e.latestCalls++
-			return e.manifest, e.latestErr
+			return e.manifest, e.components, e.latestErr
 		},
 		PGVersions: func(context.Context) ([]byte, error) {
 			e.pgCalls++

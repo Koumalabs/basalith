@@ -11,9 +11,9 @@ import (
 	"github.com/basalith/basalith/internal/release"
 )
 
-// AttemptsPath holds the history of automatic attempts (updates
-// apply), 0640 root:basalith: the console, doctor and the alerts
-// read it. Only "updates apply" writes it.
+// AttemptsPath holds the history of the attempts, 0640 root:basalith: the
+// console, doctor and the alerts read it. Only "updates apply" (the night) and
+// "updates request" (the console) write it, one at a time.
 const AttemptsPath = "/var/lib/basalith/updates-attempts.json"
 
 // MaxAttempts bounds the history: the most recent are kept, plus the
@@ -51,8 +51,17 @@ var ResultLabels = map[string]string{
 	ResultAnnounced: "announced",
 }
 
-// Attempt is an automatic attempt: Basalith update or
-// restart.
+// SourceConsole marks an attempt started from the console (Attempt.Source).
+const SourceConsole = "console"
+
+// What an update did to the keys of the cache (Attempt.Cache).
+const (
+	CacheKept    = "kept"
+	CacheEmptied = "emptied"
+)
+
+// Attempt is an attempt: Basalith update, automatic or started from the
+// console, or automatic restart.
 type Attempt struct {
 	At time.Time `json:"at"`
 	// Version targeted; empty for a restart or a failed check.
@@ -69,6 +78,12 @@ type Attempt struct {
 	Held bool `json:"held,omitempty"`
 	// Consumed: the version will not be retried on its own.
 	Consumed bool `json:"consumed,omitempty"`
+	// Source: SourceConsole, or empty for the automatic attempts. Those of
+	// the console never consume their version: the night has its own.
+	Source string `json:"source,omitempty"`
+	// Cache: what became of the keys of the cache, if Valkey was restarted
+	// while it held some; empty otherwise.
+	Cache string `json:"cache,omitempty"`
 	// Packages: packages that asked for the restart (restarted).
 	Packages []string `json:"packages,omitempty"`
 	// Versions: installed version of each package of Packages at the time of the
@@ -196,6 +211,12 @@ func cleanAttempt(a Attempt) (Attempt, bool) {
 	a.Reason = cleanText(a.Reason, maxReasonRunes)
 	if a.DowntimeSeconds < 0 || a.DowntimeSeconds > 86400 {
 		a.DowntimeSeconds = 0
+	}
+	if a.Source != SourceConsole {
+		a.Source = ""
+	}
+	if a.Cache != CacheKept && a.Cache != CacheEmptied {
+		a.Cache = ""
 	}
 	var pkgs []string
 	for _, p := range a.Packages {

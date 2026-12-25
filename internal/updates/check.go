@@ -25,9 +25,9 @@ const maxErrorRunes = 300
 type CheckDeps struct {
 	Files  system.Files
 	Runner system.Runner
-	// Latest reads the signed release.json of the latest version
-	// (release.Fetcher.Latest).
-	Latest func(ctx context.Context) (release.Manifest, error)
+	// Latest reads the signed release.json of the latest version and its
+	// components, nil if unknown (release.Fetcher.LatestWithComponents).
+	Latest func(ctx context.Context) (release.Manifest, release.Components, error)
 	// PGVersions reads the postgresql.org feed (FetchPGVersions).
 	PGVersions func(ctx context.Context) ([]byte, error)
 	Installed  string // version of the binary in place (buildinfo.Version)
@@ -80,7 +80,7 @@ func checkBasalith(ctx context.Context, d CheckDeps, now time.Time) BasalithChec
 		b.Error = "no source of versions"
 		return b.withManifest(carried(d.Previous.Basalith))
 	}
-	m, err := d.Latest(ctx)
+	m, cs, err := d.Latest(ctx)
 	if err != nil {
 		// Never "up to date" on a failure: the status is "error". The
 		// last version read (signed, revalidated) is kept, so that an
@@ -91,7 +91,7 @@ func checkBasalith(ctx context.Context, d CheckDeps, now time.Time) BasalithChec
 	}
 	// m comes from release.ParseManifest: versions in the right format, summary bounded
 	// and without control or invisible characters.
-	b = b.withManifest(m, true)
+	b = b.withManifest(m, cs, true)
 	b.LastSuccess = now
 	b.Status = StatusOK
 	if b.Security {
@@ -100,37 +100,39 @@ func checkBasalith(ctx context.Context, d CheckDeps, now time.Time) BasalithChec
 	return b
 }
 
-// withManifest copies the fields of version m (if ok) and recomputes
-// Security against the binary in place: it is never copied.
-func (b BasalithCheck) withManifest(m release.Manifest, ok bool) BasalithCheck {
+// withManifest copies the fields of version m and its components (if ok) and
+// recomputes Security against the binary in place: it is never copied.
+func (b BasalithCheck) withManifest(m release.Manifest, cs release.Components, ok bool) BasalithCheck {
 	if !ok {
 		return b
 	}
 	b.Latest, b.SecuritySince = m.Version, m.SecuritySince
 	b.Postgres, b.PgBouncer, b.Summary = m.Postgres, m.PgBouncer, m.Summary
+	b.Components = cs
 	b.Security = b.Available() && release.NeedsSecurity(b.Installed, m)
 	return b
 }
 
 // carried returns the latest version read by a previous check,
 // revalidated like a received release.json (release.ParseManifest). A single
-// invalid field: nothing is carried over.
-func carried(prev BasalithCheck) (release.Manifest, bool) {
+// invalid field: nothing is carried over. Its components follow it, those that
+// are still valid.
+func carried(prev BasalithCheck) (release.Manifest, release.Components, bool) {
 	if !release.Published(prev.Latest) {
-		return release.Manifest{}, false
+		return release.Manifest{}, nil, false
 	}
 	raw, err := json.Marshal(release.Manifest{
 		Version: prev.Latest, SecuritySince: prev.SecuritySince,
 		Postgres: prev.Postgres, PgBouncer: prev.PgBouncer, Summary: prev.Summary,
 	})
 	if err != nil {
-		return release.Manifest{}, false
+		return release.Manifest{}, nil, false
 	}
 	m, err := release.ParseManifest(raw, prev.Latest)
 	if err != nil || m.Version != prev.Latest {
-		return release.Manifest{}, false
+		return release.Manifest{}, nil, false
 	}
-	return m, true
+	return m, prev.Components.Clean(), true
 }
 
 // Available says whether the latest known version is newer than the one in

@@ -693,6 +693,38 @@ func TestDetect_UpdatesBlocked(t *testing.T) {
 	assert.Contains(t, keys(ps), "updates:blocked")
 }
 
+// An update started from the console: someone was looking at the page. Its
+// failure or refusal is not reported as an automatic one, and its success is
+// not announced.
+func TestDetect_UpdatesFromConsole(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	s := securityState(now)
+	v := s.Basalith.Latest
+	at := func(h int, version, result, source string) updates.Attempt {
+		return updates.Attempt{At: now.Add(-time.Duration(h) * time.Hour), Version: version, Result: result, Reason: "why", Source: source}
+	}
+	const console = updates.SourceConsole
+	for name, c := range map[string]struct {
+		as   []updates.Attempt
+		want []string
+	}{
+		"failed":                             {[]updates.Attempt{at(1, v, updates.ResultFailed, console)}, []string{}},
+		"refused":                            {[]updates.Attempt{at(1, v, updates.ResultBlocked, console)}, []string{}},
+		"night blocked, then console failed": {[]updates.Attempt{at(8, v, updates.ResultBlocked, ""), at(1, v, updates.ResultFailed, console)}, []string{"updates:blocked"}},
+		"night blocked, then console did it": {[]updates.Attempt{at(8, v, updates.ResultBlocked, ""), at(1, v, updates.ResultInstalled, console)}, []string{}},
+		"night failed, then console refused": {[]updates.Attempt{at(8, v, updates.ResultFailed, ""), at(1, v, updates.ResultBlocked, console)}, []string{"updates:security", "updates:failed:" + v}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ElementsMatch(t, c.want, keys(updatesDetect(t, now, s, c.as, nil)))
+		})
+	}
+	t.Run("installed", func(t *testing.T) {
+		done := updatesState(now, nil)
+		as := []updates.Attempt{at(1, done.Basalith.Installed, updates.ResultInstalled, console)}
+		assert.Empty(t, keys(updatesDetect(t, now, done, as, nil)))
+	})
+}
+
 func TestDetect_UpdatesUnreadable(t *testing.T) {
 	now := t0
 	boom := errors.New("unreadable")

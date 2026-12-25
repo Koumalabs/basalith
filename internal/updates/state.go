@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io/fs"
 	"time"
+
+	"github.com/basalith/basalith/internal/release"
 )
 
 // StatePath is the state file of the checks, written by the
@@ -56,15 +58,17 @@ type State struct {
 // otherwise. Security: the latest version is a security update for
 // this server (release.NeedsSecurity).
 type BasalithCheck struct {
-	Status        Status    `json:"status"`
-	Installed     string    `json:"installed"`
-	Latest        string    `json:"latest"`
-	SecuritySince string    `json:"securitySince"`
-	Postgres      string    `json:"postgres"`
-	PgBouncer     string    `json:"pgbouncer"`
-	Summary       string    `json:"summary"`
-	Security      bool      `json:"security"`
-	LastSuccess   time.Time `json:"lastSuccess,omitzero"`
+	Status        Status `json:"status"`
+	Installed     string `json:"installed"`
+	Latest        string `json:"latest"`
+	SecuritySince string `json:"securitySince"`
+	Postgres      string `json:"postgres"`
+	PgBouncer     string `json:"pgbouncer"`
+	Summary       string `json:"summary"`
+	// Components are the images of Latest; nil: it does not say.
+	Components  release.Components `json:"components,omitempty"`
+	Security    bool               `json:"security"`
+	LastSuccess time.Time          `json:"lastSuccess,omitzero"`
 	// FailingSince: start of the check outage (status
 	// "error"), carried over as long as it lasts.
 	FailingSince time.Time `json:"failingSince,omitzero"`
