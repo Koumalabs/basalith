@@ -3,9 +3,11 @@ package status
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,7 +145,7 @@ func (e *collEnv) withWatchdog(t *testing.T, event string) *CacheWatchdog {
 	if event == store.CacheRestarted {
 		g.kill = cache.ErrUnkillable
 	}
-	w := NewCacheWatchdog(func(context.Context) (CacheGuard, error) { return g, nil }, nil)
+	w := NewCacheWatchdog(func(context.Context) (CacheGuard, error) { return g, nil }, io.Discard, nil)
 	w.Check(context.Background())
 	require.Equal(t, event, w.Event())
 	e.c.d.Watchdog = w
@@ -205,4 +207,31 @@ func TestCollector_CacheEventKeptUntilWritten(t *testing.T) {
 	require.Len(t, e.st.cache, 1)
 	assert.Equal(t, store.CacheScriptKilled, e.st.cache[0].Event)
 	assert.Empty(t, w.Event())
+}
+
+// The pass writes the names of the accesses the watchdog saw, module on or
+// just turned off: a login refused on one of them later is an app left with
+// an old URL.
+func TestCollector_CacheNames(t *testing.T) {
+	e := newCollEnv(t)
+	e.withCache(&fakeCacheAdmin{infos: []infoReply{{info: cacheInfo}}})
+	g := &fakeGuard{accesses: []string{"myapp"}}
+	w := NewCacheWatchdog(func(context.Context) (CacheGuard, error) { return g, nil }, io.Discard, nil)
+	e.c.d.Watchdog = w
+	e.collect(t)
+	assert.Empty(t, e.st.cacheNames, "no access seen: nothing written")
+
+	w.Check(context.Background())
+	g.accesses = nil // deleted before the pass
+	w.Check(context.Background())
+	e.st.cacheNamesErr = errors.New("database down")
+	e.at(collectEvery)
+	e.collect(t)
+	assert.Contains(t, e.log.String(), "step=cache_names")
+
+	e.st.cacheNamesErr = nil
+	e.at(collectEvery)
+	e.collect(t)
+	require.Len(t, e.st.cacheNames, 1, "written again by the next pass")
+	assert.WithinDuration(t, time.Now(), e.st.cacheNames[0]["myapp"], time.Minute)
 }

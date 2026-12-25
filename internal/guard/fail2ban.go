@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"time"
@@ -113,6 +114,14 @@ func Jail(poolerPort int) []byte {
 		"banaction = nftables-multiport\n" +
 		"usedns = no\n" +
 		"ignoreself = true\n")
+}
+
+// CacheRefusalLine is the line the collector writes to its journal for each
+// login refused by the cache that counts. A fixed text and an address: the
+// name tried is chosen by the client and never goes into it. No date either,
+// journald has its own.
+func CacheRefusalLine(ip netip.Addr) string {
+	return "cache login refused: client=" + ip.String() + "\n"
 }
 
 // Error carries an explanation ready to display: Cause says what

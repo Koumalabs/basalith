@@ -172,6 +172,17 @@ type fakeStore struct {
 	top      [][]store.TopQuery
 	cache    []store.CacheSample
 	cacheErr error
+
+	cacheNames    []map[string]time.Time
+	cacheNamesErr error
+}
+
+func (s *fakeStore) SeeCacheNames(_ context.Context, seen map[string]time.Time) error {
+	if s.cacheNamesErr != nil {
+		return s.cacheNamesErr
+	}
+	s.cacheNames = append(s.cacheNames, seen)
+	return nil
 }
 
 func (s *fakeStore) InsertCacheSample(_ context.Context, x store.CacheSample) error {
