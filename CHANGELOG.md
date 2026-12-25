@@ -7,6 +7,14 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ### Added
 
+- **Updates from the console.** The Updates page shows what a new version
+  changes (Basalith, Postgres, PgBouncer, Valkey) and what the applications
+  will see, installs it with one button, and follows it to the end. It is the
+  same update as `sudo basalith upgrade`: signature checked, databases backed
+  up first, previous version put back on failure. It never restarts the
+  server. The button only installs the latest signed version.
+- **`components.json`** in each release, signed: the exact versions and images
+  of the services it brings.
 - **A warning before the disk is full.** At 80% used on `/var/lib`
   (20% free), `doctor` shows a note (`status` points to it; it does not make
   `doctor` fail), the console bell shows "Disk filling up" (at 90%, "Disk almost
@@ -34,6 +42,11 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **The cache keeps its keys during an update.** When Valkey has to be
+  replaced or restarted, its keys are copied across, with their expiry: about a
+  second without an answer, instead of an empty cache. When the copy is not
+  possible, the cache starts empty as before and the update says why. A new
+  memory or client limit no longer restarts Valkey.
 - **Restarts need your consent.** The nightly updates no longer restart the
   server when Ubuntu asks for it, unless you allow it
   (`sudo basalith updates auto-reboot on`, or `--auto-reboot` at

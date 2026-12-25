@@ -135,11 +135,28 @@ To do with `/var/run/reboot-required` present (`sudo touch
 | 6e | a release published after a security release, on a server older than `securitySince` | installed (security is cumulative) | |
 | 6f | manual rollback `sudo basalith upgrade --allow-downgrade --version vA.B.C` to a version **older than the security updates** | **turn the module back on first**: `sudo basalith module enable updates`; without it, the old binary refuses the `off` key of `basalith.conf` | |
 
-## 7. Uninstall
+## 7. An update started from the console
+
+On a server that already runs a release with the button, with a newer release
+published. Keep a client reading through PgBouncer, and another one reading the
+cache, during the whole section.
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 7a | `sudo basalith uninstall --keep-data --yes`, then `systemctl list-unit-files 'basalith-updates-*'` | no `basalith-updates-*` unit or unit file in `/etc/systemd/system`; `/var/lib/basalith/updates.json` kept with `--keep-data` (like the rest of `/var/lib/basalith`), absent without | |
+| 7a | **Server > Updates**: the versions shown, compared with `components.json` of the release | each service with its version before and after; the effects match the pool mode | |
+| 7b | with `/var/run/reboot-required` present and `sudo basalith updates auto-reboot on`, click **Install**, confirm | the four steps go by, the console restarts, the page reloads by itself; the server is **not** restarted (`uptime`) | |
+| 7c | the two clients | no failed read through PgBouncer in `transaction` mode, the longest wait measured; the cache keys and their expiry are still there | |
+| 7d | `systemctl status basalith-updates-request.service` during the update, then after | it runs to its end although the update rewrites and reloads its unit; `.path` active afterwards | |
+| 7e | a release that does not start | the previous version is back, the page says so, the nightly attempt is not used up | |
+| 7f | the same with `sudo systemctl kill -s KILL basalith-updates-request.service` during the installation | the page says "interrupted" and gives `sudo basalith upgrade`, which puts the server back in order, then installs | |
+| 7g | a request written by hand in `/run/basalith/updates/requests` with another version number | refused, nothing is changed | |
+| 7h | requests of the page in the browser's network tab: 20 s at rest, then during an update | one read when it opens, then none; one every 2 s during the update; none once it is over | |
+
+## 8. Uninstall
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| 8a | `sudo basalith uninstall --keep-data --yes`, then `systemctl list-unit-files 'basalith-updates-*'` | no `basalith-updates-*` unit or unit file in `/etc/systemd/system`; `/var/lib/basalith/updates.json` kept with `--keep-data` (like the rest of `/var/lib/basalith`), absent without | |
 
 ## To note at the end
 

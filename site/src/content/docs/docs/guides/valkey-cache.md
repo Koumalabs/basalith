@@ -146,10 +146,29 @@ If the self-signed certificate changes, update `REDIS_CA`. When you [add a domai
 - **No Edge runtime.** The Edge runtime cannot open a TCP connection. Node.js functions and Next.js `proxy.ts` (which runs on Node.js) are fine.
 - **Memory is shared** between all the accesses. Valkey keeps at most 10% of the server's RAM (64 MiB at least) and, when it is full, evicts the keys used least recently (`allkeys-lru`). Change the limit with `BASALITH_CACHE_MAXMEMORY` (bytes) in `/etc/basalith/basalith.conf`, then run `sudo basalith install` again. An access can push another one's keys out of the cache, but cannot read them.
 - **Rate limiting is best effort when the cache is full.** A counter that was evicted starts again from zero, so a few extra requests can pass. Active counters are the last to go. The **Cache** page shows the evicted keys, and an alert tells you when the memory stays full.
-- **The cache is emptied** when Valkey restarts, and when Basalith updates the Valkey image: nothing is written to disk. Only the users and their passwords survive. It is not backed up.
+- **The cache can be emptied at any time**: when the server restarts, or when Valkey stops by itself. An update keeps the keys, most of the time (see [below](#when-the-cache-keeps-its-keys)). The users and their passwords always survive. The cache is not backed up.
 - **No client-side caching**: `CLIENT TRACKING` is refused, because it would leak the names of other accesses' keys. Leave the option off (it is off by default in ioredis and node-redis).
 - **Refused commands**: `INFO`, `KEYS`, `SCAN`, `FLUSHDB`, `FLUSHALL`, `SELECT`, `DBSIZE`, pub/sub, and the other commands that list or touch the whole keyspace. There is one logical database only.
 - **A Lua script that runs for more than 1 second** blocks every access, because Valkey runs one command at a time. Basalith stops it within about 2 seconds after that first second. If it had already written, it cannot be stopped without a restart: Valkey restarts, the cache starts empty, and an alert is sent.
+
+## When the cache keeps its keys
+
+| What happens | The keys |
+|---|---|
+| Basalith installs a new version of Valkey | kept |
+| A setting that needs a restart of Valkey changes (its port, for example) | kept |
+| `BASALITH_CACHE_MAXMEMORY` changes | kept, Valkey is not restarted |
+| The server or Docker restarts, Valkey crashes, or a blocked script is stopped by a restart | lost |
+
+To keep them, Basalith pauses the writes, copies the keys to a file, replaces Valkey, which loads that file, then erases it. Reads go on during the copy; the cache then stops answering for about a second. Keys keep their expiry.
+
+The cache never blocks an update: Valkey starts empty, and the update says why, when
+
+- less than 1 GiB of disk would stay free besides the copy;
+- the copy takes more than 30 seconds;
+- the new Valkey does not load the copy within 15 seconds, or refuses it (after a return to an older Valkey, for example).
+
+This copy is the only time the values of the cache are on the disk: for a few seconds, in clear, in `/var/lib/basalith/valkey-acl`, a folder only `root` and the account of Valkey can read. A copy left by a power cut is erased the next time Basalith handles the cache.
 
 ## What protects the cache
 

@@ -1200,6 +1200,50 @@ The configuration is inconsistent: going back to Basalith … failed (…).
 
 **What to do.** Run `sudo basalith doctor` to see what to fix. The detail of both failures is in `/var/log/basalith/upgrade.log`.
 
+### An update started from the console
+
+The **Updates** page shows how the update ended. The full log is the same as on the command line, `/var/log/basalith/upgrade.log`; what the server did with the request is in `sudo journalctl -u basalith-updates-request`.
+
+#### Was not installed: nothing was changed
+
+```text
+Basalith … was not installed: nothing was changed
+```
+
+**Why.** The server refused the request before touching anything. The line below the title gives the reason:
+
+- `First fix …`: a check of `doctor` already fails (see [Nothing was changed: first fix](#nothing-was-changed-first-fix)).
+- `An automatic update is running` or `Another update is in progress or was interrupted`: another command holds the server.
+- `The version in place cannot roll back automatically`: this binary was installed by hand, and the server would not know how to put it back.
+- a network or signature error: the version could not be downloaded or verified.
+
+**What to do.** Fix the cause, or wait for the other command to finish, then click the button again. For a version that cannot roll back automatically, run `sudo basalith upgrade` on the server.
+
+#### Was not installed: the previous version was put back
+
+```text
+Basalith … was not installed: the previous version was put back
+```
+
+**Why.** The new version was in place but did not pass its checks (see [Checks are still failing after 90 s](#checks-are-still-failing-after-90-s)), or Postgres could not be restarted: a transaction through PgBouncer lasted more than 30 seconds, or a direct connection (a migration) stayed open.
+
+**What to do.** Close the long transaction or the migration connection, and install again at a quieter time. Otherwise, read `/var/log/basalith/upgrade.log`.
+
+#### No answer from the server, nothing was done
+
+```text
+No answer from the server, nothing was done
+```
+
+**Why.** The console left the request, and the service that reads it did not answer. A request older than 2 minutes is never carried out, so nothing can start later by surprise.
+
+**What to do.** Read why, and check that the unit that watches for requests is active. If it is not, `sudo basalith install` puts it back.
+
+```sh
+sudo journalctl -u basalith-updates-request -n 50
+systemctl is-active basalith-updates-request.path
+```
+
 ### An old binary put back by hand: basalith-collector.service fails
 
 **What you see.** `sudo systemctl status basalith-collector` shows `failed`. If the `alerts` module was on, `basalith-alerts.service` fails too, with `unknown command "alerts"`.
