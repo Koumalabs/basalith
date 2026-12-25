@@ -23,7 +23,7 @@ const formerImage = "valkey/valkey:9.0.0@sha256:00000000000000000000000000000000
 type keysEnv struct {
 	*env
 	log []string
-	// copyErr: the answer of the copy. Without it, the copy writes KeysFile.
+	// copyErr: the answer of the copy. Without it, the copy writes KeysPart.
 	copyErr error
 	// atStart is told each docker command, before it runs.
 	atStart func(line string)
@@ -40,7 +40,7 @@ func (e *keysEnv) Run(ctx context.Context, c system.Cmd) (system.Result, error) 
 		e.log = append(e.log, "copy")
 		require.Contains(e.t, c.Secrets, adminPw)
 		require.Contains(e.t, c.Env, "VALKEYCLI_AUTH="+adminPw)
-		require.NoError(e.t, os.WriteFile(filepath.Join(e.root, cachesetup.KeysFile+".part"), []byte("half"), 0o600))
+		require.NoError(e.t, os.WriteFile(filepath.Join(e.root, cachesetup.KeysPart), []byte("half"), 0o600))
 		if e.slow {
 			<-ctx.Done()
 			return system.Result{}, ctx.Err()
@@ -48,7 +48,6 @@ func (e *keysEnv) Run(ctx context.Context, c system.Cmd) (system.Result, error) 
 		if e.copyErr != nil {
 			return system.Result{}, e.copyErr
 		}
-		require.NoError(e.t, os.Rename(filepath.Join(e.root, cachesetup.KeysFile+".part"), filepath.Join(e.root, cachesetup.KeysFile)))
 		return system.Result{}, nil
 	}
 	for _, v := range []string{"stop", "rm", "run", "restart", "start", "unpause"} {
@@ -87,7 +86,7 @@ func (e *keysEnv) ensure() cachesetup.Result {
 
 func (e *keysEnv) noCopyLeft() {
 	e.t.Helper()
-	for _, p := range []string{cachesetup.KeysFile, cachesetup.KeysFile + ".part"} {
+	for _, p := range []string{cachesetup.KeysFile, cachesetup.KeysDir} {
 		_, err := os.Lstat(filepath.Join(e.root, p))
 		assert.ErrorIs(e.t, err, os.ErrNotExist, p)
 	}
@@ -245,7 +244,8 @@ func TestKeys_LeftoverErasedFirst(t *testing.T) {
 	for _, status := range []string{"running", "exited"} {
 		e := newKeysEnv(t, cachesetup.Image)
 		existing(e.env, status, cachesetup.Image)
-		for _, p := range []string{cachesetup.KeysFile, cachesetup.KeysFile + ".part"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(e.root, cachesetup.KeysDir), 0o700))
+		for _, p := range []string{cachesetup.KeysFile, cachesetup.KeysPart} {
 			require.NoError(t, os.WriteFile(filepath.Join(e.root, p), []byte("old"), 0o600))
 		}
 		e.atStart = func(line string) {
@@ -254,6 +254,20 @@ func TestKeys_LeftoverErasedFirst(t *testing.T) {
 			}
 		}
 		e.ensure()
+	}
+}
+
+// The accesses were deleted (users.acl) and the image changes in the same run:
+// their keys must not come back, or a new access with an old name would read
+// them.
+func TestKeys_DeletedAccessesAreNotKept(t *testing.T) {
+	for _, image := range []string{formerImage, cachesetup.Image} {
+		e := newKeysEnv(t, image)
+		require.NoError(t, os.Remove(filepath.Join(e.root, cachesetup.ACLFile)))
+		res := e.ensure()
+		assert.NotContains(t, e.log, "copy")
+		assert.Equal(t, cachesetup.KeysEmptied, res.Keys)
+		assert.Equal(t, "its accesses had been deleted", res.Why)
 	}
 }
 

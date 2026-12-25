@@ -19,9 +19,13 @@ import (
 const (
 	keysName = "cache-keys.rdb"
 	KeysFile = ACLDir + "/" + keysName
-	// keysPart is the copy being written. Valkey never loads it: a server that
-	// loses power halfway would otherwise find half a copy and refuse to start.
-	keysPart = KeysFile + ".part"
+	// keysPart is the copy being written. Only Basalith renames it to
+	// KeysFile, once it is whole: a server that loses power halfway would
+	// otherwise find half a copy, and Valkey would refuse to start. It has a
+	// folder of its own, because a docker exec that is cut short leaves the
+	// copy running in the container: with the folder gone, it writes nowhere.
+	keysDir  = ACLDir + "/cache-keys.tmp"
+	keysPart = keysDir + "/" + keysName
 )
 
 // What became of the keys of a Valkey that had to restart (Result.Keys).
@@ -44,10 +48,9 @@ const (
 // cache.
 var loadTimeout = 15 * time.Second
 
-// copyScript is what the running container runs. sync and mv: KeysFile only
-// ever is a whole copy.
-var copyScript = fmt.Sprintf("umask 077; timeout %d valkey-cli -s %s --user %s --rdb %s && sync %s && mv -f %s %s",
-	copySeconds, Socket, cache.AdminUser, keysPart, keysPart, keysPart, KeysFile)
+// copyScript is what the running container runs.
+var copyScript = fmt.Sprintf("umask 077; timeout %d valkey-cli -s %s --user %s --rdb %s && sync %s",
+	copySeconds, Socket, cache.AdminUser, keysPart, keysPart)
 
 // saved is what saveKeys did.
 type saved struct {
@@ -68,7 +71,7 @@ func lostKeys(format string, args ...any) saved {
 // saveKeys copies the keys of the running Valkey to KeysFile. The reads go on;
 // the writes wait, until Valkey stops if the copy is good, otherwise until
 // saveKeys returns. It never fails: the cache must not block an update.
-func saveKeys(ctx context.Context, r system.Runner, adminPassword string) saved {
+func saveKeys(ctx context.Context, r system.Runner, f system.Files, adminPassword string) saved {
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	a, err := dialFn(dctx, Socket, adminPassword)
@@ -108,6 +111,11 @@ func saveKeys(ctx context.Context, r system.Runner, adminPassword string) saved 
 		defer cancel()
 		_ = a.ResumeWrites(rctx) // otherwise they resume by themselves (writesPaused)
 	}
+	if err := f.MkdirAll(keysDir, 0o700, User, User); err != nil {
+		resume()
+		a.Close()
+		return lostKeys("its keys could not be copied")
+	}
 	cctx, ccancel := context.WithTimeout(ctx, (copySeconds+5)*time.Second)
 	defer ccancel()
 	_, err = r.Run(cctx, system.Cmd{Name: "docker",
@@ -122,6 +130,11 @@ func saveKeys(ctx context.Context, r system.Runner, adminPassword string) saved 
 		if cctx.Err() != nil || errors.As(err, &ee) && ee.Code == 124 {
 			return lostKeys("copying its keys took more than %d s", copySeconds)
 		}
+		return lostKeys("its keys could not be copied")
+	}
+	if err := f.Rename(keysPart, KeysFile); err != nil {
+		resume()
+		a.Close()
 		return lostKeys("its keys could not be copied")
 	}
 	return saved{ok: true, resume: resume, close: a.Close}
@@ -158,7 +171,7 @@ func waitLoaded(ctx context.Context, r system.Runner, adminPassword string) bool
 // eraseKeys deletes the copy, whole or not. RemoveAll: the folder belongs to
 // Valkey, and nothing it could put there must stop an update.
 func eraseKeys(f system.Files) error {
-	return errors.Join(f.RemoveAll(KeysFile), f.RemoveAll(keysPart))
+	return errors.Join(f.RemoveAll(KeysFile), f.RemoveAll(keysDir))
 }
 
 // freeBytes is the free space of the disk that holds path.

@@ -143,7 +143,7 @@ func startRealValkey(t *testing.T, n int) (*realValkey, func(cachesetup.Config) 
 		t.Helper()
 		res, err := cachesetup.Ensure(context.Background(), v, system.Files{Root: v.root}, c, adminPw)
 		require.NoError(t, err)
-		for _, p := range []string{cachesetup.KeysFile, cachesetup.KeysFile + ".part"} {
+		for _, p := range []string{cachesetup.KeysFile, cachesetup.KeysDir} {
 			_, err := os.Lstat(filepath.Join(v.root, p))
 			require.ErrorIs(t, err, os.ErrNotExist)
 		}
@@ -223,6 +223,32 @@ func TestKeys_RealValkeyRefusesTheCopy(t *testing.T) {
 	assert.Equal(t, "Valkey could not load the copy of its keys", res.Why)
 	assert.Equal(t, "0", v.must("DBSIZE"))
 	assert.Equal(t, "OK", v.must("SET", "shop:new", "1"))
+}
+
+// The command is stopped during the copy: docker exec ends, but what it started
+// goes on inside the container. It must not leave the keys on the disk.
+func TestKeys_RealValkeyOrphanCopyLeavesNothing(t *testing.T) {
+	v, _ := startRealValkey(t, 100)
+	ctx, cancel := context.WithCancel(context.Background())
+	v.before = func(args []string) {
+		if args[0] == "exec" {
+			v.must("CONFIG", "SET", "repl-diskless-sync-delay", "2") // a copy that lasts
+			time.AfterFunc(time.Second, cancel)
+		}
+	}
+	c := testConfig()
+	c.Port = 6390
+	_, err := cachesetup.Ensure(ctx, v, system.Files{Root: v.root}, c, adminPw)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Contains(t, v.must("CLIENT", "LIST"), "cmd=sync", "the copy goes on without docker exec")
+	assert.Equal(t, "OK", v.must("SET", "shop:new", "1"), "the writes are back")
+	require.Eventually(t, func() bool { s, err := v.cli("CLIENT", "LIST"); return err == nil && !strings.Contains(s, "cmd=sync") },
+		10*time.Second, 200*time.Millisecond)
+	names, err := os.ReadDir(filepath.Join(v.root, cachesetup.ACLDir))
+	require.NoError(t, err)
+	for _, n := range names {
+		assert.NotContains(t, n.Name(), "cache-keys")
+	}
 }
 
 // valkey-cli stops after 30 s inside the container, with the code Ensure reads.

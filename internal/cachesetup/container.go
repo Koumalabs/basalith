@@ -166,6 +166,14 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 		}
 		status, res.Changed = "running", true
 	}
+	// The accesses the keys belonged to are gone with the ACL file: a new
+	// access with an old name must not read them.
+	keep := func() saved {
+		if newACL {
+			return lostKeys("its accesses had been deleted")
+		}
+		return saveKeys(ctx, r, f, adminPassword)
+	}
 	var a Admin // to the Valkey that runs in the end
 	switch {
 	case !exists:
@@ -178,7 +186,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 			return run()
 		}
 		if status == "running" {
-			if a, err = relaunch(ctx, r, f, c.Port, adminPassword, saveKeys(ctx, r, adminPassword), &res, replace); err != nil {
+			if a, err = relaunch(ctx, r, f, c.Port, adminPassword, keep(), &res, replace); err != nil {
 				return res, err
 			}
 		} else {
@@ -191,9 +199,8 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 		// A running Valkey keeps the ACL it loaded: a first ACL file written
 		// now (users.acl deleted to reset a lost admin password) reaches it
 		// only through a restart. Without it, the old ACL keeps answering
-		// WRONGPASS, and its next ACL SAVE would overwrite the new file. The
-		// accesses the keys belonged to are gone: they are not kept.
-		if a, err = relaunch(ctx, r, f, c.Port, adminPassword, lostKeys("its accesses had been deleted"), &res, restart); err != nil {
+		// WRONGPASS, and its next ACL SAVE would overwrite the new file.
+		if a, err = relaunch(ctx, r, f, c.Port, adminPassword, keep(), &res, restart); err != nil {
 			return res, err
 		}
 	}
@@ -215,7 +222,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	}
 	if len(stale) > 0 && !tune(ctx, a, stale) {
 		a.Close()
-		if a, err = relaunch(ctx, r, f, c.Port, adminPassword, saveKeys(ctx, r, adminPassword), &res, restart); err != nil {
+		if a, err = relaunch(ctx, r, f, c.Port, adminPassword, keep(), &res, restart); err != nil {
 			return res, err
 		}
 	} else if len(stale) > 0 {

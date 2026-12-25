@@ -11,6 +11,11 @@ func SetTiming(timeout, interval time.Duration) (restore func()) {
 	return func() { readyTimeout, readyInterval, loadTimeout = t, i, l }
 }
 
+const (
+	KeysDir  = keysDir
+	KeysPart = keysPart
+)
+
 func SetLoadTimeout(d time.Duration) (restore func()) {
 	l := loadTimeout
 	loadTimeout = d
