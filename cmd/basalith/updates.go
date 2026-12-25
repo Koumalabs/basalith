@@ -80,6 +80,14 @@ func runUpdatesApply() (updates.ApplyDeps, func(), error) {
 	return d, func() {}, err
 }
 
+func openUpdatesRequests() (cli.UpdatesRequests, error) {
+	uid, _, err := system.LookupIDs("basalith", "")
+	if err != nil {
+		return cli.UpdatesRequests{}, err
+	}
+	return cli.UpdatesRequests{Files: system.Files{}, Owner: uint32(uid)}, nil
+}
+
 // updatesApplyDeps reads the basalith.conf settings (updates module,
 // time slot, network, backup module); unreadable: an error, and nothing
 // is applied (the files and the clock are returned anyway, to

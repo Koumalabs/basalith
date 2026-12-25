@@ -294,6 +294,7 @@ func newHealthFix(t *testing.T) *healthFix {
 	makeHealthSpool(t, root)
 	makeHealthPoolSpool(t, root)
 	makeHealthDomainSpool(t, root)
+	makeHealthUpdatesSpool(t, root)
 
 	fake := systemtest.New(t)
 	fake.On("ss -ltnpH", out(healthyListeners), nil)
@@ -327,18 +328,19 @@ func newHealthFix(t *testing.T) *healthFix {
 		FreePercent: func(string) (float64, error) { return 40, nil },
 	}
 	fx.units = &unitsRunner{Runner: fake, state: map[string]unitProps{
-		units.ConsoleService:    stableService,
-		units.CertRenewTimer:    {"active", "waiting", "0", "inv-t1"},
-		units.BackupTimer:       {"active", "waiting", "0", "inv-t2"},
-		units.PoolerLogService:  stableService,
-		units.CollectorService:  {"active", "running", "0", "inv-c"},
-		units.LogTrimTimer:      {"active", "waiting", "0", "inv-t3"},
-		units.InventoryTimer:    {"active", "waiting", "0", "inv-t4"},
-		units.UpdatesCheckTimer: {"active", "waiting", "0", "inv-t5"},
-		units.AlertsRequestPath: {"active", "waiting", "0", "inv-p1"},
-		units.PoolRequestPath:   {"active", "waiting", "0", "inv-p2"},
-		units.DomainRequestPath: {"active", "waiting", "0", "inv-p3"},
-		units.UpdatesAutoTimer:  {"active", "waiting", "0", "inv-t6"},
+		units.ConsoleService:     stableService,
+		units.CertRenewTimer:     {"active", "waiting", "0", "inv-t1"},
+		units.BackupTimer:        {"active", "waiting", "0", "inv-t2"},
+		units.PoolerLogService:   stableService,
+		units.CollectorService:   {"active", "running", "0", "inv-c"},
+		units.LogTrimTimer:       {"active", "waiting", "0", "inv-t3"},
+		units.InventoryTimer:     {"active", "waiting", "0", "inv-t4"},
+		units.UpdatesCheckTimer:  {"active", "waiting", "0", "inv-t5"},
+		units.AlertsRequestPath:  {"active", "waiting", "0", "inv-p1"},
+		units.PoolRequestPath:    {"active", "waiting", "0", "inv-p2"},
+		units.DomainRequestPath:  {"active", "waiting", "0", "inv-p3"},
+		units.UpdatesRequestPath: {"active", "waiting", "0", "inv-p4"},
+		units.UpdatesAutoTimer:   {"active", "waiting", "0", "inv-t6"},
 	}, ctrs: map[string]ctrProps{"basalith-postgres": stableCtr, "basalith-pgbouncer": stableCtr}}
 	fx.d.Runner = fx.units
 	fx.d.Sleep = func(_ context.Context, d time.Duration) error { fx.sleeps = append(fx.sleeps, d); return nil }

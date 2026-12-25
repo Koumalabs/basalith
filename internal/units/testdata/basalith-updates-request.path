@@ -1,0 +1,11 @@
+[Unit]
+Description=Basalith console requests for updates
+After=systemd-tmpfiles-setup.service
+
+[Path]
+DirectoryNotEmpty=/run/basalith/updates/requests
+Unit=basalith-updates-request.service
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target

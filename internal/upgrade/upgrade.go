@@ -79,18 +79,18 @@ var rollbackUnits = []string{units.ConsoleService, units.PoolerLogService}
 // can run: they are removed (Deps.ForgetUnits) before moving
 // to a binary that does not know them, otherwise they would restart in a loop
 // on an unknown command.
-var ForgottenUnits = []string{units.CollectorService, units.AlertsService, units.AlertsTimer, units.InventoryService, units.InventoryTimer, units.UpdatesCheckService, units.UpdatesCheckTimer, units.UpdatesAutoService, units.UpdatesAutoTimer, units.AlertsRequestPath, units.AlertsRequestService, units.PoolRequestPath, units.PoolRequestService, units.DomainRequestPath, units.DomainRequestService}
+var ForgottenUnits = []string{units.CollectorService, units.AlertsService, units.AlertsTimer, units.InventoryService, units.InventoryTimer, units.UpdatesCheckService, units.UpdatesCheckTimer, units.UpdatesAutoService, units.UpdatesAutoTimer, units.AlertsRequestPath, units.AlertsRequestService, units.PoolRequestPath, units.PoolRequestService, units.DomainRequestPath, units.DomainRequestService, units.UpdatesRequestPath, units.UpdatesRequestService}
 
 // StoppedOnRollback are disabled and stopped at each rollback,
 // before the apply of the old binary: if it does not know "basalith
 // inventory", "basalith updates check", "basalith updates apply",
 // "basalith alerts request", "basalith pool request", "basalith domain
-// request" or "basalith firewall refresh", the timer (or the .path unit, at
+// request", "basalith updates request" or "basalith firewall refresh", the timer (or the .path unit, at
 // each console drop or change of the sshd configuration) would make its
 // service fail; if it knows it, its apply enables it again (like the next
 // installation or update). A unit that is not installed (the firewall's
 // with UFW or the module off) is left out by Deps.DisableUnits.
-var StoppedOnRollback = []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath,
+var StoppedOnRollback = []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath, units.UpdatesRequestPath,
 	firewall.SSHPathName, firewall.SSHServiceName}
 
 // ErrBusy: the common lock is held. All the commands that change the
@@ -1392,15 +1392,25 @@ func execError(line string, err error) error {
 	return fmt.Errorf("%s failed: %w", line, err)
 }
 
+// ApplyLockPath: held by "updates apply" (every night) and "updates request"
+// (the console) from the reading of the settings to the writing of the history,
+// so that they never decide at the same time.
+const ApplyLockPath = "/var/lib/basalith/updates-apply.lock"
+
+// ApplyLock is FileLock on ApplyLockPath.
+func ApplyLock(f system.Files) func() (func(), error) { return lockFile(f, ApplyLockPath) }
+
 // FileLock returns the Lock function of Deps: exclusive flock, without waiting, on
 // LockPath (regular file, owned by root outside tests). ErrBusy if it is held.
 // It is the common lock of the commands that change the machine; "upgrade
 // apply", child of "upgrade", runs under the lock of its parent.
-func FileLock(f system.Files) func() (func(), error) {
+func FileLock(f system.Files) func() (func(), error) { return lockFile(f, LockPath) }
+
+func lockFile(f system.Files, path string) func() (func(), error) {
 	return func() (func(), error) {
-		file, err := f.OpenLock(LockPath, 0o600)
+		file, err := f.OpenLock(path, 0o600)
 		if err != nil {
-			return nil, fmt.Errorf("lock %s: %w", LockPath, err)
+			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 		st, err := file.Stat()
 		if err == nil && !st.Mode().IsRegular() {
@@ -1413,14 +1423,14 @@ func FileLock(f system.Files) func() (func(), error) {
 		}
 		if err != nil {
 			_ = file.Close()
-			return nil, fmt.Errorf("lock %s refused: %w", LockPath, err)
+			return nil, fmt.Errorf("lock %s refused: %w", path, err)
 		}
 		if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			_ = file.Close()
 			if errors.Is(err, syscall.EWOULDBLOCK) {
 				return nil, ErrBusy
 			}
-			return nil, fmt.Errorf("lock %s: %w", LockPath, err)
+			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 		return func() { _ = file.Close() }, nil // closing releases the lock
 	}

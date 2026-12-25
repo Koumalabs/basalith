@@ -34,7 +34,7 @@ func startUpdatesCheck(ctx context.Context, deps Deps, out io.Writer) {
 }
 
 // newUpdatesCommand builds the `updates` command: `auto-reboot` is public,
-// `check` and `apply` are hidden. `check` is started as root by basalith-updates-check.timer every day (and by
+// `check`, `apply` and `request` are hidden. `check` is started as root by basalith-updates-check.timer every day (and by
 // hand when doctor suggests it).
 func newUpdatesCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
@@ -81,7 +81,7 @@ func newUpdatesCommand(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(verify, newUpdatesApplyCommand(deps), newUpdatesAutoRebootCommand(deps))
+	cmd.AddCommand(verify, newUpdatesApplyCommand(deps), newUpdatesRequestCommand(deps), newUpdatesAutoRebootCommand(deps))
 	return cmd
 }
 
@@ -105,6 +105,16 @@ func newUpdatesApplyCommand(deps Deps) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if deps.UpdatesApply == nil {
 				return &ExitError{Code: 1, Msg: "Applying the updates is not available"}
+			}
+			if deps.UpdatesLock != nil {
+				unlock, err := deps.UpdatesLock()
+				if errors.Is(err, upgrade.ErrBusy) {
+					fmt.Fprintln(out, "An update asked for in the console is running: nothing to do tonight.")
+					return nil
+				} else if err != nil {
+					return &ExitError{Code: 1, Msg: "Applying the updates failed: " + err.Error()}
+				}
+				defer unlock()
 			}
 			d, cleanup, err := deps.UpdatesApply()
 			if cleanup != nil {

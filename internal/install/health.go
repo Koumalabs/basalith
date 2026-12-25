@@ -399,6 +399,7 @@ var (
 		{unit: units.AlertsRequestPath, timer: true},
 		{unit: units.PoolRequestPath, timer: true},
 		{unit: units.DomainRequestPath, timer: true},
+		{unit: units.UpdatesRequestPath, timer: true},
 	}
 	consoleUnits = []unitSpec{{unit: units.ConsoleService, timer: false}}
 	certUnits    = []unitSpec{{unit: units.CertRenewTimer, timer: true}}
@@ -462,9 +463,10 @@ func unitFix(u unitSpec) string {
 	// (start-limit-hit): the failed state is reset before
 	// restarting them.
 	for path, service := range map[string]string{
-		units.AlertsRequestPath: units.AlertsRequestService,
-		units.PoolRequestPath:   units.PoolRequestService,
-		units.DomainRequestPath: units.DomainRequestService,
+		units.AlertsRequestPath:  units.AlertsRequestService,
+		units.PoolRequestPath:    units.PoolRequestService,
+		units.DomainRequestPath:  units.DomainRequestService,
+		units.UpdatesRequestPath: units.UpdatesRequestService,
 	} {
 		if u.unit == path {
 			return "Look at sudo journalctl -u " + strings.TrimSuffix(service, ".service") + " for the cause, then run sudo systemctl reset-failed " +
@@ -705,7 +707,7 @@ func (d HealthDeps) consoleResult(set modules.Set, st stable) hostcheck.Result {
 var consoleSpools = []struct {
 	paths units.SpoolPaths
 	page  string
-}{{units.AlertsSpool, "Alerts"}, {units.PoolSpool, "Pool"}, {units.DomainSpool, "Domain"}}
+}{{units.AlertsSpool, "Alerts"}, {units.PoolSpool, "Pool"}, {units.DomainSpool, "Domain"}, {units.UpdatesSpool, "Updates"}}
 
 // withSpool adds to the console line the state of the folders where it
 // drops its requests (units.OpenSpoolAt). Refused, the requests service

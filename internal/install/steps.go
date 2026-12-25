@@ -1191,6 +1191,10 @@ func stepBackups(ctx context.Context, r *run) (string, error) {
 	if err := units.EnableNow(ctx, r.i.Runner, units.DomainRequestPath); err != nil {
 		return "", err
 	}
+	// And for the updates one (the install button of the Updates page).
+	if err := units.EnableNow(ctx, r.i.Runner, units.UpdatesRequestPath); err != nil {
+		return "", err
+	}
 	if err := r.restartIfRedoing(ctx, units.CollectorService); err != nil {
 		return "", err
 	}

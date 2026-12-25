@@ -194,6 +194,16 @@ func WriteAttempts(f FS, as []Attempt) error {
 	return nil
 }
 
+// AddAttempt adds a to the end of the history. An unreadable history is left as
+// it is, with an error: Apply keeps a copy of it before starting a new one.
+func AddAttempt(f FS, a Attempt) error {
+	as, err := ReadAttempts(f)
+	if err != nil {
+		return err
+	}
+	return WriteAttempts(f, append(as, a))
+}
+
 // cleanAttempt reviews an entry (see ReadAttempts).
 func cleanAttempt(a Attempt) (Attempt, bool) {
 	if a.Version != "" && !release.Published(a.Version) {

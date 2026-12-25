@@ -130,6 +130,12 @@ type Deps struct {
 	// restart (systemctl reboot). The command adds the check,
 	// the upgrade, the backups and the lock. The returned function releases.
 	UpdatesApply func() (updates.ApplyDeps, func(), error)
+	// UpdatesRequests prepares "basalith updates request" (requests from the
+	// console's Updates page); nil: unavailable.
+	UpdatesRequests func() (UpdatesRequests, error)
+	// UpdatesLock takes, without waiting, the lock shared by "updates apply" and
+	// "updates request" (upgrade.ApplyLock); held: upgrade.ErrBusy. nil: none.
+	UpdatesLock func() (func(), error)
 	// UpdatesReboot prepares "basalith updates auto-reboot"; the returned
 	// function releases. Set does not take the common lock: the command holds it.
 	UpdatesReboot func() (UpdatesRebootService, func(), error)
