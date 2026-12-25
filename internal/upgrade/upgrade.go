@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
 	"github.com/basalith/basalith/internal/hostcheck"
@@ -155,7 +156,33 @@ type Report struct {
 	// reconcile (install.Summary.Downtime); zero without a restart or
 	// for a binary that does not measure it.
 	Downtime time.Duration `json:"downtime,omitempty"`
+	// CacheKeys, CacheWhy, CacheDowntime: what became of the keys of a Valkey
+	// that was restarted (cachesetup.Result); absent from the report of an
+	// older candidate.
+	CacheKeys     string        `json:"cacheKeys,omitempty"`
+	CacheWhy      string        `json:"cacheWhy,omitempty"`
+	CacheDowntime time.Duration `json:"cacheDowntime,omitempty"`
 }
+
+// Steps of an update (Deps.OnStep), in order. StepRollback only comes after a
+// failure.
+const (
+	StepPrepare  = "prepare" // download, signature, checks
+	StepBackup   = "backup"
+	StepInstall  = "install"
+	StepVerify   = "verify"
+	StepRollback = "rollback"
+)
+
+const (
+	// CheckingLine is printed by "upgrade apply" when it starts to verify the
+	// installation. "upgrade" runs the apply of another version: it reads the
+	// line there. A version that writes it otherwise only loses StepVerify.
+	CheckingLine = "Checking the installation…"
+	// cacheEmptiedLine starts the line "upgrade apply" prints when the keys of
+	// the cache were lost, with the reason and a final period.
+	cacheEmptiedLine = "The cache was emptied: "
+)
 
 // FS reads and writes the files (system.Files satisfies it). Write is atomic.
 type FS interface {
@@ -247,6 +274,8 @@ type Deps struct {
 	// restarted, measured cut); never on failure or
 	// rollback. nil: nothing.
 	OnReport func(Report)
+	// OnStep is told each step as it starts. nil: nothing.
+	OnStep func(step string)
 }
 
 // candidate is the binary that will replace the one in place.
@@ -263,6 +292,13 @@ type upgrader struct {
 	known   []string      // items already failing before (--allow-unhealthy, failureKeys)
 	screen  *Screen       // screen that never blocks
 	resumed *State        // interrupted update canceled in this run
+	emptied string        // line of an apply that emptied the cache
+}
+
+func (u *upgrader) step(s string) {
+	if u.d.OnStep != nil {
+		u.d.OnStep(s)
+	}
 }
 
 // Run updates Basalith. The returned error is the full message for
@@ -333,6 +369,7 @@ func (u *upgrader) run(ctx context.Context, o Options) error {
 		u.say("\n")
 	}
 
+	u.step(StepPrepare)
 	// Up to replace, no exit changed anything more (unchanged).
 	if err := u.d.Installed(); err != nil {
 		return unchanged(fmt.Errorf("Error: %s", err))
@@ -660,6 +697,7 @@ func withCopy[T any](parent string, bin []byte, f func(path string) (T, error)) 
 // replace does steps 2 to 6: backup, copy of the old binary,
 // writing of the new one, apply, then rollback if apply fails.
 func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur []byte) error {
+	u.step(StepBackup)
 	u.say("Backing up all the databases before the update…\n")
 	paths, err := u.d.Backup(ctx)
 	if err != nil {
@@ -690,18 +728,20 @@ func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur
 		return fmt.Errorf("Cannot write %s: %s\nBasalith %s stayed in place. Check the disk space (df -h /usr/local), then run sudo basalith upgrade again.", BinaryPath, err, from)
 	}
 
+	u.step(StepInstall)
 	u.say("Putting Basalith %s in place…\n", cand.version)
 	rep, err := u.applyCandidate(ctx, cand)
 	if err != nil {
+		u.step(StepRollback)
 		u.say("\nThe update failed: going back to Basalith %s.\n", from)
 		restarted, rerr := u.rollback(ctx, st)
 		if rerr != nil {
 			return u.incoherent(from, rerr)
 		}
 		if restarted {
-			return fmt.Errorf("The update to Basalith %s failed: %s\nBasalith %s was put back in place.\n%s\nFull log: %s", cand.version, err, from, mayRemain(cand.version), LogPath)
+			return fmt.Errorf("The update to Basalith %s failed: %s\nBasalith %s was put back in place.\n%s\n%sFull log: %s", cand.version, err, from, mayRemain(cand.version), u.emptied, LogPath)
 		}
-		return fmt.Errorf("The update to Basalith %s failed: %s\nBasalith %s was put back in place and its configuration reapplied.\nFull log: %s", cand.version, err, from, LogPath)
+		return fmt.Errorf("The update to Basalith %s failed: %s\nBasalith %s was put back in place and its configuration reapplied.\n%sFull log: %s", cand.version, err, from, u.emptied, LogPath)
 	}
 	st.Phase = Applied
 	if err := u.writeState(&st); err != nil {
@@ -729,6 +769,12 @@ func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur
 	if rep.PoolerRecreated {
 		u.say("the pooler was restarted: a few seconds of refused connections\n")
 	}
+	switch rep.CacheKeys {
+	case cachesetup.KeysKept:
+		u.say("The cache was restarted: its keys were kept, %s of downtime.\n", waited(rep.CacheDowntime))
+	case cachesetup.KeysEmptied:
+		u.say("The cache was restarted and emptied: %s.\n", rep.CacheWhy)
+	}
 	return nil
 }
 
@@ -753,7 +799,11 @@ func (u *upgrader) applyCandidate(ctx context.Context, cand candidate) (Report, 
 			return Report{}, err
 		}
 	}
-	return u.apply(ctx)
+	return u.apply(ctx, func(line string) {
+		if line == CheckingLine {
+			u.step(StepVerify)
+		}
+	})
 }
 
 // rollback puts PreviousPath back in place and makes it reapply its
@@ -787,7 +837,7 @@ func (u *upgrader) rollback(ctx context.Context, st State) (restarted bool, err 
 	u.stopOnRollback(ctx)
 	var aerr error
 	if u.d.SupportsApply(ctx, BinaryPath) {
-		_, aerr = u.apply(ctx)
+		_, aerr = u.apply(ctx, nil)
 		if aerr != nil {
 			aerr = fmt.Errorf("the configuration of Basalith %s could not be reapplied: %w", st.From, aerr)
 		}
@@ -828,9 +878,17 @@ func (u *upgrader) stopOnRollback(ctx context.Context) {
 }
 
 // apply runs "upgrade apply" of the installed binary; its output goes through
-// the masking of secrets, line by line, before the screen and the log.
-func (u *upgrader) apply(ctx context.Context) (Report, error) {
-	w := &lineRedactor{w: u.tee(), secrets: u.d.Secrets}
+// the masking of secrets, line by line, before the screen and the log. onLine,
+// if given, is told each line.
+func (u *upgrader) apply(ctx context.Context, onLine func(line string)) (Report, error) {
+	w := &lineRedactor{w: u.tee(), secrets: u.d.Secrets, onLine: func(line string) {
+		if strings.HasPrefix(line, cacheEmptiedLine) {
+			u.emptied = line + "\n"
+		}
+		if onLine != nil {
+			onLine(line)
+		}
+	}}
 	rep, err := u.d.Apply(ctx, BinaryPath, u.known, w)
 	w.Flush()
 	return rep, err
@@ -898,6 +956,7 @@ func (u *upgrader) redact(s string) string { return system.Redact(s, u.d.Secrets
 type lineRedactor struct {
 	w       io.Writer
 	secrets []string
+	onLine  func(line string) // told each whole line, masked; nil: nobody
 	buf     []byte
 }
 
@@ -906,6 +965,11 @@ func (r *lineRedactor) Write(p []byte) (int, error) {
 	if i := bytes.LastIndexByte(r.buf, '\n'); i >= 0 {
 		line := system.Redact(string(r.buf[:i+1]), r.secrets)
 		r.buf = append(r.buf[:0], r.buf[i+1:]...)
+		if r.onLine != nil {
+			for l := range strings.Lines(line) {
+				r.onLine(strings.TrimRight(l, "\r\n"))
+			}
+		}
 		if _, err := io.WriteString(r.w, line); err != nil {
 			return len(p), err
 		}
@@ -974,7 +1038,10 @@ func Apply(ctx context.Context, d ApplyDeps) error {
 	if err != nil {
 		return fmt.Errorf("The reconcile failed: %w", err)
 	}
-	fmt.Fprintln(d.Out, "Checking the installation…")
+	if sum.CacheKeys == cachesetup.KeysEmptied {
+		fmt.Fprintf(d.Out, "%s%s.\n", cacheEmptiedLine, sum.CacheWhy)
+	}
+	fmt.Fprintln(d.Out, CheckingLine)
 	deadline := d.Now().Add(HealthTimeout)
 	var rs []hostcheck.Result
 	var cleanSince time.Time // start of the run of clean, identical readings
@@ -1029,7 +1096,8 @@ func Apply(ctx context.Context, d ApplyDeps) error {
 		}
 	}
 	if d.WriteReport != nil {
-		rep := Report{PostgresRestarted: sum.PostgresRestarted, PostgresRecreated: sum.PostgresRecreated, PoolerRecreated: sum.PoolerRecreated, PostgresPaused: sum.PostgresPaused, Downtime: sum.Downtime}
+		rep := Report{PostgresRestarted: sum.PostgresRestarted, PostgresRecreated: sum.PostgresRecreated, PoolerRecreated: sum.PoolerRecreated, PostgresPaused: sum.PostgresPaused, Downtime: sum.Downtime,
+			CacheKeys: sum.CacheKeys, CacheWhy: sum.CacheWhy, CacheDowntime: sum.CacheDowntime}
 		if err := d.WriteReport(rep); err != nil {
 			// The update succeeded: only the summary of the restarts will be missing.
 			fmt.Fprintf(d.Out, "Warning: restart summary not passed on: %s\n", err)

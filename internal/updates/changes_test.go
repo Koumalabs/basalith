@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/release"
 	"github.com/basalith/basalith/internal/updates"
 )
@@ -111,4 +112,11 @@ func TestAttempts_SourceAndCache(t *testing.T) {
 		require.Len(t, got, 1)
 		assert.Equal(t, want, [2]string{got[0].Source, got[0].Cache})
 	}
+}
+
+// The two packages name the same thing: the report of an install becomes the
+// history of the updates as is.
+func TestCacheWords(t *testing.T) {
+	assert.Equal(t, cachesetup.KeysKept, updates.CacheKept)
+	assert.Equal(t, cachesetup.KeysEmptied, updates.CacheEmptied)
 }

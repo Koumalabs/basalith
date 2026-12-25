@@ -230,7 +230,8 @@ func autoUpgrade(ctx context.Context, deps Deps, d upgrade.Deps, out io.Writer, 
 		return updates.Outcome{}, nil // already in place: nothing restarted
 	}
 	// Held only if PgBouncer itself was not restarted: its clients were then cut.
-	return updates.Outcome{Downtime: rep.Downtime, Held: rep.PostgresPaused && !rep.PoolerRecreated}, nil
+	return updates.Outcome{Downtime: rep.Downtime, Held: rep.PostgresPaused && !rep.PoolerRecreated,
+		Cache: rep.CacheKeys, CacheWhy: rep.CacheWhy, CacheDowntime: rep.CacheDowntime}, nil
 }
 
 // lastBackup returns the most recent backup, all databases.

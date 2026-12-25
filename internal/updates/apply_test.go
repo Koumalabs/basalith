@@ -56,6 +56,7 @@ type applyEnv struct {
 	upgradeErr error
 	downtime   time.Duration
 	held       bool
+	cache      string
 	onUpgrade  func()
 	supports   bool
 	backupsOn  bool
@@ -188,7 +189,7 @@ func (e *applyEnv) deps() updates.ApplyDeps {
 			if e.onUpgrade != nil {
 				e.onUpgrade()
 			}
-			return updates.Outcome{Downtime: e.downtime, Held: e.held}, e.upgradeErr
+			return updates.Outcome{Downtime: e.downtime, Held: e.held, Cache: e.cache, CacheWhy: "its keys could not be copied"}, e.upgradeErr
 		},
 		SupportsApply: func(_ context.Context, v string) (bool, error) {
 			e.calls = append(e.calls, "supports:"+v)
@@ -1024,6 +1025,16 @@ func TestAttempts_FrenchReasonsNotRecognized(t *testing.T) {
 
 // PgBouncer held the requests during the Postgres restart: the attempt says
 // so, and the output does not speak of downtime.
+func TestApply_RecordsTheCache(t *testing.T) {
+	e := newApplyEnv(t)
+	e.cache = updates.CacheEmptied
+	got := e.apply()
+	require.Len(t, got, 1)
+	assert.Equal(t, updates.CacheEmptied, got[0].Cache)
+	assert.Equal(t, got, e.attempts())
+	assert.Contains(t, e.out.String(), "The cache was emptied: its keys could not be copied.")
+}
+
 func TestApply_InstallsSecurityHeld(t *testing.T) {
 	e := newApplyEnv(t)
 	e.downtime = 4200 * time.Millisecond

@@ -109,6 +109,10 @@ type Summary struct {
 	// pgsetup.Result.Downtime and poolersetup.Result.Downtime); zero without a
 	// restart.
 	Downtime time.Duration
+	// CacheKeys, CacheWhy, CacheDowntime: what became of the keys of a Valkey
+	// that was restarted (Keys, Why and Downtime of cachesetup.Result).
+	CacheKeys, CacheWhy string
+	CacheDowntime       time.Duration
 	// Restarted: the systemd units restarted in a reconcile.
 	Restarted []string
 	// ProvidedCert: the certificate module is disabled; the end of
@@ -869,6 +873,7 @@ type run struct {
 	// unchanged: the current step changed nothing ("unchanged" detail).
 	unchanged bool
 	pg        pgsetup.Result
+	valkey    cachesetup.Result
 	pooler    poolersetup.Result
 	// st is the current state (for the markers set by the steps).
 	st        *State
@@ -1189,6 +1194,7 @@ func (i *Installer) drive(r *run, start time.Time) (Summary, error) {
 	sum.PostgresPaused = r.pg.Paused
 	sum.PoolerRecreated = r.pooler.Recreated
 	sum.Downtime = r.pg.Downtime + r.pooler.Downtime
+	sum.CacheKeys, sum.CacheWhy, sum.CacheDowntime = r.valkey.Keys, r.valkey.Why, r.valkey.Downtime
 	sum.StatementsReset, sum.Restarted = r.reset, r.restarted
 	sum.Elapsed = i.now().Sub(start)
 	if r.reconcile {

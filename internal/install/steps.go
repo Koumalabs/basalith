@@ -1420,6 +1420,14 @@ func stepCache(ctx context.Context, r *run) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	r.valkey = res
 	r.unchanged = !res.Changed && !res.Tuned
-	return fmt.Sprintf("Valkey on port %d (TLS) · %d MiB of memory · %d clients at most", c.Port, c.MaxMemory>>20, c.MaxClients), nil
+	detail := fmt.Sprintf("Valkey on port %d (TLS) · %d MiB of memory · %d clients at most", c.Port, c.MaxMemory>>20, c.MaxClients)
+	switch res.Keys {
+	case cachesetup.KeysKept:
+		detail += " · restarted, keys kept"
+	case cachesetup.KeysEmptied:
+		detail += " · restarted and emptied: " + res.Why
+	}
+	return detail, nil
 }
