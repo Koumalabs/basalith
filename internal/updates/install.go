@@ -111,6 +111,8 @@ type Run struct {
 	Step string `json:"step,omitempty"`
 	// Message: why it was refused or failed, on one line, without a secret.
 	Message string `json:"message,omitempty"`
+	// Inconsistent: it failed and the previous version could not be put back.
+	Inconsistent bool `json:"inconsistent,omitempty"`
 	// DowntimeSeconds, Held, Cache: as in Attempt. CacheWhy: why the keys of
 	// the cache were lost.
 	DowntimeSeconds int       `json:"downtimeSeconds,omitempty"`

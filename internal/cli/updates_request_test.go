@@ -157,6 +157,25 @@ func TestUpdatesRequest_Fails(t *testing.T) {
 	assert.False(t, as[0].Consumed, "the night keeps its own attempt")
 }
 
+// The page says that the previous version was put back, unless it was not.
+func TestUpdatesRequest_RollbackFailsToo(t *testing.T) {
+	e := newUpdatesReq(t)
+	e.applyErr[updatesNewBin] = errors.New("the pooler does not start")
+	e.ask("v1.4.3")
+	require.Equal(t, 0, e.request())
+	assert.False(t, e.result().Inconsistent)
+
+	e = newUpdatesReq(t)
+	e.applyErr[updatesNewBin] = errors.New("the pooler does not start")
+	e.applyErr[updatesOldBin] = errors.New("Docker does not answer")
+	e.ask("v1.4.3")
+	require.Equal(t, 0, e.request())
+	r := e.result()
+	assert.Equal(t, updates.RunFailed, r.State)
+	assert.True(t, r.Inconsistent)
+	assert.Contains(t, r.Message, "sudo basalith doctor")
+}
+
 // Refused by the update itself, before any change: in the history too.
 func TestUpdatesRequest_RefusedByTheUpdate(t *testing.T) {
 	e := newUpdatesReq(t)

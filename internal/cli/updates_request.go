@@ -124,7 +124,7 @@ func (r *updatesRequest) handle(ctx context.Context, p pendingRequest) {
 		r.refuse(err)
 	default:
 		a.Result, a.Reason = updates.ResultFailed, err.Error()
-		r.run.Message = sentence(err)
+		r.run.Message, r.run.Inconsistent = sentence(err), errors.Is(err, upgrade.ErrInconsistent)
 		r.write(updates.RunFailed)
 	}
 	if herr := updates.AddAttempt(r.f, a); herr != nil {

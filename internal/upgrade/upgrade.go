@@ -124,6 +124,16 @@ func unchanged(err error) error {
 	return &unchangedError{err: err}
 }
 
+// ErrInconsistent is wrapped by an error of Run after which neither version is
+// fully in place: the update failed, and so did the return to the previous one.
+var ErrInconsistent = errors.New("the previous version could not be put back")
+
+// inconsistentError: same text as err, errors.Is(…, ErrInconsistent) is true.
+type inconsistentError struct{ err error }
+
+func (e *inconsistentError) Error() string   { return e.err.Error() }
+func (e *inconsistentError) Unwrap() []error { return []error{e.err, ErrInconsistent} }
+
 // Phase is the step the update is at.
 type Phase string
 
@@ -328,6 +338,9 @@ func Run(ctx context.Context, d Deps, o Options) error {
 		// machine: the refusal that follows is no longer "nothing was changed".
 		if errors.Is(err, ErrNothingChanged) && u.resumed == nil {
 			return unchanged(red)
+		}
+		if errors.Is(err, ErrInconsistent) {
+			return &inconsistentError{err: red}
 		}
 		return red
 	}
@@ -904,7 +917,7 @@ func (u *upgrader) incoherent(from string, err error) error {
 		b.WriteString("The backups made before the update are listed by sudo basalith backup list.\n")
 	}
 	fmt.Fprintf(&b, "Run sudo basalith doctor to see what to fix. Full log: %s", LogPath)
-	return errors.New(b.String())
+	return &inconsistentError{err: errors.New(b.String())}
 }
 
 // ReadState reads StatePath; absent: empty state. doctor and status use it
