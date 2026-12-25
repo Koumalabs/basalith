@@ -221,8 +221,8 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, p Ports) ([]st
 	if err := f.Write(FilterPath, Filter(), 0o644, "root", "root"); err != nil {
 		return installed, writeErr(FilterPath)
 	}
-	// A jail without its filter keeps fail2ban from starting: the cache filter
-	// is written before the jail and removed after it.
+	// fail2ban refuses a jail without its filter: the cache filter is written
+	// before the jail, and removed once fail2ban has let the jail go.
 	if p.Cache != 0 {
 		if err := f.Write(CacheFilterPath, CacheFilter(), 0o644, "root", "root"); err != nil {
 			return installed, writeErr(CacheFilterPath)
@@ -235,18 +235,19 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, p Ports) ([]st
 	if err := f.Write(JailPath, Jail(p), 0o644, "root", "root"); err != nil {
 		return installed, writeErr(JailPath)
 	}
-	if p.Cache == 0 {
-		if err := f.Remove(CacheFilterPath); err != nil {
-			return installed, writeErr(CacheFilterPath)
-		}
-	}
 
-	if err := load(ctx, r, moved(previous, p)); err != nil {
-		if previous != nil {
+	changed := moved(previous, p)
+	if err := load(ctx, r, changed); err != nil {
+		if len(changed) > 0 {
 			// The next run must still see that a port changed.
 			_ = f.Write(JailPath, previous, 0o644, "root", "root")
 		}
 		return installed, err
+	}
+	if p.Cache == 0 {
+		if err := f.Remove(CacheFilterPath); err != nil {
+			return installed, writeErr(CacheFilterPath)
+		}
 	}
 	if err := waitJail(ctx, r, PoolerJail, "fail2ban is not watching the pooler."); err != nil {
 		return installed, err

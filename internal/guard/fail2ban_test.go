@@ -580,3 +580,38 @@ func TestEnsure_PortChangeFailureIsRetried(t *testing.T) {
 		})
 	}
 }
+
+// Whatever fails, every jail in the file has its filter: fail2ban would
+// otherwise refuse the file, the pooler's jail with it.
+func TestEnsure_FailureKeepsJailsAndFiltersTogether(t *testing.T) {
+	ctx := context.Background()
+	for name, next := range map[string]guard.Ports{
+		"cache off":               {Pooler: 6432},
+		"cache off, pooler moved": {Pooler: 7000},
+		"cache moved":             {Pooler: 6432, Cache: 6400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			f := system.Files{Root: root}
+			_, err := guard.Ensure(ctx, ensureFake(t), f, bothPorts)
+			require.NoError(t, err)
+			_, err = guard.Ensure(ctx, ensureFake(t).On(reload, system.Result{}, &system.ExitError{Code: 255}), f, next)
+			require.Error(t, err)
+			got, err := os.ReadFile(filepath.Join(root, jailP))
+			require.NoError(t, err)
+			for _, m := range regexp.MustCompile(`(?m)^filter = (\S+)$`).FindAllStringSubmatch(string(got), -1) {
+				assert.FileExists(t, filepath.Join(root, "etc/fail2ban/filter.d", m[1]+".conf"))
+			}
+
+			// Once fail2ban works again, the change goes through.
+			_, err = guard.Ensure(ctx, ensureFake(t), f, next)
+			require.NoError(t, err)
+			got, err = os.ReadFile(filepath.Join(root, jailP))
+			require.NoError(t, err)
+			assert.Equal(t, string(guard.Jail(next)), string(got))
+			if next.Cache == 0 {
+				assert.NoFileExists(t, filepath.Join(root, cacheFilterP))
+			}
+		})
+	}
+}
