@@ -20,6 +20,20 @@ import (
 	"github.com/basalith/basalith/internal/system"
 )
 
+// Phases of Upgrade.
+const (
+	// UpgradeRunning: a command that changes the server holds the common lock.
+	UpgradeRunning     = "running"
+	UpgradeInterrupted = "interrupted" // an update was cut in the middle
+	UpgradeUnknown     = "unknown"     // the state of the updates is unreadable
+)
+
+// Upgrade is what only root can read of an update: the console offers none
+// while it is there.
+type Upgrade struct {
+	Phase string `json:"phase"`
+}
+
 // Snapshot is the complete inventory. All slices are emitted as "[]",
 // never "null".
 type Snapshot struct {
@@ -32,6 +46,9 @@ type Snapshot struct {
 	Config     []Group   `json:"config"`
 	// Ports: the Ports page; nil (JSON null) when they could not be read.
 	Ports *Ports `json:"ports"`
+	// Upgrade: the update in progress or cut on this server; nil: none (or
+	// written by a version that does not say it).
+	Upgrade *Upgrade `json:"upgrade,omitempty"`
 	// Logs: key = Service.ID; nothing for a missing or disabled service.
 	Logs map[string]Log `json:"logs"`
 }
@@ -169,6 +186,8 @@ type Deps struct {
 	// Ports reads the port lists (ports.Collect); nil or an error: Ports
 	// is null.
 	Ports func(ctx context.Context) (ports.View, error)
+	// Upgrade returns the update in progress or cut; nil: not read.
+	Upgrade func() *Upgrade
 	// CertMode: the certificate mode (letsencrypt, provided, selfsigned, none).
 	CertMode string
 	// CertProbe reads the end date of the certificate served by the pooler (nil:

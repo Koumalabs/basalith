@@ -25,7 +25,7 @@ func newUpdatesEnv(t *testing.T) (*pEnv, system.Files) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "/var/lib/basalith"), 0o755))
 	files := system.Files{Root: root}
-	e.srv.d.Updates = &UpdatesSource{Files: files, Installed: "v1.4.1", Embedded: "18.6",
+	e.srv.d.Updates = &UpdatesSource{Files: files, Installed: "v1.4.1", Embedded: "18.6", Now: time.Now,
 		Settings: func() (UpdatesSettings, error) {
 			return UpdatesSettings{ModuleOn: true, Network: true, Hour: "04:00"}, nil
 		}}
@@ -83,7 +83,7 @@ func TestGetUpdates_NoFile(t *testing.T) {
 	w := e.call("GET", updatesRoute, "")
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
-	assert.JSONEq(t, `{"state":null,"attempts":[],"attemptsUnreadable":false,"auto":true,"network":true,"autoReboot":false,"hour":"04:00","settingsUnreadable":false}`, w.Body.String())
+	assert.JSONEq(t, `{"state":null,"attempts":[],"attemptsUnreadable":false,"auto":true,"network":true,"autoReboot":false,"hour":"04:00","settingsUnreadable":false,"components":[{"name":"postgres","installed":"","kind":"unknown"},{"name":"pgbouncer","installed":"","kind":"unknown"}],"install":{"ready":false,"why":"none"},"run":null,"pending":null}`, w.Body.String())
 }
 
 func TestGetUpdates_Content(t *testing.T) {

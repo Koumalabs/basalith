@@ -26,6 +26,7 @@ import (
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/tlsprobe"
 	"github.com/basalith/basalith/internal/units"
+	"github.com/basalith/basalith/internal/upgrade"
 )
 
 // pgTimeout bounds the connection to Postgres and each inventory read.
@@ -120,6 +121,7 @@ func inventoryDepsWith(ctx context.Context, cfg config.Config, files system.File
 		ModuleSet: set,
 		View:      func() (modules.View, error) { return modules.ReadView(files) },
 		PG:        pg.settings,
+		Upgrade:   func() *inventory.Upgrade { return upgradeInProgress(files) },
 		CertMode:  cfg.CertMode(),
 		// Only if doctor's "tls" check did not read the date.
 		CertProbe: func(ctx context.Context) *time.Time {
@@ -133,6 +135,25 @@ func inventoryDepsWith(ctx context.Context, cfg config.Config, files system.File
 		Masker: system.NewMasker(append(inventory.Secrets(cfg), alerts.ConfSecrets(files)...)),
 	}
 	return d, pg.close
+}
+
+// upgradeInProgress reads the state of the updates, then the lock, then the
+// state again when it says "interrupted": an update that starts or ends in
+// between must not be called interrupted for a minute.
+func upgradeInProgress(f system.Files) *inventory.Upgrade {
+	st, err := upgrade.ReadState(f)
+	switch {
+	case upgrade.Running(f):
+		return &inventory.Upgrade{Phase: inventory.UpgradeRunning}
+	case err != nil:
+		return &inventory.Upgrade{Phase: inventory.UpgradeUnknown}
+	case st.Phase != upgrade.Staged:
+		return nil
+	}
+	if st, err = upgrade.ReadState(f); err == nil && st.Phase != upgrade.Staged {
+		return nil
+	}
+	return &inventory.Upgrade{Phase: inventory.UpgradeInterrupted}
 }
 
 // errPortsNotRead: Health did not run the "ports" check.

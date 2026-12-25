@@ -15,7 +15,10 @@ const (
 // Change is what the latest version of Basalith does to a component. Latest is
 // empty when it is unknown.
 type Change struct {
-	Name, Installed, Latest, Kind string
+	Name      string `json:"name"`
+	Installed string `json:"installed"`
+	Latest    string `json:"latest,omitempty"`
+	Kind      string `json:"kind"`
 }
 
 // Changes compares the components of the binary in place to those of the
