@@ -123,11 +123,10 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	}()
 	// The ACL file belongs to Valkey once it exists: it holds the accesses.
 	// Lstat, never a read: a link or a FIFO must be neither followed nor opened.
+	// A missing one is written once the Valkey that knew the deleted accesses is
+	// stopped, not before: a run cut in between must find it missing again.
 	newACL := false
 	if st, err := f.Lstat(ACLFile); errors.Is(err, fs.ErrNotExist) {
-		if err := f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User); err != nil {
-			return res, fsFailure(err)
-		}
 		newACL = true
 	} else if err != nil {
 		return res, fsFailure(err)
@@ -152,11 +151,29 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 			return res, err
 		}
 	}
+	// writeACL is called with Valkey stopped.
+	writeACL := func() error {
+		if !newACL {
+			return nil
+		}
+		return f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User)
+	}
 	run := func() error {
+		if err := writeACL(); err != nil {
+			return err
+		}
 		_, err := docker(ctx, r, RunArgs(uid, gid, keyGID)...)
 		return err
 	}
 	restart := func() error {
+		if newACL {
+			if _, err := docker(ctx, r, "stop", Container); err != nil {
+				return err
+			}
+			if err := writeACL(); err != nil {
+				return err
+			}
+		}
 		_, err := docker(ctx, r, "restart", Container)
 		return err
 	}
@@ -193,7 +210,9 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 			err, res.Changed = replace(), true
 		}
 	case status != "running":
-		_, err = docker(ctx, r, "start", Container)
+		if err = writeACL(); err == nil {
+			_, err = docker(ctx, r, "start", Container)
+		}
 		res.Changed = true
 	case newACL:
 		// A running Valkey keeps the ACL it loaded: a first ACL file written

@@ -29,12 +29,17 @@ type keysEnv struct {
 	atStart func(line string)
 	// slow: the copy takes until its context ends.
 	slow bool
+	// stopOnCancel: a command fails once the context is canceled.
+	stopOnCancel bool
 }
 
 func (e *keysEnv) Run(ctx context.Context, c system.Cmd) (system.Result, error) {
 	line := strings.Join(append([]string{c.Name}, c.Args...), " ")
 	if e.atStart != nil {
 		e.atStart(line)
+	}
+	if e.stopOnCancel && ctx.Err() != nil {
+		return system.Result{}, ctx.Err()
 	}
 	if strings.Contains(line, "--rdb") {
 		e.log = append(e.log, "copy")
@@ -268,6 +273,33 @@ func TestKeys_DeletedAccessesAreNotKept(t *testing.T) {
 		assert.NotContains(t, e.log, "copy")
 		assert.Equal(t, cachesetup.KeysEmptied, res.Keys)
 		assert.Equal(t, "its accesses had been deleted", res.Why)
+	}
+}
+
+// A run cut before Valkey restarts on the new access file must not make the
+// next one believe that the accesses never changed.
+func TestKeys_DeletedAccessesAreNotKeptAfterACutRun(t *testing.T) {
+	for _, image := range []string{formerImage, cachesetup.Image} {
+		for _, cut := range []string{"docker image inspect ", "docker stop "} {
+			e := newKeysEnv(t, image)
+			p := filepath.Join(e.root, cachesetup.ACLFile)
+			require.NoError(t, os.Remove(p))
+			ctx, cancel := context.WithCancel(context.Background())
+			e.atStart = func(line string) {
+				if strings.HasPrefix(line, cut) {
+					cancel()
+				}
+			}
+			e.stopOnCancel = true
+			_, err := cachesetup.Ensure(ctx, e, e.files, testConfig(), adminPw)
+			require.Error(t, err, cut)
+			assert.NoFileExists(t, p, cut)
+			e.atStart, e.stopOnCancel, e.log = nil, false, nil
+			res := e.ensure()
+			assert.NotContains(t, e.log, "copy")
+			assert.Equal(t, cachesetup.KeysEmptied, res.Keys, "%s %s", image, cut)
+			assert.FileExists(t, p)
+		}
 	}
 }
 
