@@ -22,6 +22,9 @@ import type {
   ServerCache,
   ServerInfo,
   UpdateAttempt,
+  UpdateComponent,
+  UpdateRun,
+  UpdateStep,
   UpdatesResponse,
 } from "../api-types";
 import { DAY, HOUR, MINUTE, noise, round1 } from "./data/clock";
@@ -42,6 +45,7 @@ import {
   poolUsage,
   projectsByName,
   requestId,
+  running,
   serverConnectionsAt,
   state,
   type ModuleName,
@@ -84,7 +88,7 @@ export function serverInfo(now = Date.now()): ServerInfo {
     publicHost: SERVER.host,
     poolerPort: SERVER.poolerPort,
     poolerTLS: true,
-    postgresVersion: SERVER.postgresVersion,
+    postgresVersion: running().postgresVersion,
     connections: serverConnectionsAt(now),
     maxConnections: state.pool.values.maxConnections,
     cpuPercent: round1(cpuAt(now)),
@@ -297,6 +301,8 @@ function services(at: number): InventoryService[] {
 
 // Date of an English check ("Feb 8, 2027"), UTC.
 const englishDate = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const POSTGRES_BEHIND = `Postgres ${SERVER.next.postgresVersion} is out, Basalith ships ${SERVER.postgresVersion}: install ${SERVER.next.version} (sudo basalith upgrade).`;
+
 const formatAge = (ms: number) => (ms / HOUR < 48 ? `${Math.floor(ms / HOUR)} h` : `${Math.floor(ms / DAY)} days`);
 
 function checks(at: number): InventoryCheck[] {
@@ -310,7 +316,6 @@ function checks(at: number): InventoryCheck[] {
   const latest = projectsByName().map((p) => backupsOf(p, at)[0]).filter(Boolean);
   const oldest = latest.reduce((x, b) => Math.max(x, at - Date.parse(b.at)), 0);
   const ports = [SERVER.poolerPort, ...(m.certificate ? [80] : [])].sort((a, b) => a - b).join(", ");
-  const checkedAgo = at - (Math.floor((at - 6 * HOUR - 24 * MINUTE) / DAY) * DAY + 6 * HOUR + 24 * MINUTE);
   return [
     c("modules", "Modules", `${modParts.join(" · ")} · alerts: ${chans.join(", ")}`),
     c("containers", "Containers", "basalith-postgres and basalith-pgbouncer running"),
@@ -330,7 +335,9 @@ function checks(at: number): InventoryCheck[] {
     // the demo writes it in words, like the domain check of the API.
     c("dns", "DNS", `${SERVER.host} points to ${SERVER.ip}`),
     c("updates-auto", "Automatic updates", m.updates ? `basalith-updates-auto.timer active, every night at ${SERVER.updatesHour}` : "disabled: Basalith only warns"),
-    c("updates", "Updates", `${SERVER.latest} available (sudo basalith upgrade) (checked ${formatAge(checkedAgo)} ago)`),
+    state.updates.installed
+      ? c("updates", "Updates", `up to date (checked ${formatAge(Math.max(0, at - Date.parse(state.updates.last!.at)))} ago)`)
+      : { ...c("updates", "Updates", POSTGRES_BEHIND.replace(/\.$/, "")), status: "failed", fix: "Run sudo basalith upgrade." },
   ];
 }
 
@@ -340,10 +347,10 @@ function config(): InventoryGroup[] {
   const secret = (label: string, value: string) => ({ label, value, mono: false, secret: true });
   const ports = [SERVER.poolerPort, ...(state.modules.certificate ? [80] : [])].sort((a, b) => a - b).join(", ");
   return [
-    { id: "server", title: "Server", rows: [mono("Basalith version", SERVER.version), mono("Public address", SERVER.host), mono("Vercel region", `${SERVER.vercelRegion} (Frankfurt)`)] },
+    { id: "server", title: "Server", rows: [mono("Basalith version", running().version), mono("Public address", SERVER.host), mono("Vercel region", `${SERVER.vercelRegion} (Frankfurt)`)] },
     {
       id: "postgres", title: "Postgres", rows: [
-        mono("Version", SERVER.postgresVersion), mono("Port", String(SERVER.postgresPort)),
+        mono("Version", running().postgresVersion), mono("Port", String(SERVER.postgresPort)),
         mono("max_connections", String(state.pool.values.maxConnections)), mono("shared_buffers", SERVER.sharedBuffers),
         mono("effective_cache_size", SERVER.effectiveCacheSize), mono("Locale ICU", SERVER.icuLocale), plain("pg_stat_statements", "active"),
       ],
@@ -412,7 +419,7 @@ function inventoryAt(now: number): number {
 export function inventory(now = Date.now()): InventoryResponse {
   const at = inventoryAt(now);
   return {
-    at: iso(at), version: SERVER.version, durationMs: 2300 + Math.floor(noise("inv", at / MINUTE) * 900),
+    at: iso(at), version: running().version, durationMs: 2300 + Math.floor(noise("inv", at / MINUTE) * 900),
     ageSeconds: Math.max(0, Math.floor((now - at) / 1000)),
     checks: checks(at), modules: modules(), services: services(at), config: config(), ports: portLists(),
   };
@@ -500,7 +507,7 @@ function logLines(id: string, at: number): { at: string; text: string }[] | null
             if (b) add(Date.parse(b.at), `backup ${p.name}: ${(b.sizeBytes / 1024 / 1024).toFixed(1)} MB written to ${SERVER.backupDir}/${b.file}`);
           }
         } else if (base === "basalith-updates-check") {
-          add(start + 2_000, `Basalith ${SERVER.version} installed, ${SERVER.latest} available; Postgres ${SERVER.postgresVersion} up to date; no reboot pending`);
+          add(start + 2_000, `Basalith ${SERVER.version} installed, ${SERVER.next.version} available; Postgres ${SERVER.postgresVersion} behind ${SERVER.next.postgresVersion}; no reboot pending`);
         } else if (base === "basalith-updates-auto") {
           add(start + 1_000, "No security update to install");
         } else if (base === "basalith-cert-renew") {
@@ -528,23 +535,57 @@ route("GET", "/api/v1/server/inventory/logs/{id}", (req) => {
 
 // --- Updates ----------------------------------------------------------------
 
+// An update started from the page, as root would play it, faster.
+export const UPDATE_PICKUP_MS = 600;
+const UPDATE_STEPS: { step: UpdateStep; ms: number }[] = [
+  { step: "prepare", ms: 2_000 }, { step: "backup", ms: 4_000 }, { step: "install", ms: 3_000 }, { step: "verify", ms: 2_400 },
+];
+export const UPDATE_MS = UPDATE_PICKUP_MS + UPDATE_STEPS.reduce((n, s) => n + s.ms, 0);
+
+function settleUpdate(now: number): void {
+  const job = state.updates.job;
+  if (!job || now < job.startedAt + UPDATE_PICKUP_MS) return;
+  const end = job.startedAt + UPDATE_MS;
+  let left = now - job.startedAt - UPDATE_PICKUP_MS;
+  const step = UPDATE_STEPS.find((s) => (left -= s.ms) < 0)?.step ?? "verify";
+  const run: UpdateRun = {
+    id: job.id, from: SERVER.version, version: SERVER.next.version, state: "running", step,
+    startedAt: iso(job.startedAt), at: iso(Math.min(now, end)), elapsedSeconds: Math.floor((Math.min(now, end) - job.startedAt) / 1000),
+  };
+  if (now < end) {
+    state.updates.last = run;
+    return;
+  }
+  state.updates = { installed: true, last: { ...run, state: "installed", downtimeSeconds: 3, held: true }, job: null };
+}
+
 export function updates(now = Date.now()): UpdatesResponse {
-  // The daily check (OnCalendar=daily, random delay): 06:24 UTC.
-  const checked = Math.floor((now - 6 * HOUR - 24 * MINUTE) / DAY) * DAY + 6 * HOUR + 24 * MINUTE + 3_000;
+  settleUpdate(now);
+  const { installed, last, job } = state.updates;
+  const here = running();
+  // The daily check (OnCalendar=daily, random delay): 06:24 UTC. An install is followed by one.
+  const daily = Math.floor((now - 6 * HOUR - 24 * MINUTE) / DAY) * DAY + 6 * HOUR + 24 * MINUTE + 3_000;
+  const checked = installed && last ? Math.max(daily, Date.parse(last.at)) : daily;
   const attempts: UpdateAttempt[] = [
+    ...(installed && last ? [{ at: last.at, version: last.version, result: "installed", downtimeSeconds: 3, held: true, source: "console" } as const] : []),
     { at: iso(dayAt(loadedAt - 11 * DAY, 4, 0, 41)), version: "v0.4.2", result: "installed", downtimeSeconds: 3, held: true },
     { at: iso(dayAt(loadedAt - 23 * DAY, 4, 2, 9)), result: "restarted", downtimeSeconds: 47, packages: ["linux-image-6.8.0-88-generic", "linux-modules-6.8.0-88-generic"] },
     { at: iso(dayAt(loadedAt - 34 * DAY, 4, 0, 37)), version: "v0.4.1", result: "installed", downtimeSeconds: 2, held: true },
   ];
+  const component = (name: UpdateComponent["name"], from: string, to: string): UpdateComponent =>
+    ({ name, installed: from, latest: to, kind: from === to ? "none" : "new" });
   return {
     state: {
       checkedAt: iso(checked),
       basalith: {
-        status: "ok", installed: SERVER.version, latest: SERVER.latest, securitySince: "", postgres: SERVER.postgresVersion,
-        pgbouncer: SERVER.pgbouncerVersion, summary: "Faster table pages on large tables, clearer pool restart messages.",
+        status: "ok", installed: here.version, latest: SERVER.next.version, securitySince: "", postgres: SERVER.next.postgresVersion,
+        pgbouncer: SERVER.next.pgbouncerVersion, summary: `Postgres ${SERVER.next.postgresVersion}, faster table pages on large tables, clearer pool restart messages.`,
         security: false, lastSuccess: iso(checked),
       },
-      postgres: { status: "ok", embedded: SERVER.postgresVersion, upstream: SERVER.postgresVersion, eol: "2030-11-14T00:00:00Z" },
+      postgres: {
+        status: installed ? "ok" : "warning", embedded: here.postgresVersion, upstream: SERVER.next.postgresVersion, eol: "2030-11-14T00:00:00Z",
+        ...(installed ? {} : { behindSince: iso(daily), detail: POSTGRES_BEHIND }),
+      },
       reboot: { required: false },
       ubuntu: { status: "ok", unattended: true, securityPending: 0 },
     },
@@ -555,8 +596,31 @@ export function updates(now = Date.now()): UpdatesResponse {
     autoReboot: false,
     hour: SERVER.updatesHour,
     settingsUnreadable: false,
+    components: [
+      component("postgres", here.postgresVersion, SERVER.next.postgresVersion),
+      component("pgbouncer", here.pgbouncerVersion, SERVER.next.pgbouncerVersion),
+      component("valkey", here.valkeyVersion, SERVER.next.valkeyVersion),
+    ],
+    poolMode: state.pool.values.mode,
+    install: job ? { ready: false, why: "running" } : installed ? { ready: false, why: "none" } : { ready: true },
+    run: last,
+    pending: job?.id ?? null,
   };
 }
+
+// Nothing is installed: the page plays the steps, and a reload starts over.
+route("POST", "/api/v1/server/updates/install", ({ body }) => {
+  if (!isObj(body) || !onlyKeys(body, ["version"]) || !/^v\d+\.\d+\.\d+$/.test(String(body.version))) return fail(400, "invalid_request", msgInvalid);
+  const now = Date.now();
+  settleUpdate(now);
+  if (state.updates.job) return fail(409, "request_pending", "An update is already in progress.");
+  if (state.updates.installed || body.version !== SERVER.next.version) {
+    return fail(409, "update_unavailable", "This version is no longer the one to install: reload the page.");
+  }
+  const id = requestId();
+  state.updates.job = { id, startedAt: now };
+  return { status: 202, body: { id } };
+});
 
 // The UTC time h:m:s of the day of t.
 function dayAt(t: number, h: number, m: number, s: number): number {
