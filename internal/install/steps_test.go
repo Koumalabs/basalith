@@ -32,12 +32,12 @@ type cacheCalls struct {
 // fakeCache replaces the Valkey hooks of fx; Valkey "runs" once ensured.
 func (fx *fixture) fakeCache() *cacheCalls {
 	c := &cacheCalls{}
-	fx.inst.hooks.cache = func(_ context.Context, _ system.Runner, _ system.Files, cfg cachesetup.Config, pw string) (bool, error) {
+	fx.inst.hooks.cache = func(_ context.Context, _ system.Runner, _ system.Files, cfg cachesetup.Config, pw string) (cachesetup.Result, error) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.ensure = append(c.ensure, cfg)
 		c.adminPws = append(c.adminPws, pw)
-		return true, nil
+		return cachesetup.Result{Changed: true}, nil
 	}
 	fx.inst.hooks.removeCache = func(context.Context, system.Runner) error {
 		c.mu.Lock()

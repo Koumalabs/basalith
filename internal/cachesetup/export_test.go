@@ -6,9 +6,15 @@ import (
 )
 
 func SetTiming(timeout, interval time.Duration) (restore func()) {
-	t, i := readyTimeout, readyInterval
-	readyTimeout, readyInterval = timeout, interval
-	return func() { readyTimeout, readyInterval = t, i }
+	t, i, l := readyTimeout, readyInterval, loadTimeout
+	readyTimeout, readyInterval, loadTimeout = timeout, interval, timeout
+	return func() { readyTimeout, readyInterval, loadTimeout = t, i, l }
+}
+
+func SetLoadTimeout(d time.Duration) (restore func()) {
+	l := loadTimeout
+	loadTimeout = d
+	return func() { loadTimeout = l }
 }
 
 func SetLookup(fn func(user, group string) (int, int, error)) (restore func()) {

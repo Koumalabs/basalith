@@ -219,7 +219,7 @@ type hooks struct {
 	// cache installs or updates Valkey (cachesetup.Ensure), removeCache
 	// deletes its container (cachesetup.Remove), reloadCache makes it read
 	// its certificate again (cachesetup.Reload).
-	cache       func(ctx context.Context, r system.Runner, f system.Files, c cachesetup.Config, adminPassword string) (bool, error)
+	cache       func(ctx context.Context, r system.Runner, f system.Files, c cachesetup.Config, adminPassword string) (cachesetup.Result, error)
 	removeCache func(ctx context.Context, r system.Runner) error
 	reloadCache func(ctx context.Context, socket, adminPassword, certFile, keyFile string) error
 }

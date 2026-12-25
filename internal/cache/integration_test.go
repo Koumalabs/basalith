@@ -715,3 +715,47 @@ func TestRefusedLogins_All(t *testing.T) {
 	assert.Empty(t, accesses)
 	assert.Len(t, refused, 25)
 }
+
+// What the installer asks of a running Valkey to keep its keys: settings
+// applied without a restart, writes that wait while the reads go on.
+func TestLive(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, myapp, _ := accessUsers(t, v)
+	require.NoError(t, a.SetConfig(ctx, "maxclients", "321"))
+	got, err := a.Setting(ctx, "maxclients")
+	require.NoError(t, err)
+	assert.Equal(t, "321", got)
+	require.Error(t, a.SetConfig(ctx, "maxclients", "none"))
+
+	before, _, err := a.Size(ctx)
+	require.NoError(t, err)
+	require.NoError(t, do(ctx, myapp, "SET", "myapp:a", "1").Error())
+	keys, mem, err := a.Size(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, before+1, keys)
+	assert.Positive(t, mem)
+
+	require.NoError(t, a.PauseWrites(ctx, 20*time.Second))
+	written := make(chan error, 1)
+	go func() { written <- do(ctx, myapp, "SET", "myapp:b", "1").Error() }()
+	other, err := v.client(t, cache.AdminUser, adminPwIT)
+	require.NoError(t, err)
+	require.NoError(t, do(ctx, other, "GET", "myapp:a").Error(), "the reads go on")
+	select {
+	case err := <-written:
+		t.Fatalf("written during the pause (%v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, a.ResumeWrites(ctx))
+	require.NoError(t, <-written)
+}
+
+// Valkey loads a file of keys when it starts: no access may write one.
+func TestAccess_CannotSaveToDisk(t *testing.T) {
+	v := startValkey(t)
+	_, myapp, _ := accessUsers(t, v)
+	for _, cmd := range [][]string{{"SAVE"}, {"BGSAVE"}, {"SHUTDOWN", "SAVE"}, {"CONFIG", "SET", "save", "1 1"}, {"SYNC"}, {"PSYNC", "?", "-1"}} {
+		requireNoPerm(t, do(context.Background(), myapp, cmd...).Error(), strings.Join(cmd, " "))
+	}
+}

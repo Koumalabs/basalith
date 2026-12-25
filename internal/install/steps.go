@@ -1416,10 +1416,10 @@ func stepCache(ctx context.Context, r *run) (string, error) {
 	}
 	c := cachesetup.Config{Port: r.settings.CachePort, MaxMemory: mem, MaxClients: r.settings.CacheMaxClients,
 		CertFile: cachesetup.CertFile, KeyFile: cachesetup.KeyFile}
-	changed, err := r.h.cache(ctx, r.i.Runner, r.i.Files, c, r.cfg.ValkeyAdminPassword)
+	res, err := r.h.cache(ctx, r.i.Runner, r.i.Files, c, r.cfg.ValkeyAdminPassword)
 	if err != nil {
 		return "", err
 	}
-	r.unchanged = !changed
+	r.unchanged = !res.Changed && !res.Tuned
 	return fmt.Sprintf("Valkey on port %d (TLS) · %d MiB of memory · %d clients at most", c.Port, c.MaxMemory>>20, c.MaxClients), nil
 }
