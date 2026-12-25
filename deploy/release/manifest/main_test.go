@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/components"
 	"github.com/basalith/basalith/internal/pgsetup"
 	"github.com/basalith/basalith/internal/release"
 )
@@ -140,6 +142,18 @@ func TestManifest_Dockerfile(t *testing.T) {
 			assert.Equal(t, tc.want, m.PgBouncer)
 		})
 	}
+}
+
+// components.json carries the exact images of this binary, next to release.json.
+func TestManifest_Components(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "release.json")
+	require.NoError(t, run([]string{"-root", "../../..", "-version", "v9.9.9", "-out", out}, io.Discard))
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(out), "components.json"))
+	require.NoError(t, err)
+	got, err := release.ParseComponents(raw, "v9.9.9")
+	require.NoError(t, err)
+	assert.Equal(t, components.Embedded(), got)
+	assert.Len(t, got, 3)
 }
 
 // The real repository: the generator produces a release.json the server reads.

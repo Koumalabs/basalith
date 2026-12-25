@@ -72,3 +72,7 @@ test -s "$out/release.json" || {
 	echo "prepare.sh: release.json was not written." >&2
 	exit 1
 }
+test -s "$out/components.json" || {
+	echo "prepare.sh: components.json was not written." >&2
+	exit 1
+}

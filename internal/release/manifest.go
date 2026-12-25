@@ -35,14 +35,19 @@ var (
 // signature, then version.txt and release.json, each verified by its signed
 // sum. The binary is never downloaded.
 func (f Fetcher) Latest(ctx context.Context) (Manifest, error) {
-	var zero Manifest
 	sums, served, err := f.verified(ctx, "")
 	if err != nil {
-		return zero, err
+		return Manifest{}, err
 	}
+	return f.manifest(ctx, sums, served)
+}
+
+// manifest reads the release.json of the latest version, already verified as
+// served by its signed sums.
+func (f Fetcher) manifest(ctx context.Context, sums []byte, served string) (Manifest, error) {
 	raw, err := f.getSigned(ctx, "", "release.json", sums)
 	if err != nil {
-		return zero, err
+		return Manifest{}, err
 	}
 	return ParseManifest(raw, served)
 }

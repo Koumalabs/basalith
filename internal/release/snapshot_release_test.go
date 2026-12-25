@@ -29,7 +29,7 @@ func TestSnapshotSignedWithCosign(t *testing.T) {
 	require.NoError(t, err, "run make release-snapshot first")
 
 	// The files that install.sh and `basalith upgrade` require are all listed.
-	for _, name := range []string{"basalith_linux_amd64", "basalith_linux_arm64", "version.txt", "release.json", "install.sh", "basalith.spdx.json"} {
+	for _, name := range []string{"basalith_linux_amd64", "basalith_linux_arm64", "version.txt", "release.json", "components.json", "install.sh", "basalith.spdx.json"} {
 		_, err := ChecksumFor(blob, name)
 		require.NoError(t, err, name)
 	}
