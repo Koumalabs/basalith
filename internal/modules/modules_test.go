@@ -50,7 +50,7 @@ func TestDescribe_Texts(t *testing.T) {
 	on := map[modules.Name]string{
 		modules.Certificate: "Let's Encrypt on port 80, renewed twice a day",
 		modules.Firewall:    "Basalith rules: SSH, the pooler, Tailscale, and the ports of the list",
-		modules.Protection:  "fail2ban on the pooler",
+		modules.Protection:  "fail2ban on the pooler and the cache",
 		modules.Backups:     "every night around 3:00",
 		modules.Cache:       "a shared Valkey cache, one user per database, over TLS",
 		modules.Console:     "web interface, locally or over Tailscale",

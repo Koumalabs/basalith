@@ -756,7 +756,7 @@ Action: Look at what put it there (ls -l …
 
 ## Step 6: Protection against password guessing
 
-This step sets up fail2ban for the pooler (the `protection` module).
+This step sets up fail2ban for the pooler, and for the cache when the `cache` module is on (the `protection` module).
 
 ### fail2ban is not installed
 
@@ -796,10 +796,15 @@ Action: Run "sudo systemctl status fail2ban" and "sudo journalctl -u fail2ban -n
 
 **What to do.** Read its status and its log.
 
-### fail2ban is not watching the pooler
+### fail2ban is not watching the pooler, or the cache
 
 ```text
 Message: fail2ban is not watching the pooler.
+Action: Run "sudo fail2ban-client status …
+```
+
+```text
+Message: fail2ban is not watching the cache.
 Action: Run "sudo fail2ban-client status …
 ```
 

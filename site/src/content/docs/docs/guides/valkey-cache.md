@@ -155,8 +155,30 @@ If the self-signed certificate changes, update `REDIS_CA`. When you [add a domai
 
 - Valkey only answers over TLS; there is no plain port, and the `default` user is off.
 - Each password is 32 random characters. Guessing one is hopeless.
-- **No IP address is banned for the cache.** An IP address of Vercel is shared with other apps, and a failed login cannot be tied to the address reliably. Instead, with the nftables firewall, each IP address can open at most 30 new connections per second (a burst of 60). With UFW, this limit is not applied.
+- **An IP address that guesses is banned** (`protection` module, fail2ban): 5 failed logins in 10 minutes close the cache port to it for an hour, twice as long each time, a week at most. Its access to Postgres is left alone. See [Bans](#bans).
+- With the nftables firewall, each IP address can open at most 30 new connections per second (a burst of 60). With UFW, this limit is not applied.
 - An alert is sent when failed logins burst. See [Alerts](/docs/guides/alerts/).
+
+### Bans
+
+| Failed login | Counts towards a ban |
+|---|---|
+| Without a user name (Valkey reads it as `default`), or with a name that was never an access | Yes |
+| Wrong password on an access that exists | No |
+| On an access deleted less than 30 days ago | No |
+
+An app left with an old `REDIS_URL` is therefore never banned, nor are the other apps that share its address (on Vercel for example). The `Cache` alert tells you about it.
+
+Use the `REDIS_URL` as the console gives it, **with its user name**. A client set up with the password alone logs in as `default`, fails, and gets banned.
+
+See the banned addresses, and lift a ban, on the server:
+
+```sh
+sudo fail2ban-client status basalith-valkey
+sudo fail2ban-client set basalith-valkey unbanip 203.0.113.7
+```
+
+Basalith remembers the names of the accesses from the version that brought these bans on: an access deleted before that update counts as an unknown name.
 
 ## Turn the cache off
 

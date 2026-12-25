@@ -53,7 +53,7 @@ Eight steps follow, each with its duration and a line of detail (a key press sho
 3. **TLS certificate** (`certificate` module), requested from Let's Encrypt by Basalith itself. Without the module, Basalith verifies and uses the certificate you provide.
 4. **Postgres 18**, in a container, sized from the memory the server has free. It runs under the `basalith-postgres` account, with ID 999 when that ID is free and another one otherwise. The summary shows `Postgres memory: … (shared buffers)`.
 5. **Pooler** (PgBouncer, built on the server from sources embedded in the signed binary), with TLS 1.2 at minimum, superusers refused, and a copy of its log (`pgbouncer.log`, kept to the last 50 MiB).
-6. **Protection against password guessing** (`protection` module; fail2ban: 5 failures in 10 minutes, one-hour ban, progressive).
+6. **Protection against password guessing** (`protection` module; fail2ban on the pooler, and on the cache if you turn it on: 5 failures in 10 minutes, one-hour ban, progressive).
 7. **Backups** (`backups` module): one dump per database every night, kept for 14 days, in `/var/lib/basalith/backups`; and the monitoring of the server.
 8. **Console** (`console` module) and administrator account.
 

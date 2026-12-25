@@ -8,7 +8,7 @@ basalith · install                                        step 1/3 · preparati
         certbot), and add basalith cert reload to its renewal
     [x] firewall  Basalith rules: SSH, the pooler, Tailscale, and the ports of
         the list
-    [x] protection  fail2ban on the pooler
+    [x] protection  fail2ban on the pooler and the cache
   › [ ] backups  every night around 3:00
         back up your databases yourself, if you want to
     [ ] cache  a shared Valkey cache, one user per database, over TLS
