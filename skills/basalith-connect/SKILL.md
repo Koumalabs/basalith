@@ -139,6 +139,6 @@ For a dashboard, a BI tool, an external backup or a contractor, create a restric
 | `root certificate file … does not exist` | libpq with `verify-full`: add `&sslrootcert=system` |
 | timeout on port 6432 | port closed at the hosting provider's firewall; test with `nc -vz <host> 6432` |
 | `password authentication failed` | old password (regenerated?), or the role name is wrong; a restricted account is `<db>.<name>`. Five failures in 10 minutes ban the IP for an hour (fail2ban) |
-| cache: `WRONGPASS`, then a timeout on port 6380 | `REDIS_URL` used without its user name: the client logs in as `default`, and five failures in 10 minutes ban the IP from the cache for an hour (fail2ban). Use the URL as the console gives it |
+| cache: `WRONGPASS`, then a timeout on port 6380 | `REDIS_URL` used without its user name: the client logs in as `default`, and five failures in 10 minutes ban the IP from the cache for an hour (fail2ban). Use the URL as the console gives it; ioredis 4 drops the user name unless the URL ends with `?allowUsernameInURI=true` |
 | too many connections / waits | `sudo basalith pool show`, then `pool set --size` (see the `basalith-operate` skill) |
 | other messages | https://basalith.dev/docs/troubleshooting/after-installation/ |

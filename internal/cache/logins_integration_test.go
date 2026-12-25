@@ -16,7 +16,7 @@ import (
 
 type recentNames []string
 
-func (n recentNames) RecentCacheNames(context.Context) ([]string, error) { return n, nil }
+func (n recentNames) RecentCacheNames(context.Context) ([]string, bool, error) { return n, true, nil }
 
 // A real Valkey, the real watchdog and real refused logins: what reaches the
 // journal is what fail2ban counts, and an app left with an old password or a

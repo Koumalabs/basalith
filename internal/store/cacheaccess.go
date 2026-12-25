@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // RecordCacheAccess notes the creation date of a cache access (now); a
@@ -86,15 +84,15 @@ func (s *Store) SeeCacheNames(ctx context.Context, seen map[string]time.Time) er
 }
 
 // RecentCacheNames returns the names of the cache accesses seen within
-// CacheNamesKept, those deleted since included.
-func (s *Store) RecentCacheNames(ctx context.Context) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name FROM cache_names WHERE seen_at >= $1`, time.Now().Add(-CacheNamesKept))
-	if err != nil {
-		return nil, fmt.Errorf("reading the recent names of cache accesses: %w", err)
+// CacheNamesKept, those deleted since included. complete is false while the
+// memory is younger than that: an access deleted before it began is missing.
+func (s *Store) RecentCacheNames(ctx context.Context) (names []string, complete bool, err error) {
+	from := time.Now().Add(-CacheNamesKept)
+	var list []string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT coalesce((SELECT array_agg(name) FROM cache_names WHERE seen_at >= $1), '{}'),
+		       coalesce((SELECT min(since) <= $1 FROM cache_names_since), false)`, from).Scan(&list, &complete); err != nil {
+		return nil, false, fmt.Errorf("reading the recent names of cache accesses: %w", err)
 	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("reading the recent names of cache accesses: %w", err)
-	}
-	return names, nil
+	return list, complete, nil
 }

@@ -18,19 +18,20 @@ import (
 
 // fakeNames answers like the store: the names of the recent accesses.
 type fakeNames struct {
-	names []string
-	err   error
-	hang  bool
-	n     int
+	names   []string
+	partial bool // the memory does not cover 30 days yet
+	err     error
+	hang    bool
+	n       int
 }
 
-func (f *fakeNames) RecentCacheNames(ctx context.Context) ([]string, error) {
+func (f *fakeNames) RecentCacheNames(ctx context.Context) ([]string, bool, error) {
 	f.n++
 	if f.hang {
 		<-ctx.Done()
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
-	return f.names, f.err
+	return f.names, !f.partial, f.err
 }
 
 func refusal(user, ip string) cache.RefusedLogin {
@@ -237,4 +238,19 @@ func TestLogins_ReadFails(t *testing.T) {
 		e.w.Check(context.Background())
 	}
 	assert.Equal(t, 2, strings.Count(e.log.String(), "step=cache_logins"), e.log.String())
+}
+
+// After an update of a server whose cache was on, a name that could be an
+// access deleted before it is in doubt for 30 days. A name no access can have
+// is not.
+func TestLogins_PartialMemory(t *testing.T) {
+	e := newLoginEnv(t, &fakeGuard{logins: replies([]cache.RefusedLogin{
+		refusal("default", "203.0.113.1"),
+		refusal("basalith-admin", "203.0.113.2"),
+		refusal("Root", "203.0.113.3"),
+		refusal("", "203.0.113.4"),
+		refusal("shop-production", "203.0.113.5"),
+	})}, &fakeNames{partial: true})
+	e.w.Check(context.Background())
+	assert.Equal(t, lines("203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"), e.lines.String())
 }

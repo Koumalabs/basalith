@@ -180,3 +180,13 @@ CREATE TABLE IF NOT EXISTS cache_names (
     name    text PRIMARY KEY,
     seen_at timestamptz NOT NULL
 );
+
+-- Since when cache_names is kept, one row: the update that brought the table,
+-- or the beginning of time on a new server (no sample yet), where no access
+-- can have been deleted before.
+CREATE TABLE IF NOT EXISTS cache_names_since (
+    since timestamptz NOT NULL
+);
+INSERT INTO cache_names_since (since)
+SELECT CASE WHEN EXISTS (SELECT 1 FROM metrics) THEN now() ELSE '-infinity' END
+WHERE NOT EXISTS (SELECT 1 FROM cache_names_since);

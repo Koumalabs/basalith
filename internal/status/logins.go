@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/basalith/basalith/internal/cache"
+	"github.com/basalith/basalith/internal/cacheaccess"
 	"github.com/basalith/basalith/internal/guard"
 	"github.com/basalith/basalith/internal/store"
 )
@@ -26,7 +27,9 @@ const (
 // CacheNames gives the names of the accesses that existed lately
 // (store.Store).
 type CacheNames interface {
-	RecentCacheNames(ctx context.Context) ([]string, error)
+	// RecentCacheNames: complete is false while an access deleted lately may
+	// be missing from names.
+	RecentCacheNames(ctx context.Context) (names []string, complete bool, err error)
 }
 
 // UseNames gives the watchdog the memory of the recent accesses, once Postgres
@@ -128,7 +131,7 @@ func (w *CacheWatchdog) unknown(ctx context.Context, refused []cache.RefusedLogi
 	}
 	ctx, cancel := context.WithTimeout(ctx, namesTimeout)
 	defer cancel()
-	list, err := names.RecentCacheNames(ctx)
+	list, complete, err := names.RecentCacheNames(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +142,9 @@ func (w *CacheWatchdog) unknown(ctx context.Context, refused []cache.RefusedLogi
 	}
 	kept := out[:0]
 	for _, r := range out {
-		if !recent[r.User] {
+		// default, basalith* and what no access can be called are never in
+		// doubt, even while the memory is young.
+		if !recent[r.User] && (complete || cacheaccess.ValidateName(r.User) != nil) {
 			kept = append(kept, r)
 		}
 	}
