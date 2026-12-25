@@ -49,6 +49,11 @@ et la dernière adresse a elle-même échoué : elle n'est jamais innocente.
   note les noms présents à chaque passage, à part de `cache_accesses`, qui est
   élaguée. Une suppression, `module disable cache` ou un fichier d'accès perdu
   sont ainsi couverts de la même façon.
+- **Accès supprimés avant la mise à jour** (choix du rédacteur, après
+  relecture) : Basalith ne les connaît pas. Pendant les 30 premiers jours sur
+  un serveur déjà en service, un nom inconnu qui pourrait être celui d'un accès
+  ne compte donc pas ; `default`, `basalith*` et les noms impossibles comptent
+  dès le départ.
 - **Doute = pas de bannissement.** La liste des accès est lue au moment de
   l'échec. Si elle ou celle des noms récents est illisible (Postgres
   arrêté…), rien n'est transmis à fail2ban pour ce relevé.
@@ -59,6 +64,9 @@ et la dernière adresse a elle-même échoué : elle n'est jamais innocente.
 - **Prison `basalith-valkey`.** Port du cache seulement ; mêmes réglages que le
   pooler : 5 échecs en 10 minutes, 1 h, doublée à chaque récidive, 1 semaine au
   plus. Elle lit le journal de `basalith-collector.service`.
+- **Changement de port** (choix du rédacteur, après relecture) : fail2ban garde
+  l'ancien port tant que la prison n'est pas relancée. L'installateur la relance
+  donc, bannissements conservés ; le pooler avait le même défaut.
 - **Portée.** Un bannissement ferme le port du cache, pas celui du pooler : la
   même adresse garde l'accès à Postgres.
 - **Quand.** Seulement si les modules `cache` **et** `protection` sont actifs.
