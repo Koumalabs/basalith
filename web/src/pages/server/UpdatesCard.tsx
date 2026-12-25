@@ -1,15 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Info, MinusCircle } from "lucide-react";
 import { api, ApiError } from "../../api";
 import type { UpdateAttempt, UpdatesResponse, UpdatesState } from "../../api-types";
-import {
-  formatDowntime, dayLabel, whenLabel, newer, parseUpdates, REBOOT_WARN_MS, securityLine, ubuntuLine,
-  UPDATES_ANCHOR, UPDATES_PATH, UPGRADE_CMD,
-} from "../../updates";
+import { formatDowntime, dayLabel, whenLabel, parseUpdates, REBOOT_WARN_MS, ubuntuLine, UPDATES_ANCHOR, UPDATES_PATH } from "../../updates";
 import { useVisiblePoll } from "../../useVisiblePoll";
 import { Label, cn } from "../../ui";
 import Card from "./Card";
 import CommandBlock from "./CommandBlock";
+import { UpdatePanel } from "./UpdatePanel";
+import { useInstall, type Install } from "./useInstall";
 
 // Same pace as the page inventory, tab visible only: no polling faster than
 // the rest of the console. The file changes a few times a day at most.
@@ -21,7 +20,7 @@ const ICONS = { ok: CheckCircle2, warn: AlertTriangle, mute: MinusCircle, info: 
 type Line = { label: string; tone: Tone | "info"; status: string; detail?: ReactNode };
 // The state is read from the icon and the text: no border, stroke, shadow or outline.
 const TONE_TEXT = { ok: "text-brand", warn: "text-warn", mute: "text-t3", info: "text-t1" } as const;
-const SECT = "mx-2 mb-2 rounded-sm bg-bg-alt p-3 empty:hidden";
+const SECT = "mx-2 mb-2 rounded-sm bg-bg-alt p-3";
 const EMPTY = "m-0 px-4 py-3 text-t2";
 
 const RESULTS: Record<UpdateAttempt["result"], string> = {
@@ -31,28 +30,6 @@ const RESULTS: Record<UpdateAttempt["result"], string> = {
   restarted: "restart started",
   announced: "install it yourself",
 };
-
-function basalithLine(s: UpdatesState, build?: string): Line {
-  const b = s.basalith;
-  const installed = b.installed || (build ? `${build} (not a published version)` : "unknown");
-  const detail = `Installed: ${installed}${b.latest ? ` · available: ${b.latest}` : ""}`;
-  const withErr = b.error ? <>{detail}<br />{b.error}</> : detail;
-  switch (b.status) {
-    case "warning":
-      return { label: "Basalith", tone: "warn", status: b.security ? "security update available" : "needs attention", detail: withErr };
-    case "ok":
-      return newer(b.latest, b.installed)
-        ? { label: "Basalith", tone: "info", status: `${b.latest} available`, detail }
-        : { label: "Basalith", tone: "ok", status: "up to date", detail };
-    case "error":
-      return { label: "Basalith", tone: "warn", status: "check failed", detail: withErr };
-    case "not-configured":
-      return { label: "Basalith", tone: "mute", status: "no version source configured", detail };
-    case "disabled":
-      return { label: "Basalith", tone: "mute", status: "network check turned off", detail };
-  }
-  return { label: "Basalith", tone: "mute", status: "unknown state", detail };
-}
 
 function postgresLine(s: UpdatesState): Line {
   const p = s.postgres;
@@ -121,46 +98,24 @@ function Row({ l, checkedAt, now }: { l: Line; checkedAt?: string; now: Date }) 
   );
 }
 
-function Body({ r }: { r: UpdatesResponse }) {
+function Body({ r, install }: { r: UpdatesResponse; install: Install }) {
   const now = new Date();
   const s = r.state;
-  const b = s?.basalith;
-  const sec = s ? securityLine(r, now) : null;
-  const normal = b && !b.security && b.status === "ok" && newer(b.latest, b.installed);
   return (
     <div data-upd-body="">
-      {s ? (
+      <UpdatePanel r={r} install={install} />
+
+      {s && (
         <ul data-upd-rows="" className="m-0 list-none px-0 py-1">
-          {[basalithLine(s, r.build), postgresLine(s), rebootLine(s, now), ubuntuRow(s, now)].map((l) => (
+          {[postgresLine(s), rebootLine(s, now), ubuntuRow(s, now)].map((l) => (
             <Row key={l.label} l={l} checkedAt={s.checkedAt} now={now} />
           ))}
         </ul>
-      ) : (
-        <p className={EMPTY}>Not checked yet: the first check follows the install or update, then one a day.</p>
       )}
 
       <ul data-upd-rows="" className="m-0 list-none px-0 py-1">
         <Row l={restartRow(r)} checkedAt={s?.checkedAt} now={now} />
       </ul>
-
-      {/* Summary and actions: 10 px between them. */}
-      <div data-upd-sect="" className={cn(SECT, "flex flex-col gap-2.5")}>
-        {b?.latest && b.summary && (
-          <p data-upd-sum="" className="text-t2 [overflow-wrap:anywhere]"><Label className="mr-2 inline">{`Basalith ${b.latest}`}</Label>{b.summary}</p>
-        )}
-        {sec && (
-          <div>
-            <p className="text-t1">{`${sec.title}. ${sec.text}`}</p>
-            {sec.cmd && <CommandBlock cmd={sec.cmd} />}
-          </div>
-        )}
-        {normal && (
-          <div>
-            <p className="text-t1">{`Basalith ${b.latest} is available (no security fix). To install it:`}</p>
-            <CommandBlock cmd={UPGRADE_CMD} />
-          </div>
-        )}
-      </div>
 
       <div data-upd-sect="" className={SECT}>
         <Label as="h3" className="mt-0 mb-1.5">Schedule</Label>
@@ -192,7 +147,7 @@ function Body({ r }: { r: UpdatesResponse }) {
         {r.attemptsUnreadable ? (
           <p className="text-t3">Attempt history unreadable: it will be rewritten on the next automatic run.</p>
         ) : r.attempts.length === 0 ? (
-          <p className="text-t3">No automatic attempt yet.</p>
+          <p className="text-t3">No attempt yet.</p>
         ) : (
           <ul data-upd-hist="" className="m-0 grid list-none gap-1.5 p-0">
             {r.attempts.slice(0, 10).map((a, i) => (
@@ -200,7 +155,11 @@ function Body({ r }: { r: UpdatesResponse }) {
                 <time className="whitespace-nowrap text-t3 tabular-nums" dateTime={a.at}>{whenLabel(a.at, now)}</time>
                 <span className="font-medium text-t1">{RESULTS[a.result]}</span>
                 <span className="text-t2 [overflow-wrap:anywhere]">
-                  {[a.version, a.reason, a.downtimeSeconds ? `${a.held ? "requests waited" : "downtime:"} ${formatDowntime(a.downtimeSeconds)}` : ""].filter(Boolean).join(" · ")}
+                  {[
+                    a.version, a.source === "console" ? "from the console" : "", a.reason,
+                    a.downtimeSeconds ? `${a.held ? "requests waited" : "downtime:"} ${formatDowntime(a.downtimeSeconds)}` : "",
+                    a.cache === "emptied" ? "cache emptied" : "",
+                  ].filter(Boolean).join(" · ")}
                 </span>
               </li>
             ))}
@@ -212,16 +171,21 @@ function Body({ r }: { r: UpdatesResponse }) {
 }
 
 // UpdatesCard: card of the Server Updates page (/server/updates, target of
-// the "Details" link of the banner): each check with its state and date,
-// versions, summary, slot, latest attempts, and the command to run when you
-// must act by hand.
+// the "Details" link of the banner): the version to install and its button,
+// each check with its state and date, the schedule and the latest attempts.
 export default function UpdatesCard() {
   const [r, setR] = useState<UpdatesResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const install = useInstall(r, setR);
+  const opened = useRef(false);
 
+  // An update in progress is read by useInstall, more often.
   useVisiblePoll(async (signal, poll) => {
+    // Only the opening of the page is an activity of the user.
+    const quiet = poll || opened.current;
+    opened.current = true;
     try {
-      const x = await api.get<unknown>(UPDATES_PATH, { signal, poll });
+      const x = await api.get<unknown>(UPDATES_PATH, { signal, poll: quiet });
       if (signal.aborted) return;
       const parsed = parseUpdates(x);
       setR(parsed);
@@ -230,14 +194,14 @@ export default function UpdatesCard() {
       if (signal.aborted) return;
       setErr(e instanceof ApiError ? e.message : "unexpected error.");
     }
-  }, "server-updates", true, POLL_MS);
+  }, "server-updates", install.phase !== "running", POLL_MS);
 
   const aside = r?.state?.checkedAt ? `checked ${whenLabel(r.state.checkedAt, new Date())}` : undefined;
   return (
     <Card id={UPDATES_ANCHOR} title="Updates" aside={aside}>
       {err && !r && <div data-upd-body=""><p className={EMPTY}>{`Could not read: ${err}`}</p></div>}
-      {err && r && <p className={EMPTY}>{`Last read failed: ${err}`}</p>}
-      {r && <Body r={r} />}
+      {err && r && install.phase !== "running" && <p className={EMPTY}>{`Last read failed: ${err}`}</p>}
+      {r && <Body r={r} install={install} />}
     </Card>
   );
 }
