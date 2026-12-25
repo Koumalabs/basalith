@@ -1737,7 +1737,7 @@ func TestStepGuard_DisabledRemovesJail(t *testing.T) {
 	for _, p := range []string{guard.JailPath, guard.FilterPath} {
 		require.NoError(t, os.MkdirAll(filepath.Join(fx.root, filepath.Dir(p)), 0o755))
 	}
-	require.NoError(t, fx.inst.Files.Write(guard.JailPath, guard.Jail(6432), 0o644, "root", "root"))
+	require.NoError(t, fx.inst.Files.Write(guard.JailPath, guard.Jail(guard.Ports{Pooler: 6432}), 0o644, "root", "root"))
 	require.NoError(t, fx.inst.Files.Write(guard.FilterPath, guard.Filter(), 0o644, "root", "root"))
 	in := fx.inputs()
 	in.Without = []modules.Name{modules.Protection}
@@ -1973,7 +1973,7 @@ func TestStepGuard_RemoveFailureHasFix(t *testing.T) {
 	for _, p := range []string{guard.JailPath, guard.FilterPath} {
 		require.NoError(t, os.MkdirAll(filepath.Join(fx.root, filepath.Dir(p)), 0o755))
 	}
-	require.NoError(t, fx.inst.Files.Write(guard.JailPath, guard.Jail(6432), 0o644, "root", "root"))
+	require.NoError(t, fx.inst.Files.Write(guard.JailPath, guard.Jail(guard.Ports{Pooler: 6432}), 0o644, "root", "root"))
 	fx.fake.On("fail2ban-client reload", out(""), exitErr(1, "boom"))
 	in := fx.inputs()
 	in.Without = []modules.Name{modules.Protection}

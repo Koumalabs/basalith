@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -229,13 +230,18 @@ const journalPrefix = "vps 3f4e5a6b7c8d[1234]: "
 // in brackets that the -d pattern consumes, like the journal entry date.
 func fail2banReport(t *testing.T, ctx context.Context, lines []string, usedns string, extra ...string) map[string]int {
 	t.Helper()
+	return fail2banReportWith(t, ctx, guard.Filter(), lines, usedns, extra...)
+}
+
+func fail2banReportWith(t *testing.T, ctx context.Context, filter []byte, lines []string, usedns string, extra ...string) map[string]int {
+	t.Helper()
 	work := t.TempDir()
 	var b strings.Builder
 	for _, l := range lines {
 		b.WriteString("[2026-11-11 13:06:09]" + l + "\n")
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(work, "pgbouncer.log"), []byte(b.String()), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(work, "filter.conf"), guard.Filter(), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "filter.conf"), filter, 0o644))
 	args := append([]string{"run", "--rm", "-v", work + ":/t:ro", fail2banImage(t, ctx), "fail2ban-regex", "--usedns=" + usedns,
 		"-d", `^\[%Y-%m-%d %H:%M:%S\]`, "-v", "--print-all-matched"}, extra...)
 	res, err := exec.CommandContext(ctx, "docker", append(args, "/t/pgbouncer.log", "/t/filter.conf")...).CombinedOutput()
@@ -263,4 +269,26 @@ func fail2banImage(t *testing.T, ctx context.Context) string {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	return tag
+}
+
+// The lines of the collector through the real fail2ban-regex, among other
+// lines of its journal.
+func TestCacheFilter_RealFail2ban(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: skipped with -short")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	const prefix = "vps basalith[1234]: "
+	var journal []string
+	for _, ip := range []string{"203.0.113.7", "203.0.113.7", "2001:db8::5"} {
+		journal = append(journal, prefix+strings.TrimSuffix(guard.CacheRefusalLine(netip.MustParseAddr(ip)), "\n"))
+	}
+	journal = append(journal,
+		prefix+`time=2026-12-25T10:00:00.000Z level=WARN msg="cache login refused: client=6.6.6.6" cause="x\ncache login refused: client=6.6.6.6"`,
+		prefix+"cache login refused: client=owner.example",
+		prefix+"\tcache login refused: client=6.6.6.6",
+	)
+	assert.Equal(t, map[string]int{"203.0.113.7": 2, "2001:db8::5": 1},
+		fail2banReportWith(t, ctx, guard.CacheFilter(), journal, "no"))
 }

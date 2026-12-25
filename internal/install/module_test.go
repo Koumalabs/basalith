@@ -18,6 +18,7 @@ import (
 	"github.com/basalith/basalith/internal/certfile"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
+	"github.com/basalith/basalith/internal/guard"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/system"
@@ -937,6 +938,69 @@ func TestPlanModule_EnableCache_Actions(t *testing.T) {
 	all := strings.Join(append(p.Actions, p.Expect...), "\n")
 	assert.Contains(t, all, "6380")
 	assert.Contains(t, all, "30 new connections per second")
+	assert.Contains(t, all, "fail2ban watches port 6380: 5 logins refused in 10 minutes ban the IP address from the cache for an hour")
+
+	fx.installed(modules.Protection)
+	p, err = fx.inst.PlanModule(context.Background(), modules.Cache, true, ModuleOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(p.Actions, "\n"), "fail2ban", "the protection module is off")
+}
+
+// The cache jail follows both modules, whichever changes.
+func TestApplyModule_CacheJail(t *testing.T) {
+	fx := newFixture(t)
+	fx.fakeCache()
+	fx.installed()
+	jails := func() string { return fx.read(guard.JailPath) }
+	exists := func(p string) bool {
+		_, err := os.Stat(filepath.Join(fx.root, p))
+		return err == nil
+	}
+	apply := func(m modules.Name, on bool) []string {
+		t.Helper()
+		p, err := fx.inst.PlanModule(context.Background(), m, on, ModuleOptions{})
+		require.NoError(t, err)
+		p.Confirmation = p.ConfirmPhrase
+		lines, err := fx.inst.ApplyModule(context.Background(), p)
+		require.NoError(t, err)
+		return lines
+	}
+	require.NotContains(t, jails(), "basalith-valkey")
+
+	lines := apply(modules.Cache, true)
+	assert.Equal(t, string(guard.Jail(guard.Ports{Pooler: 6432, Cache: 6380})), jails())
+	assert.True(t, exists(guard.CacheFilterPath))
+	assert.Contains(t, strings.Join(lines, "\n"), "fail2ban watches ports 6432 and 6380")
+
+	apply(modules.Protection, false)
+	assert.False(t, exists(guard.JailPath))
+	assert.False(t, exists(guard.CacheFilterPath))
+
+	apply(modules.Protection, true)
+	assert.Contains(t, jails(), "[basalith-valkey]")
+
+	apply(modules.Cache, false)
+	assert.Equal(t, string(guard.Jail(guard.Ports{Pooler: 6432})), jails())
+	assert.False(t, exists(guard.CacheFilterPath))
+
+	apply(modules.Protection, false)
+	apply(modules.Cache, true)
+	assert.False(t, exists(guard.JailPath), "no jail without the protection module")
+}
+
+// fail2ban that fails comes last: Valkey runs and its readers know about it.
+func TestApplyModule_CacheJailFailsLast(t *testing.T) {
+	fx := newFixture(t)
+	calls := fx.fakeCache()
+	fx.installed()
+	fx.fake.On("fail2ban-client", system.Result{}, exitErr(1, "boom"))
+	n := len(fx.fake.Lines())
+	_, err := fx.apply(modules.Cache, true, ModuleOptions{})
+	var se *StepError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "fail2ban")
+	assert.Len(t, calls.ensure, 1)
+	assert.Contains(t, strings.Join(fx.since(n), "\n"), "basalith-collector.service")
 }
 
 // A failed removal puts the module back on, with nothing pending: the

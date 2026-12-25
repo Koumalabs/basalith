@@ -230,6 +230,7 @@ func full(t *testing.T) *machine {
 	}
 	m.put("/etc/fail2ban/jail.d/basalith.conf", "x")
 	m.put("/etc/fail2ban/filter.d/basalith-pgbouncer.conf", "x")
+	m.put("/etc/fail2ban/filter.d/basalith-valkey.conf", "x")
 	return m
 }
 

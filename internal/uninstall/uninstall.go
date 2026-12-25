@@ -1119,7 +1119,7 @@ func (u *run) sshPorts(ctx context.Context) []int {
 // 5. The fail2ban jail and filter.
 func (u *run) fail2ban(ctx context.Context) {
 	u.step("fail2ban jail and filter", func() (bool, error) {
-		present := u.exists(guard.JailPath) || u.exists(guard.FilterPath)
+		present := u.exists(guard.JailPath) || u.exists(guard.FilterPath) || u.exists(guard.CacheFilterPath)
 		return present, guard.Remove(ctx, u.Runner, u.Files)
 	})
 }
