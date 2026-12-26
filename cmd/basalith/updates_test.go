@@ -29,8 +29,8 @@ func updatesTestDeps(t *testing.T, root string) updates.CheckDeps {
 	return updates.CheckDeps{
 		Files:  system.Files{Root: root},
 		Runner: r,
-		Latest: func(context.Context) (release.Manifest, error) {
-			return release.Manifest{Version: "v1.4.2", SecuritySince: "v1.4.2", Postgres: "18.6", PgBouncer: "1.24.1", Summary: "Fix."}, nil
+		Latest: func(context.Context) (release.Manifest, release.Components, error) {
+			return release.Manifest{Version: "v1.4.2", SecuritySince: "v1.4.2", Postgres: "18.6", PgBouncer: "1.24.1", Summary: "Fix."}, nil, nil
 		},
 		PGVersions: func(context.Context) ([]byte, error) { return nil, errors.New("offline") },
 		Installed:  "v1.4.1",

@@ -49,7 +49,34 @@ type fakeAdmin struct {
 	closed  bool
 	// live: the settings Valkey runs with; missing keys answer the wanted ones.
 	live map[string]string
+	keys int64 // number of keys, and Valkey's memory in bytes
+	mem  int64
+	// refuse: the CONFIG SET of this setting is refused.
+	refuse  string
+	sizeErr error
+	// note records what was asked, among the commands (newEnv).
+	note func(string)
 }
+
+func (a *fakeAdmin) did(s string) {
+	if a.note != nil {
+		a.note(s)
+	}
+}
+
+func (a *fakeAdmin) SetConfig(_ context.Context, key, val string) error {
+	a.did("config set " + key + " " + val)
+	if key == a.refuse {
+		return errors.New("ERR refused")
+	}
+	return nil
+}
+func (a *fakeAdmin) Size(context.Context) (int64, int64, error) { return a.keys, a.mem, a.sizeErr }
+func (a *fakeAdmin) PauseWrites(_ context.Context, d time.Duration) error {
+	a.did("pause " + d.String())
+	return nil
+}
+func (a *fakeAdmin) ResumeWrites(context.Context) error { a.did("resume"); return nil }
 
 func (a *fakeAdmin) Setting(_ context.Context, key string) (string, error) {
 	if v, ok := a.live[key]; ok {
@@ -89,7 +116,8 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, root: t.TempDir(), admin: &fakeAdmin{}}
 	e.files = system.Files{Root: e.root}
 	e.fake = systemtest.New(t)
-	for _, c := range []string{"docker run", "docker start", "docker stop", "docker rm", "docker restart", "docker unpause", "docker logs"} {
+	// "docker ps" and "docker rmi": the pruning of the former pins.
+	for _, c := range []string{"docker run", "docker start", "docker stop", "docker rm", "docker restart", "docker unpause", "docker logs", "docker ps", "docker rmi"} {
 		e.fake.On(c, system.Result{}, nil)
 	}
 	e.fake.On("docker image inspect", system.Result{}, nil).
@@ -111,7 +139,8 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) ensure() (bool, error) {
-	return cachesetup.Ensure(context.Background(), e.fake, e.files, testConfig(), adminPw)
+	res, err := cachesetup.Ensure(context.Background(), e.fake, e.files, testConfig(), adminPw)
+	return res.Changed, err
 }
 
 func (e *env) read(p string) string {
@@ -212,9 +241,9 @@ func TestEnsure_PortChangeRestarts(t *testing.T) {
 	existing(e, "running", cachesetup.Image)
 	c := testConfig()
 	c.Port = 7000
-	changed, err := cachesetup.Ensure(context.Background(), e.fake, e.files, c, adminPw)
+	res, err := cachesetup.Ensure(context.Background(), e.fake, e.files, c, adminPw)
 	require.NoError(t, err)
-	assert.True(t, changed)
+	assert.True(t, res.Changed)
 	assert.True(t, e.ran("docker restart basalith-valkey"))
 	assert.Contains(t, e.read(cachesetup.ConfPath), "tls-port 7000")
 }

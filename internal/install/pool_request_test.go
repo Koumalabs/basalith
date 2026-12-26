@@ -116,12 +116,12 @@ func TestHealth_PoolSpoolRefused(t *testing.T) {
 	r = byID(t, Health(context.Background(), fx.d), "console")
 	assert.Equal(t, hostcheck.Failed, r.Status)
 	assert.False(t, r.Blocking)
-	assert.Contains(t, r.Detail, "the Alerts, Pool and Domain pages cannot apply anything")
+	assert.Contains(t, r.Detail, "the Alerts, Pool, Domain and Updates pages cannot apply anything")
 	assert.Equal(t, 1, strings.Count(r.Detail, "requests folder refused"))
 	// Only its mode is wrong: tmpfiles resets it. Moving /run/basalith would
 	// move /run/basalith/valkey with it and cut the Valkey socket.
 	assert.Equal(t, "Look at ls -ld /run/basalith "+units.AlertsDropDir+" "+units.AlertsSpoolDir+" "+units.PoolDropDir+" "+units.PoolSpoolDir+
-		" "+units.DomainDropDir+" "+units.DomainSpoolDir+", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".", r.Fix)
+		" "+units.DomainDropDir+" "+units.DomainSpoolDir+" "+units.UpdatesDropDir+" "+units.UpdatesSpoolDir+", then run sudo systemd-tmpfiles --create "+units.SpoolTmpfilesPath+".", r.Fix)
 
 	// Both refused for different reasons: each its own.
 	fx = newHealthFix(t)

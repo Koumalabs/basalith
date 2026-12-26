@@ -69,6 +69,8 @@ sudo basalith upgrade      # verifies the signature, backs up, replaces, checks;
 - Roll back: `sudo basalith upgrade --version vX.Y.Z --allow-downgrade`.
 - The rollback covers the binary and configuration, not data: the pre-update backup is the only recourse for data.
 - Basalith installs its own security updates by itself once a day (module `updates`).
+- The console has the same update behind a button (**Server > Updates**). Postgres, PgBouncer and Valkey are updated with Basalith, never on their own.
+- It never restarts the server. A new Postgres makes requests through PgBouncer wait a few seconds (transaction mode) or cuts them off (session mode); a new PgBouncer closes the open connections; a new Valkey keeps its keys. Say so before running it.
 
 ## Connection pool
 

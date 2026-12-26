@@ -1,14 +1,17 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/http"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/basalith/basalith/internal/release"
+	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/updates"
 )
 
@@ -19,18 +22,31 @@ const updatesAttemptsShown = 20
 // "updates check" and "updates apply", 0640 root:basalith) and what it
 // knows about the binary in place.
 type UpdatesSource struct {
-	Files updates.Reader // system.Files{} en production
+	Files system.Files
 	// Installed: version of the binary in place; Embedded: the Postgres it
 	// embeds. The file carries those of the last check.
 	Installed, Embedded string
+	// Components: what the binary in place runs (components.Embedded).
+	Components release.Components
 	// Settings rereads the settings on every request: "module disable
 	// updates" or another slot do not restart the console.
 	Settings func() (UpdatesSettings, error)
+	// ServiceActive: basalith-updates-request.service is active (or its state
+	// is unknown). Called only for a "running" result; nil: active.
+	ServiceActive func(ctx context.Context) bool
+	Now           func() time.Time
+
+	mu sync.Mutex
+	// The request dropped by this console that waits for its result. In memory
+	// only: the console cannot list the requests folder.
+	pendingID string
+	pendingAt time.Time
 }
 
 // UpdatesSettings: updates settings read from basalith.conf.
 type UpdatesSettings struct {
 	ModuleOn bool   // updates module active
+	CacheOn  bool   // cache module active
 	Network  bool   // BASALITH_UPDATES_NETWORK
 	Hour     string // slot HH:MM, server time
 	// AutoReboot: BASALITH_UPDATES_REBOOT. Shown only: the console never
@@ -51,6 +67,9 @@ type updatesAttempt struct {
 	Packages []string `json:"packages,omitempty"`
 	// RebootRefused: automatic reboot refused (updates.Attempt.RebootRefused).
 	RebootRefused bool `json:"rebootRefused,omitempty"`
+	// Source, Cache: as in updates.Attempt.
+	Source string `json:"source,omitempty"`
+	Cache  string `json:"cache,omitempty"`
 }
 
 type updatesBody struct {
@@ -70,6 +89,13 @@ type updatesBody struct {
 	// Build: the commit of a binary that is not a published version (built
 	// from the repository), shown instead of "unknown"; never compared.
 	Build string `json:"build,omitempty"`
+	// Components: what the server runs, and what the latest version does to it.
+	Components []updates.Change `json:"components"`
+	// PoolMode: decides what the applications see of a Postgres restart.
+	PoolMode string       `json:"poolMode,omitempty"`
+	Install  updatesOffer `json:"install"`
+	Run      *updatesRun  `json:"run"`     // the last update started from the console
+	Pending  *string      `json:"pending"` // a request that waits for its result
 }
 
 // devBuildRe: a commit as buildinfo.Version gives it for an unpublished
@@ -81,6 +107,7 @@ func (s *server) registerUpdates(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /api/v1/server/updates", s.getUpdates)
+	mux.HandleFunc("POST /api/v1/server/updates/install", s.postUpdatesInstall)
 }
 
 // getUpdates returns the updates state, reviewed for the binary in place, and the
@@ -131,8 +158,10 @@ func (s *server) getUpdates(w http.ResponseWriter, r *http.Request) {
 		body.Attempts = append(body.Attempts, updatesAttempt{
 			At: a.At, Version: a.Version, Result: a.Result, Reason: a.Reason,
 			DowntimeSeconds: a.DowntimeSeconds, Held: a.Held, Packages: a.Packages, RebootRefused: a.RebootRefused(),
+			Source: a.Source, Cache: a.Cache,
 		})
 	}
+	s.installView(r, &body, set)
 	writeJSON(w, http.StatusOK, body)
 }
 

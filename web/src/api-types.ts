@@ -505,7 +505,31 @@ export type UpdateAttempt = {
   held?: boolean;
   // Automatic reboot refused (the previous one was not enough…).
   rebootRefused?: boolean;
+  // Asked for in the console; absent: by the nightly run.
+  source?: "console";
+  // What became of the cache keys, when Valkey was restarted.
+  cache?: UpdateCache;
 };
+export type UpdateCache = "kept" | "emptied";
+// A service in the version in place and in the one to install. rebuilt: same
+// version, another image. unknown: one of the two versions does not say.
+export type UpdateComponent = {
+  name: "postgres" | "pgbouncer" | "valkey"; installed: string; latest?: string;
+  kind: "new" | "rebuilt" | "none" | "unknown";
+};
+// The last update started from the console. interrupted: it stopped without a
+// result. inconsistent: it failed, and the previous version could not be put back.
+export type UpdateStep = "prepare" | "backup" | "install" | "verify" | "rollback";
+export type UpdateRun = {
+  id: string; from: string; version: string;
+  state: "running" | "installed" | "refused" | "failed" | "interrupted";
+  step?: UpdateStep; message?: string; inconsistent?: boolean;
+  downtimeSeconds?: number; held?: boolean; cache?: UpdateCache; cacheWhy?: string;
+  startedAt: string; at: string; elapsedSeconds: number;
+};
+// Whether the version can be installed from the console, or why not.
+export type UpdateWhy = "none" | "unpublished" | "settings" | "network" | "running" | "interrupted";
+export type UpdateOffer = { ready: boolean; why?: UpdateWhy };
 // Settings reread from basalith.conf on every request. auto: security
 // updates install on their own (module active and network allowed),
 // every night at `hour` (server time, HH:MM). network:
@@ -519,6 +543,10 @@ export type UpdatesResponse = {
   autoReboot?: boolean; hour: string; settingsUnreadable?: boolean;
   // build: commit of a binary that is not a published version, shown instead of "unknown".
   build?: string;
+  // Valkey is absent from components when the cache module is off.
+  components?: UpdateComponent[]; poolMode?: string; install?: UpdateOffer;
+  // pending: the request that waits for its result.
+  run?: UpdateRun | null; pending?: string | null;
 };
 
 // --- Accounts of a database: /api/v1/projects/{name}/accounts ---

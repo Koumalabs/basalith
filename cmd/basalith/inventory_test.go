@@ -22,6 +22,7 @@ import (
 	"github.com/basalith/basalith/internal/store"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/testenv"
+	"github.com/basalith/basalith/internal/upgrade"
 )
 
 // captureStd replaces os.Stdout and os.Stderr for the duration of fn and returns what
@@ -149,6 +150,23 @@ func TestInventoryDeps_PortsFromHealth(t *testing.T) {
 	require.NotNil(t, d.Ports)
 	_, err := d.Ports(context.Background())
 	assert.Error(t, err, "not read yet")
+}
+
+// What the console is told of an update that only root can see.
+func TestUpgradeInProgress(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	p := filepath.Join(f.Root, upgrade.StatePath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	assert.Nil(t, upgradeInProgress(f), "never updated")
+	put := func(s string) { require.NoError(t, os.WriteFile(p, []byte(s), 0o600)) }
+	put(`{"from":"v0.3.0","to":"v0.3.1","phase":"` + string(upgrade.Staged) + `"}`)
+	assert.Equal(t, &inventory.Upgrade{Phase: inventory.UpgradeInterrupted}, upgradeInProgress(f))
+	unlock, err := upgrade.FileLock(f)()
+	require.NoError(t, err)
+	assert.Equal(t, &inventory.Upgrade{Phase: inventory.UpgradeRunning}, upgradeInProgress(f))
+	unlock()
+	put("{")
+	assert.Equal(t, &inventory.Upgrade{Phase: inventory.UpgradeUnknown}, upgradeInProgress(f))
 }
 
 // After Health, the Ports page gets the very lists the "ports" check read.

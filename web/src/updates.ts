@@ -1,4 +1,6 @@
-import type { UpdateAttempt, UpdatesResponse, UpdatesState, UpdateStatus } from "./api-types";
+import type {
+  UpdateAttempt, UpdateCache, UpdateComponent, UpdateOffer, UpdateRun, UpdatesResponse, UpdatesState, UpdateStatus, UpdateStep, UpdateWhy,
+} from "./api-types";
 import { LOCALE } from "./format";
 
 // Rules shared by the banner (Shell) and the server "Updates" page.
@@ -29,6 +31,41 @@ const STATUSES: UpdateStatus[] = ["ok", "warning", "error", "not-configured", "d
 const status = (x: unknown): UpdateStatus => (STATUSES.includes(x as UpdateStatus) ? (x as UpdateStatus) : "");
 const strs = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string") : undefined);
 const RESULTS = ["installed", "failed", "blocked", "restarted", "announced"];
+// oneOf keeps a value of the list, and nothing else.
+const oneOf = <T extends string>(list: readonly T[], x: unknown): T | undefined => (list.includes(x as T) ? (x as T) : undefined);
+const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+const CACHE: UpdateCache[] = ["kept", "emptied"];
+const SERVICES: UpdateComponent["name"][] = ["postgres", "pgbouncer", "valkey"];
+const KINDS: UpdateComponent["kind"][] = ["new", "rebuilt", "none", "unknown"];
+const RUNS: UpdateRun["state"][] = ["running", "installed", "refused", "failed", "interrupted"];
+const STEPS: UpdateStep[] = ["prepare", "backup", "install", "verify", "rollback"];
+const WHYS: UpdateWhy[] = ["none", "unpublished", "settings", "network", "running", "interrupted"];
+
+function parseComponents(x: unknown): UpdateComponent[] {
+  if (!Array.isArray(x)) return [];
+  return x.flatMap((c): UpdateComponent[] => {
+    const name = obj(c) ? oneOf(SERVICES, c.name) : undefined;
+    const kind = obj(c) ? oneOf(KINDS, c.kind) : undefined;
+    return obj(c) && name && kind ? [{ name, kind, installed: str(c.installed), latest: optStr(c.latest) }] : [];
+  });
+}
+
+function parseOffer(x: unknown): UpdateOffer {
+  if (!obj(x)) return { ready: false };
+  const why = oneOf(WHYS, x.why);
+  return why ? { ready: false, why } : { ready: x.ready === true };
+}
+
+function parseRun(x: unknown): UpdateRun | null {
+  const state = obj(x) ? oneOf(RUNS, x.state) : undefined;
+  if (!obj(x) || !state || typeof x.id !== "string" || x.id === "") return null;
+  return {
+    id: x.id, from: str(x.from), version: str(x.version), state, step: oneOf(STEPS, x.step), message: optStr(x.message),
+    inconsistent: x.inconsistent === true, downtimeSeconds: num(x.downtimeSeconds), held: x.held === true,
+    cache: oneOf(CACHE, x.cache), cacheWhy: optStr(x.cacheWhy),
+    startedAt: str(x.startedAt), at: str(x.at), elapsedSeconds: num(x.elapsedSeconds) ?? 0,
+  };
+}
 
 // parseUpdates rereads the response without trusting it: an unexpected
 // shape returns null (nothing is shown), a missing field takes its
@@ -65,12 +102,15 @@ export function parseUpdates(x: unknown): UpdatesResponse | null {
       at: a.at, version: optStr(a.version), result: a.result as UpdateAttempt["result"], reason: optStr(a.reason),
       downtimeSeconds: typeof a.downtimeSeconds === "number" ? a.downtimeSeconds : undefined,
       held: a.held === true, packages: strs(a.packages), rebootRefused: a.rebootRefused === true,
+      source: a.source === "console" ? "console" : undefined, cache: oneOf(CACHE, a.cache),
     });
   }
   return {
     state, attempts, attemptsUnreadable: x.attemptsUnreadable === true,
     auto: x.auto, network: x.network === true, autoReboot: x.autoReboot === true, hour: x.hour, settingsUnreadable: x.settingsUnreadable === true,
     ...(typeof x.build === "string" && DEV_BUILD.test(x.build) ? { build: x.build } : {}),
+    components: parseComponents(x.components), poolMode: optStr(x.poolMode), install: parseOffer(x.install),
+    run: parseRun(x.run), pending: optStr(x.pending) ?? null,
   };
 }
 
@@ -110,23 +150,56 @@ export const lastAttemptFor = (attempts: UpdateAttempt[], version: string) =>
 
 export type Warning = { key: string; title: string; text: string; cmd?: string };
 
-// Security update due (not installed): what the console says about it. null: nothing.
-export function securityLine(r: UpdatesResponse, now: Date): Warning | null {
+// Security update due (not installed): where it stands (lead, empty when
+// there is nothing to say), and whether nothing more happens on its own.
+function securityStand(r: UpdatesResponse, now: Date): { version: string; postgres: string; lead: string; byHand: boolean } | null {
   const b = r.state?.basalith;
   if (!b || b.status === "not-configured" || !b.security || !b.latest) return null;
-  const title = `Security update: Basalith ${b.latest}${b.postgres ? ` (Postgres ${b.postgres})` : ""}`;
+  const base = { version: b.latest, postgres: b.postgres };
+  const nightly = r.auto && r.network && b.status !== "disabled";
+  const next = `Next try tonight at ${r.hour} (server time).`;
   const last = lastAttemptFor(r.attempts, b.latest);
   const why = last?.reason ? `: ${last.reason}` : "";
-  if (last?.result === "failed")
-    return { key: "security", title, text: `The automatic install failed${why}. Install it:`, cmd: UPGRADE_CMD };
-  if (last?.result === "announced")
-    return { key: "security", title, text: "It does not install on its own: it needs your confirmation. Install it:", cmd: UPGRADE_CMD };
-  if (r.auto && r.network && b.status !== "disabled") {
-    if (last?.result === "blocked")
-      return { key: "security", title, text: `Blocked on ${dayLabel(last.at, now)}${why}. Next try tonight at ${r.hour} (server time).` };
-    return { key: "security", title, text: `Will install tonight at ${r.hour} (server time).` };
+  // The night never retries after its own failure; one from the console does not count.
+  const night = r.attempts.find((a) => a.version === b.latest && a.source !== "console")?.result;
+  const again = nightly && night !== "failed" && night !== "announced";
+  if (last?.source === "console" && (last.result === "failed" || last.result === "blocked")) {
+    const lead = `The install started from the console ${last.result === "failed" ? "failed" : "was refused"}${why}.`;
+    return again ? { ...base, lead: `${lead} ${next}`, byHand: false } : { ...base, lead, byHand: true };
   }
-  return { key: "security", title, text: "Install it:", cmd: UPGRADE_CMD };
+  if (night === "failed") return { ...base, lead: `The automatic install failed${why}.`, byHand: true };
+  if (night === "announced") return { ...base, lead: "It does not install on its own: it needs your confirmation.", byHand: true };
+  if (!nightly) return { ...base, lead: "", byHand: true };
+  if (last?.result === "blocked") return { ...base, lead: `Blocked on ${dayLabel(last.at, now)}${why}. ${next}`, byHand: false };
+  return { ...base, lead: `Will install tonight at ${r.hour} (server time).`, byHand: false };
+}
+
+// Security update due (not installed): what the console says about it. null: nothing.
+export function securityLine(r: UpdatesResponse, now: Date): Warning | null {
+  const s = securityStand(r, now);
+  if (!s) return null;
+  const title = `Security update: Basalith ${s.version}${s.postgres ? ` (Postgres ${s.postgres})` : ""}`;
+  if (!s.byHand) return { key: "security", title, text: s.lead };
+  return { key: "security", title, text: [s.lead, "Install it:"].filter(Boolean).join(" "), cmd: UPGRADE_CMD };
+}
+
+// The same on the Updates page, which has a button to install it.
+export const securityLead = (r: UpdatesResponse, now: Date): string => securityStand(r, now)?.lead ?? "";
+
+// The result of the last update started from the console, as long as it says
+// something about the server as it is: an install for a day, a refusal or a
+// failure while this version is still the one to install, and an update that
+// left the server in between until it is back in order.
+export function runOutcome(r: UpdatesResponse, now: Date): UpdateRun | null {
+  const run = r.run;
+  if (!run || run.state === "running") return null;
+  const between = run.state === "interrupted" || run.inconsistent;
+  const interrupted = r.install?.why === "interrupted";
+  if (interrupted && !between) return null; // a later update, started elsewhere
+  if (run.state === "installed") return valid(run.at) && now.getTime() - Date.parse(run.at) < DAY ? run : null;
+  const b = r.state?.basalith;
+  if (b && b.latest === run.version && newer(b.latest, b.installed)) return run;
+  return between && interrupted ? run : null;
 }
 
 // The banner warnings. Untracked versions (not-configured,
@@ -179,7 +252,7 @@ export function ubuntuLine(s: UpdatesState, now: Date): Warning | null {
 
 export type Info = { version: string; text: string };
 
-// The last update installed on its own, if it is under 7 days old.
+// The last update installed, if it is under 7 days old.
 export function bannerInfo(r: UpdatesResponse, now: Date): Info | null {
   if (!r.state || r.state.basalith.status === "not-configured") return null;
   const a = r.attempts.find((x) => x.result === "installed" && x.version && valid(x.at));
@@ -187,7 +260,7 @@ export function bannerInfo(r: UpdatesResponse, now: Date): Info | null {
   const age = now.getTime() - Date.parse(a.at);
   if (age < 0 || age > INSTALLED_INFO_MS) return null;
   const cut = a.downtimeSeconds ? ` (${a.held ? "requests waited" : "downtime:"} ${formatDowntime(a.downtimeSeconds)})` : "";
-  return { version: a.version, text: `Security update installed on ${whenLabel(a.at, now)}${cut}.` };
+  return { version: a.version, text: `${a.source === "console" ? "Installed from the console" : "Security update installed"} on ${whenLabel(a.at, now)}${cut}.` };
 }
 
 // "v1.4.3" newer than "v1.4.1" (false if either is not a

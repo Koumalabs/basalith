@@ -1191,6 +1191,10 @@ func stepBackups(ctx context.Context, r *run) (string, error) {
 	if err := units.EnableNow(ctx, r.i.Runner, units.DomainRequestPath); err != nil {
 		return "", err
 	}
+	// And for the updates one (the install button of the Updates page).
+	if err := units.EnableNow(ctx, r.i.Runner, units.UpdatesRequestPath); err != nil {
+		return "", err
+	}
 	if err := r.restartIfRedoing(ctx, units.CollectorService); err != nil {
 		return "", err
 	}
@@ -1416,10 +1420,18 @@ func stepCache(ctx context.Context, r *run) (string, error) {
 	}
 	c := cachesetup.Config{Port: r.settings.CachePort, MaxMemory: mem, MaxClients: r.settings.CacheMaxClients,
 		CertFile: cachesetup.CertFile, KeyFile: cachesetup.KeyFile}
-	changed, err := r.h.cache(ctx, r.i.Runner, r.i.Files, c, r.cfg.ValkeyAdminPassword)
+	res, err := r.h.cache(ctx, r.i.Runner, r.i.Files, c, r.cfg.ValkeyAdminPassword)
 	if err != nil {
 		return "", err
 	}
-	r.unchanged = !changed
-	return fmt.Sprintf("Valkey on port %d (TLS) · %d MiB of memory · %d clients at most", c.Port, c.MaxMemory>>20, c.MaxClients), nil
+	r.valkey = res
+	r.unchanged = !res.Changed && !res.Tuned
+	detail := fmt.Sprintf("Valkey on port %d (TLS) · %d MiB of memory · %d clients at most", c.Port, c.MaxMemory>>20, c.MaxClients)
+	switch res.Keys {
+	case cachesetup.KeysKept:
+		detail += " · restarted, keys kept"
+	case cachesetup.KeysEmptied:
+		detail += " · restarted and emptied: " + res.Why
+	}
+	return detail, nil
 }

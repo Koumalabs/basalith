@@ -18,6 +18,7 @@ import (
 	"github.com/basalith/basalith/internal/buildinfo"
 	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/cacheaccess"
+	"github.com/basalith/basalith/internal/components"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
 	"github.com/basalith/basalith/internal/explorer"
@@ -127,7 +128,7 @@ func Run(ctx context.Context, cfg config.Config, allowPublic bool, log *slog.Log
 		CertPEM:             certs.PEM,
 		CertMode:            cfg.CertMode(),
 		InventoryPath:       inventoryPath(),
-		Updates:             updatesSource(config.DefaultFile),
+		Updates:             updatesSource(config.DefaultFile, system.NewExecRunner(io.Discard)),
 		Alerts:              &api.AlertsSource{Files: system.Files{}, Now: time.Now},
 		PoolSettings:        newPoolSettingsSource(e, cfg.PublicHost, system.NewExecRunner(io.Discard), log),
 		PoolMode:            poolMode(system.Files{}),
@@ -191,12 +192,15 @@ func CertPEM(cfg config.Config, log *slog.Logger) func(ctx context.Context) []by
 // updatesSource: the update files (read as basalith, 0640
 // root:basalith), the binary in place, and the settings reread from confPath
 // on every request.
-func updatesSource(confPath string) *api.UpdatesSource {
+func updatesSource(confPath string, r system.Runner) *api.UpdatesSource {
 	return &api.UpdatesSource{
-		Files:     system.Files{},
-		Installed: buildinfo.Version,
-		Embedded:  pgsetup.Version(),
-		Settings:  updatesSettingsReader(confPath),
+		Files:         system.Files{},
+		Installed:     buildinfo.Version,
+		Embedded:      pgsetup.Version(),
+		Components:    components.Embedded(),
+		Settings:      updatesSettingsReader(confPath),
+		ServiceActive: requestActive(r, units.UpdatesRequestService),
+		Now:           time.Now,
 	}
 }
 
@@ -224,7 +228,7 @@ func updatesSettingsReader(path string) func() (api.UpdatesSettings, error) {
 		if !updatesHourRe.MatchString(st.UpdatesHour) {
 			return api.UpdatesSettings{}, fmt.Errorf("%s: %s is invalid", path, config.KeyUpdatesTime)
 		}
-		return api.UpdatesSettings{ModuleOn: st.Modules.On(modules.Updates), Network: st.UpdatesNetwork, Hour: st.UpdatesHour, AutoReboot: st.UpdatesReboot}, nil
+		return api.UpdatesSettings{ModuleOn: st.Modules.On(modules.Updates), CacheOn: st.Modules.On(modules.Cache), Network: st.UpdatesNetwork, Hour: st.UpdatesHour, AutoReboot: st.UpdatesReboot}, nil
 	}
 }
 

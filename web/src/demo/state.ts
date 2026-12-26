@@ -14,6 +14,7 @@ import type {
   PoolValues,
   Project,
   StatusLevel,
+  UpdateRun,
 } from "../api-types";
 import { DAY, HOUR, MINUTE, daily, hex64, noise } from "./data/clock";
 import { queriesOf } from "./data/queries";
@@ -27,9 +28,11 @@ export const SERVER = {
   host: "db.example.com",
   ip: "203.0.113.10",
   version: "v0.4.2",
-  latest: "v0.4.3",
   postgresVersion: "18.7",
   pgbouncerVersion: "1.25.1",
+  valkeyVersion: "9.2.1",
+  // The version offered on the Updates page: it brings a new Postgres.
+  next: { version: "v0.4.3", postgresVersion: "18.8", pgbouncerVersion: "1.25.1", valkeyVersion: "9.2.1" },
   postgresPort: 5432,
   poolerPort: 6432,
   cachePort: 6380,
@@ -276,6 +279,9 @@ export type PoolJob = {
   downtimeSeconds: number;
 };
 
+// An update started from the page: its steps follow the time (server.ts).
+export type UpdateJob = { id: string; startedAt: number };
+
 // --- Alerts -----------------------------------------------------------------
 
 export type AlertsJob = {
@@ -308,6 +314,12 @@ type State = {
     revision: number;
     last: PoolResult | null;
     job: PoolJob | null;
+  };
+  // installed: v0.4.3 took the place of v0.4.2, until the page is reloaded.
+  updates: {
+    installed: boolean;
+    last: UpdateRun | null;
+    job: UpdateJob | null;
   };
   domain: {
     mode: CertMode;
@@ -361,6 +373,7 @@ function seedState(): State {
       },
       job: null,
     },
+    updates: { installed: false, last: null, job: null },
     domain: {
       mode: "letsencrypt",
       // Let's Encrypt: 90 days, renewed 30 days before the end.
@@ -371,6 +384,9 @@ function seedState(): State {
 }
 
 export const state: State = seedState();
+
+// What the server runs now.
+export const running = () => (state.updates.installed ? SERVER.next : SERVER);
 
 // Puts the seed back (tests).
 export function resetState(): void {

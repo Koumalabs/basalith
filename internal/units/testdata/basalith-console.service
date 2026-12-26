@@ -18,6 +18,7 @@ PrivateDevices=yes
 ReadWritePaths=/etc/basalith/pgbouncer/aliases /var/lib/basalith/backups /var/lib/basalith/logs -/run/basalith/alerts
 ReadWritePaths=-/run/basalith/pool
 ReadWritePaths=-/run/basalith/domain
+ReadWritePaths=-/run/basalith/updates
 ReadWritePaths=-/run/basalith/valkey
 ReadWritePaths=-/var/lib/basalith/cache.lock
 CapabilityBoundingSet=

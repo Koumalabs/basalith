@@ -42,6 +42,8 @@ const card = async () => {
   await vi.waitFor(() => expect(sec.querySelector("[data-upd-body]")).not.toBeNull());
   return sec;
 };
+const panel = (c: HTMLElement) => c.querySelector<HTMLElement>("[data-upd-panel]")!;
+const version = (p: HTMLElement) => within(p).getByText("Basalith", { selector: "[data-upd-comp] b" }).closest("li")!;
 const row = (c: HTMLElement, label: string) => within(c).getByText(label, { selector: "[data-upd-row] b" }).closest("li")! as HTMLElement;
 
 beforeEach(() => {
@@ -55,49 +57,46 @@ afterEach(() => {
 });
 
 describe("UpdatesCard", () => {
+  // The state of Basalith itself is the title of the panel (UpdatePanel.test.tsx).
   it.each<[UpdateStatus, Partial<UpdatesState["basalith"]>, string]>([
-    ["ok", {}, "up to date"],
-    ["ok", { latest: "v1.5.0" }, "v1.5.0 available"],
-    ["warning", { latest: "v1.4.3", security: true }, "security update available"],
-    ["error", { latest: "", error: "unable to check: timed out" }, "check failed"],
-    ["not-configured", { latest: "" }, "no version source configured"],
-    ["disabled", {}, "network check turned off"],
+    ["ok", {}, "Basalith is up to date"],
+    ["ok", { latest: "v1.5.0" }, "Basalith v1.5.0 is available"],
+    ["warning", { latest: "v1.4.3", security: true }, "Basalith v1.4.3 is available"],
+    ["warning", {}, "Basalith needs attention"],
+    ["error", { latest: "", error: "unable to check: timed out" }, "The check for a new version failed"],
+    ["not-configured", { latest: "" }, "No version source configured"],
+    ["disabled", {}, "Network check turned off"],
+    ["", {}, "Basalith: unknown state"],
   ])("Basalith %s: status as text", async (st, over, text) => {
     respond(state(basalith({ status: st, ...over })));
     renderCard();
-    const r = row(await card(), "Basalith");
-    expect(r).toHaveTextContent(text);
-    expect(r.querySelector("svg")).not.toBeNull();
-    expect(r).toHaveTextContent("Nov 17 at 02:30");
-    expect(r).toHaveTextContent("Installed: v1.4.1");
+    const p = panel(await card());
+    expect(within(p).getByRole("heading", { level: 3 })).toHaveTextContent(text);
+    expect(p.querySelector("svg")).not.toBeNull();
+    expect(version(p)).toHaveTextContent("v1.4.1");
+    if (over.error) expect(p).toHaveTextContent(over.error);
   });
 
   it("binary built from a commit: the commit is shown, not unknown", async () => {
     body = { state: state(basalith({ status: "not-configured", installed: "", latest: "" })), attempts: [], auto: true, network: true, hour: "04:00", build: "9d28bb9-dirty" };
     mockFetch();
     renderCard();
-    const r = row(await card(), "Basalith");
-    expect(r).toHaveTextContent("Installed: 9d28bb9-dirty (not a published version)");
-    expect(r).not.toHaveTextContent("unknown");
+    const v = version(panel(await card()));
+    expect(v).toHaveTextContent("9d28bb9-dirty (not a published version)");
+    expect(v).not.toHaveTextContent("unknown");
   });
 
   it("build that is not a commit: ignored", async () => {
     body = { state: state(basalith({ status: "not-configured", installed: "", latest: "" })), attempts: [], auto: true, network: true, hour: "04:00", build: "<b>x</b>" };
     mockFetch();
     renderCard();
-    expect(row(await card(), "Basalith")).toHaveTextContent("Installed: unknown");
+    expect(version(panel(await card()))).toHaveTextContent("unknown");
   });
 
   it("no version at all: unknown", async () => {
     respond(state(basalith({ status: "not-configured", installed: "", latest: "" })));
     renderCard();
-    expect(row(await card(), "Basalith")).toHaveTextContent("Installed: unknown");
-  });
-
-  it("check error shown", async () => {
-    respond(state(basalith({ status: "error", latest: "", error: "unable to check: timed out" })));
-    renderCard();
-    expect(row(await card(), "Basalith")).toHaveTextContent("unable to check: timed out");
+    expect(version(panel(await card()))).toHaveTextContent("unknown");
   });
 
   it("Postgres, reboot and Ubuntu: status as text", async () => {
@@ -164,7 +163,8 @@ describe("UpdatesCard", () => {
     const c = await card();
     expect(c).toHaveTextContent("Will install tonight at 04:00 (server time).");
     expect(c).toHaveTextContent("Security updates install on their own every night at 04:00 (server time). To stop installing them on their own:");
-    expect(within(c).queryByText("sudo basalith upgrade", { selector: "code" })).toBeNull();
+    // Installed tonight, or now by hand: the button when the server offers it, the command anyway.
+    expect(within(c).getByText("sudo basalith upgrade", { selector: "code" })).toBeInTheDocument();
     expect(within(c).getByText("sudo basalith module disable updates", { selector: "code" })).toBeInTheDocument();
   });
 
@@ -281,7 +281,7 @@ describe("UpdatesCard", () => {
     const c = await card();
     const note = within(c).getByText("attempt history unreadable", { exact: false });
     expect(note.tagName).toBe("P");
-    expect(c).not.toHaveTextContent("No automatic attempt yet.");
+    expect(c).not.toHaveTextContent("No attempt yet.");
   });
 
   it("not checked yet", async () => {
@@ -289,7 +289,7 @@ describe("UpdatesCard", () => {
     renderCard();
     const c = await card();
     expect(c).toHaveTextContent("Not checked yet");
-    expect(c).toHaveTextContent("No automatic attempt yet.");
+    expect(c).toHaveTextContent("No attempt yet.");
   });
 
   it("read failing: says so, without breaking the page", async () => {
@@ -308,8 +308,8 @@ describe("UpdatesCard", () => {
     // to copy keeps the CodeBlock frame).
     const rows = [...c.querySelectorAll("[data-upd-row]")];
     const sects = [...c.querySelectorAll("[data-upd-sect]")];
-    expect(rows).toHaveLength(5);
-    expect(sects).toHaveLength(3);
+    expect(rows).toHaveLength(4);
+    expect(sects).toHaveLength(2);
     for (const el of rows) expect(traits(el, true), el.textContent ?? "").toEqual([]);
     for (const el of [c.querySelector("[data-upd-body]")!, c.querySelector("[data-upd-rows]")!, ...sects]) expect(traits(el), el.textContent ?? "").toEqual([]);
     expect(await legacyClasses(c)).toEqual([]);

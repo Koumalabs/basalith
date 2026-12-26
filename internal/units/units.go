@@ -86,11 +86,21 @@ const (
 	// domain requests. Created by the same tmpfiles rule.
 	DomainDropDir  = "/run/basalith/domain"
 	DomainSpoolDir = DomainDropDir + "/requests"
+	// Console requests to install an update ("basalith updates request", as
+	// root), part of the core: the updates module only rules what is installed
+	// without asking.
+	UpdatesRequestPath    = "basalith-updates-request.path"
+	UpdatesRequestService = "basalith-updates-request.service"
+	// UpdatesDropDir (updates.RequestTempDir) and UpdatesSpoolDir
+	// (updates.RequestDir): like PoolDropDir and PoolSpoolDir. Created by the
+	// same tmpfiles rule.
+	UpdatesDropDir  = "/run/basalith/updates"
+	UpdatesSpoolDir = UpdatesDropDir + "/requests"
 	// ValkeySocketDir (cachesetup.SocketDir): where Valkey creates its Unix
 	// socket, 0750 basalith-valkey:basalith, by the same tmpfiles rule.
 	ValkeySocketDir = "/run/basalith/valkey"
 	// SpoolTmpfilesPath: the tmpfiles rule for the request folders
-	// (alerts, pool and domain).
+	// (alerts, pool, domain and updates).
 	SpoolTmpfilesPath = "/etc/tmpfiles.d/basalith-requests.conf"
 )
 
@@ -127,6 +137,8 @@ var labels = map[string]string{
 	PoolRequestService:           "Console requests for the pool",
 	DomainRequestPath:            "Console requests for the domain",
 	DomainRequestService:         "Console requests for the domain",
+	UpdatesRequestPath:           "Console requests for updates",
+	UpdatesRequestService:        "Console requests for updates",
 }
 
 // Label returns the plain name of a Basalith unit or container; an unknown
@@ -184,8 +196,8 @@ const (
 // the "basalith" user, outside the docker group, with a read-only file
 // system except its three folders (decision 5) and the
 // alerts request folder (AlertsDropDir, AlertsSpoolDir included), where it only
-// drops files, and likewise the pool one (PoolDropDir) and the domain one
-// (DomainDropDir), each on its own line, and the Valkey socket folder
+// drops files, and likewise the pool one (PoolDropDir), the domain one
+// (DomainDropDir) and the updates one (UpdatesDropDir), each on its own line, and the Valkey socket folder
 // (ValkeySocketDir, cache module), which it connects to, and the lock of the
 // cache accesses (CacheLockPath, a file made by the layout). The folders
 // come from tmpfiles (step 1, then at every boot, before
@@ -217,6 +229,7 @@ PrivateDevices=yes
 ReadWritePaths=/etc/basalith/pgbouncer/aliases /var/lib/basalith/backups /var/lib/basalith/logs -` + AlertsDropDir + `
 ReadWritePaths=-` + PoolDropDir + `
 ReadWritePaths=-` + DomainDropDir + `
+ReadWritePaths=-` + UpdatesDropDir + `
 ReadWritePaths=-` + ValkeySocketDir + `
 ReadWritePaths=-` + CacheLockPath + `
 CapabilityBoundingSet=
@@ -596,6 +609,38 @@ WantedBy=timers.target
 	return
 }
 
+// UpdatesRequestUnits returns the .path unit and the service of basalith
+// updates request, which installs the version the console asks for (the .path
+// unit works like the one of PoolRequestUnits). The service runs the same
+// update as UpdatesAutoUnits: same rights, and no time limit, since a backup
+// lasts what it lasts.
+func UpdatesRequestUnits() (path, service []byte) {
+	path = []byte(`[Unit]
+Description=Basalith console requests for updates
+After=systemd-tmpfiles-setup.service
+
+[Path]
+DirectoryNotEmpty=` + UpdatesSpoolDir + `
+Unit=` + UpdatesRequestService + `
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target
+`)
+	service = []byte(`[Unit]
+Description=Basalith console requests for updates
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=` + firewall.BinaryPath + ` updates request
+` + rootHardening)
+	return
+}
+
 // AlertsRequestUnits returns the .path unit and the service of basalith
 // alerts request, which applies the requests the console drops in
 // AlertsSpoolDir.
@@ -822,8 +867,8 @@ MemoryDenyWriteExecute=yes
 }
 
 // SpoolTmpfiles returns the tmpfiles rule for AlertsDropDir,
-// AlertsSpoolDir, PoolDropDir, PoolSpoolDir, DomainDropDir and
-// DomainSpoolDir: recreated at each boot
+// AlertsSpoolDir, PoolDropDir, PoolSpoolDir, DomainDropDir, DomainSpoolDir,
+// UpdatesDropDir and UpdatesSpoolDir: recreated at each boot
 // (/run is a tmpfs), 1730 root:basalith. The console (basalith group) creates files there without
 // being able to list the folders or delete those of another user (sticky); root
 // reads them. /run/basalith has its
@@ -838,6 +883,8 @@ d ` + PoolDropDir + ` 1730 root ` + userConsole + ` -
 d ` + PoolSpoolDir + ` 1730 root ` + userConsole + ` -
 d ` + DomainDropDir + ` 1730 root ` + userConsole + ` -
 d ` + DomainSpoolDir + ` 1730 root ` + userConsole + ` -
+d ` + UpdatesDropDir + ` 1730 root ` + userConsole + ` -
+d ` + UpdatesSpoolDir + ` 1730 root ` + userConsole + ` -
 # The cache socket: Valkey (basalith-valkey) creates it, the console (basalith
 # group) connects to it.
 d ` + ValkeySocketDir + ` 0750 ` + userValkey + ` ` + userConsole + ` -
@@ -860,6 +907,7 @@ func WriteUnits(f system.Files, set modules.Set, updatesHour string) error {
 	demP, demS := AlertsRequestUnits()
 	poolP, poolS := PoolRequestUnits()
 	domainP, domainS := DomainRequestUnits()
+	updP, updS := UpdatesRequestUnits()
 	for _, u := range []struct {
 		name string
 		data []byte
@@ -887,6 +935,8 @@ func WriteUnits(f system.Files, set modules.Set, updatesHour string) error {
 		{PoolRequestService, poolS},
 		{DomainRequestPath, domainP},
 		{DomainRequestService, domainS},
+		{UpdatesRequestPath, updP},
+		{UpdatesRequestService, updS},
 	} {
 		if n, ok := moduleOf(u.name); ok && !set.On(n) {
 			continue
@@ -978,6 +1028,7 @@ func Names() []string {
 		UpdatesCheckService, UpdatesCheckTimer, UpdatesAutoService, UpdatesAutoTimer,
 		AlertsRequestPath, AlertsRequestService, PoolRequestPath, PoolRequestService,
 		DomainRequestPath, DomainRequestService,
+		UpdatesRequestPath, UpdatesRequestService,
 	}
 }
 
@@ -1002,13 +1053,14 @@ func RemoveUnits(ctx context.Context, r system.Runner, f system.Files, names ...
 		if _, err := f.Lstat(p); err != nil {
 			continue
 		}
-		// UpdatesAutoService runs "updates apply", so the update
+		// UpdatesAutoService runs "updates apply" and
+		// UpdatesRequestService "updates request", so the update
 		// and its rollback that remove these units: stopping it would kill
 		// the process that asks. Disabled only; systemd
 		// lets it finish, file removed. reset-failed stops nothing: it
 		// stays for all.
 		removed = append(removed, name)
-		if name == UpdatesAutoService {
+		if name == UpdatesAutoService || name == UpdatesRequestService {
 			_, _ = r.Run(ctx, system.Cmd{Name: "systemctl", Args: []string{"disable", name}})
 		} else {
 			_, _ = r.Run(ctx, system.Cmd{Name: "systemctl", Args: []string{"disable", "--now", name}})

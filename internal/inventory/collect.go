@@ -41,6 +41,9 @@ func Collect(ctx context.Context, d Deps) Snapshot {
 	s.Services = collectServices(ctx, d, m, s.Logs)
 	s.Config = configGroups(ctx, d, results, m)
 	s.Ports = portLists(ctx, d, m)
+	if d.Upgrade != nil {
+		s.Upgrade = d.Upgrade()
+	}
 	s.DurationMs = now().Sub(start).Milliseconds()
 	return s
 }

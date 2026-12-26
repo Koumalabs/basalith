@@ -1,6 +1,6 @@
 // Package releasetest provides a fake signed-version server for
 // tests: same files as the real versions (signed checksums.txt,
-// version.txt, release.json, binary), requested paths counted.
+// version.txt, release.json, components.json, binary), requested paths counted.
 package releasetest
 
 import (
@@ -64,6 +64,10 @@ type Opts struct {
 	NoManifest     bool   // release.json missing from checksums.txt (and from the server)
 	Binary         []byte // signed binary; "binary content" by default
 	TamperManifest bool   // release.json served different from the signed one
+	// Components is the signed content of components.json; empty: the version
+	// does not have it, like those up to v0.2.0.
+	Components       string
+	TamperComponents bool // components.json served different from the signed one
 
 	ServeBinary  []byte // served binary, if it differs from the signed binary
 	ServeVersion string // served version.txt, if it differs from the signed one
@@ -145,6 +149,13 @@ func New(t testing.TB, o Opts) *Release {
 	if !o.NoManifest {
 		sums += SumLine(signedMan, "release.json")
 	}
+	servedComp := []byte(o.Components)
+	if o.Components != "" {
+		sums += SumLine(servedComp, "components.json")
+	}
+	if o.TamperComponents {
+		servedComp = append([]byte(" "), servedComp...)
+	}
 	sumsB := []byte(sums)
 	sig := r.Key.Sign(t, sumsB)
 
@@ -162,6 +173,8 @@ func New(t testing.TB, o Opts) *Release {
 			w.Write(servedVer)
 		case strings.HasSuffix(req.URL.Path, "/release.json") && !o.NoManifest:
 			w.Write(servedMan)
+		case strings.HasSuffix(req.URL.Path, "/components.json") && o.Components != "":
+			w.Write(servedComp)
 		case strings.HasSuffix(req.URL.Path, "/basalith_linux_amd64"):
 			w.Write(serveBin)
 		default:

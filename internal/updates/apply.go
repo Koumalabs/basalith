@@ -84,6 +84,11 @@ type Outcome struct {
 	// Held: PgBouncer held the requests during the Postgres restart and was
 	// not restarted itself: they waited, none was refused.
 	Held bool
+	// Cache: what became of the keys of a Valkey that was restarted,
+	// CacheKept or CacheEmptied, and why they were lost; empty otherwise.
+	Cache, CacheWhy string
+	// CacheDowntime: how long Valkey did not answer.
+	CacheDowntime time.Duration
 }
 
 // ApplyDeps is what Apply needs; everything that touches the machine is
@@ -437,11 +442,14 @@ func (a *applier) basalith(ctx context.Context, b BasalithCheck) (ok bool, err e
 	switch {
 	case uerr == nil:
 		secs := int((out.Downtime + time.Second - 1) / time.Second)
-		a.replaceLast(Attempt{Version: v, Result: ResultInstalled, Consumed: true, DowntimeSeconds: secs, Held: out.Held && secs > 0})
+		a.replaceLast(Attempt{Version: v, Result: ResultInstalled, Consumed: true, DowntimeSeconds: secs, Held: out.Held && secs > 0, Cache: out.Cache})
 		if out.Held && secs > 0 {
 			a.say("Basalith %s installed (requests waited %d s, none refused).", v, secs)
 		} else {
 			a.say("Basalith %s installed (measured downtime: %d s).", v, secs)
+		}
+		if out.Cache == CacheEmptied {
+			a.say("The cache was emptied: %s.", out.CacheWhy)
 		}
 		ok = true
 	case errors.Is(uerr, ErrRefused):

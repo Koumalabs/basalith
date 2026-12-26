@@ -3,6 +3,7 @@ package alerts
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -49,6 +50,10 @@ var updatesAttemptKeys = []string{"updates:installed:", "updates:failed:", "upda
 // source of Basalith versions (not-configured), neither security nor Postgres
 // alert (§ 5.2); the restart and the Ubuntu fixes do not depend
 // on that source.
+//
+// The attempts started from the console count for little here: someone was
+// looking at the page, which said how it ended. Only a success there matters,
+// to updatesBlocked.
 func updatesProblems(d DetectDeps, now time.Time) []Problem {
 	if d.Updates == nil {
 		return nil
@@ -70,6 +75,8 @@ func updatesProblems(d DetectDeps, now time.Time) []Problem {
 		// Nothing is read: everything known stays as it is.
 		return append(out, Problem{Key: "updates:", Keep: true})
 	}
+	all := attempts
+	attempts = slices.DeleteFunc(slices.Clone(all), func(a updates.Attempt) bool { return a.Source == updates.SourceConsole })
 	moduleOn := d.Modules.On(modules.Updates)
 	b := s.Basalith
 	configured := b.Status != updates.StatusNotConfigured
@@ -130,7 +137,7 @@ func updatesProblems(d DetectDeps, now time.Time) []Problem {
 			Detail: detail, Fix: "Run sudo basalith upgrade --version " + a.Version + ".", Repeat: RemindEvery})
 	}
 
-	if p, ok := updatesBlocked(s, attempts, now); ok {
+	if p, ok := updatesBlocked(s, all, now); ok {
 		out = append(out, p)
 	}
 
@@ -221,13 +228,16 @@ func updatesVerification(s updates.State, now time.Time) (Problem, bool) {
 func updatesBlocked(s updates.State, attempts []updates.Attempt, now time.Time) (Problem, bool) {
 	for i := len(attempts) - 1; i >= 0; i-- {
 		a := attempts[i]
-		if a.Result != updates.ResultBlocked || a.RebootRefused() {
+		if a.Result != updates.ResultBlocked || a.RebootRefused() || a.Source == updates.SourceConsole {
 			continue
 		}
 		if now.Sub(a.At) > updatesBlockedFresh {
 			return Problem{}, false
 		}
 		for _, later := range attempts[i+1:] {
+			if later.Source == updates.SourceConsole && later.Result != updates.ResultInstalled {
+				continue
+			}
 			if later.Result != updates.ResultBlocked && (a.Version == "" || later.Version == a.Version) {
 				return Problem{}, false
 			}

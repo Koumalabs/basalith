@@ -52,7 +52,7 @@ The **Server** group has one page per topic:
 | **Modules** | which modules are on or off ([Alongside other services](/docs/guides/alongside-other-services/)) |
 | **Services** | the services Basalith runs |
 | **Ports** (`/server/ports`) | the ports open to the outside, those published by Docker and those that listen but are blocked, with the command to copy ([Alongside other services](/docs/guides/alongside-other-services/#see-open-and-close-ports)) |
-| **Updates** | Basalith versions and security updates ([Updates](/docs/guides/updates/)) |
+| **Updates** | the versions of Basalith, Postgres, PgBouncer and Valkey, and the button that installs the new ones ([Updates](/docs/guides/updates/#update-from-the-console)) |
 | **Alerts** | Telegram and Discord alerts ([Alerts](/docs/guides/alerts/)) |
 | **Configuration** (`/server/configuration`) | the server configuration |
 | **Domain** | the domain and the certificate ([Add a domain](/docs/guides/add-a-domain/)) |

@@ -1,6 +1,7 @@
 package console
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,14 +11,19 @@ import (
 
 	"github.com/basalith/basalith/internal/api"
 	"github.com/basalith/basalith/internal/buildinfo"
+	"github.com/basalith/basalith/internal/components"
 	"github.com/basalith/basalith/internal/pgsetup"
+	"github.com/basalith/basalith/internal/system"
 )
 
 func TestUpdatesSource(t *testing.T) {
-	src := updatesSource("/nowhere/basalith.conf")
+	src := updatesSource("/nowhere/basalith.conf", system.NewExecRunner(io.Discard))
 	assert.Equal(t, buildinfo.Version, src.Installed)
 	assert.Equal(t, pgsetup.Version(), src.Embedded)
 	require.NotNil(t, src.Settings)
+	require.NotNil(t, src.ServiceActive)
+	require.NotNil(t, src.Now)
+	assert.Equal(t, components.Embedded(), src.Components)
 }
 
 // The file changes between two reads (module disable, other slot):

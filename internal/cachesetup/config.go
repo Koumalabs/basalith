@@ -75,7 +75,7 @@ func (c Config) Validate() error {
 }
 
 // Conf returns valkey.conf. TLS only (port 0), the one database, no
-// persistence, an LRU cache bounded by maxmemory. No user line: users live in
+// persistence (except the copy of KeysFile), an LRU cache bounded by maxmemory. No user line: users live in
 // the ACL file, and Valkey refuses both together.
 func (c Config) Conf() []byte {
 	var b strings.Builder
@@ -92,6 +92,10 @@ func (c Config) Conf() []byte {
 		"aclfile " + ACLFile,
 		"databases 1",
 		`save ""`,
+		// Read at the start only, and only there while Basalith replaces or
+		// restarts Valkey (KeysFile).
+		"dir " + ACLDir,
+		"dbfilename " + keysName,
 		"appendonly no",
 		"maxmemory " + strconv.FormatInt(c.MaxMemory, 10),
 		"maxmemory-policy allkeys-lru",

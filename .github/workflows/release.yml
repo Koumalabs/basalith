@@ -152,7 +152,7 @@ jobs:
             exit 1
           fi
           rel="$(printf '%s\n' "$all" | awk '$2 == "true" {print $1}')"
-          for f in checksums.txt checksums.txt.sig version.txt release.json install.sh basalith_linux_amd64 basalith_linux_arm64; do
+          for f in checksums.txt checksums.txt.sig version.txt release.json components.json install.sh basalith_linux_amd64 basalith_linux_arm64; do
             id="$(gh api "repos/$GITHUB_REPOSITORY/releases/$rel/assets" --paginate \
               --jq ".[] | select(.name == \"$f\") | .id" | head -n 1)"
             [ -n "$id" ] || { echo "$f is missing from the draft" >&2; exit 1; }
@@ -171,11 +171,12 @@ jobs:
           openssl dgst -sha256 -verify "$dir/cosign.pub" -signature "$dir/sig.bin" "$dir/checksums.txt"
 
           (cd "$dir" && sha256sum -c --ignore-missing checksums.txt)
-          for f in version.txt release.json install.sh basalith_linux_amd64 basalith_linux_arm64; do
+          for f in version.txt release.json components.json install.sh basalith_linux_amd64 basalith_linux_arm64; do
             grep -q "  $f\$" "$dir/checksums.txt" || { echo "$f is missing from checksums.txt" >&2; exit 1; }
           done
           [ "$(cat "$dir/version.txt")" = "$TAG" ] || { echo "version.txt does not contain $TAG" >&2; exit 1; }
           grep -q "\"version\": \"$TAG\"" "$dir/release.json" || { echo "release.json does not carry the version $TAG" >&2; exit 1; }
+          grep -q "\"version\": \"$TAG\"" "$dir/components.json" || { echo "components.json does not carry the version $TAG" >&2; exit 1; }
           grep -q "^MIN_VERSION='${TAG#v}'\$" "$dir/install.sh" || { echo "wrong MIN_VERSION in install.sh" >&2; exit 1; }
           ! grep -q '@MIN_VERSION@' "$dir/install.sh" || { echo "@MIN_VERSION@ marker left" >&2; exit 1; }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,11 @@ type Admin interface {
 	Repair(ctx context.Context, adminPassword string) error
 	// Setting is CONFIG GET of one setting.
 	Setting(ctx context.Context, key string) (string, error)
+	// SetConfig is CONFIG SET of one setting.
+	SetConfig(ctx context.Context, key, val string) error
+	Size(ctx context.Context) (keys, bytes int64, err error)
+	PauseWrites(ctx context.Context, d time.Duration) error
+	ResumeWrites(ctx context.Context) error
 	Close()
 }
 
@@ -60,109 +66,170 @@ func RunArgs(uid, gid, keyGID int) []string {
 	}
 }
 
+// Result is what Ensure did.
+type Result struct {
+	// Changed: Valkey was created, recreated, restarted or started.
+	Changed bool
+	// Tuned: settings were applied to the running Valkey, without a restart.
+	Tuned bool
+	// Keys: what became of the keys of a Valkey that ran and had some,
+	// KeysKept or KeysEmptied; empty otherwise. Why: the reason of
+	// KeysEmptied, without a final period.
+	Keys, Why string
+	// Downtime: how long a Valkey that ran did not answer.
+	Downtime time.Duration
+}
+
 // Ensure writes valkey.conf, writes the ACL file only if it is missing, pulls
 // the image, creates or starts the container, then waits for the socket and
 // checks what keeps databases apart (cache.CheckSafe), repairing the default
-// user and basalith-admin if the ACL file lost them. changed says whether
-// Valkey was created, recreated, restarted or started. It is idempotent.
+// user and basalith-admin if the ACL file lost them. It is idempotent.
 //
-// A container on another image is recreated; one whose valkey.conf changed
-// (port, memory, clients) is restarted. Both empty the cache.
+// A container on another image is recreated; one that runs with another port
+// is restarted. Both keep the keys (saveKeys), or say why they could not. The
+// memory and the number of clients are applied without a restart.
 //
 // The system account, the group of the console and the group of the TLS key
 // must exist (units.EnsureUsers), and so must the folders (units.EnsureLayout
 // and its tmpfiles rule).
-func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, adminPassword string) (changed bool, err error) {
+func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, adminPassword string) (res Result, err error) {
 	if err := c.Validate(); err != nil {
-		return false, err
+		return res, err
 	}
 	uid, gid, keyGID, err := lookup()
 	if err != nil {
-		return false, err
+		return res, err
 	}
 
 	conf := c.Conf()
 	if err := f.MkdirAll(ConfDir, 0o755, "root", "root"); err != nil {
-		return false, fsFailure(err)
+		return res, fsFailure(err)
 	}
 	if err := f.Write(ConfPath, conf, 0o644, "root", "root"); err != nil {
-		return false, fsFailure(err)
+		return res, fsFailure(err)
 	}
 	if err := f.MkdirAll(ACLDir, 0o700, User, User); err != nil {
-		return false, fsFailure(err)
+		return res, fsFailure(err)
 	}
+	// A copy left by a run that was cut short: Valkey would load keys of
+	// another day.
+	if err := eraseKeys(f); err != nil {
+		return res, fsFailure(err)
+	}
+	defer func() {
+		if eerr := eraseKeys(f); eerr != nil && err == nil {
+			err = fsFailure(eerr)
+		}
+	}()
 	// The ACL file belongs to Valkey once it exists: it holds the accesses.
 	// Lstat, never a read: a link or a FIFO must be neither followed nor opened.
+	// A missing one is written once the Valkey that knew the deleted accesses is
+	// stopped, not before: a run cut in between must find it missing again.
 	newACL := false
 	if st, err := f.Lstat(ACLFile); errors.Is(err, fs.ErrNotExist) {
-		if err := f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User); err != nil {
-			return false, fsFailure(err)
-		}
 		newACL = true
 	} else if err != nil {
-		return false, fsFailure(err)
+		return res, fsFailure(err)
 	} else if !st.Mode().IsRegular() {
-		return false, &StartError{
+		return res, &StartError{
 			Cause: ACLFile + " is not a regular file (symbolic link or special file): Basalith did not create it that way and refuses to open it.",
 			Fix:   "Look at what put it there (ls -l " + ACLFile + "), move it aside (sudo mv -T " + ACLFile + " " + ACLFile + ".old), then run sudo basalith install again, which recreates it.",
 		}
 	}
 
 	if err := pull(ctx, r); err != nil {
-		return false, err
+		return res, err
 	}
 
 	status, exists, err := inspect(ctx, r)
 	if err != nil {
-		return false, err
+		return res, err
 	}
-	replaced := "" // the image of a container replaced by one on Image
+	image := Image
 	if exists {
-		image, err := containerImage(ctx, r)
-		if err != nil {
-			return false, err
-		}
-		if image != Image {
-			replaced = image
-			if err := remove(ctx, r); err != nil {
-				return false, diagnose(ctx, r, c.Port, err)
-			}
-			exists = false
+		if image, err = containerImage(ctx, r); err != nil {
+			return res, err
 		}
 	}
+	// writeACL is called with Valkey stopped.
+	writeACL := func() error {
+		if !newACL {
+			return nil
+		}
+		return f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User)
+	}
+	run := func() error {
+		if err := writeACL(); err != nil {
+			return err
+		}
+		_, err := docker(ctx, r, RunArgs(uid, gid, keyGID)...)
+		return err
+	}
+	restart := func() error {
+		if newACL {
+			if _, err := docker(ctx, r, "stop", Container); err != nil {
+				return err
+			}
+			if err := writeACL(); err != nil {
+				return err
+			}
+		}
+		_, err := docker(ctx, r, "restart", Container)
+		return err
+	}
+	if status == "paused" {
+		if _, err := docker(ctx, r, "unpause", Container); err != nil {
+			return res, diagnose(ctx, r, c.Port, err)
+		}
+		status, res.Changed = "running", true
+	}
+	// The accesses the keys belonged to are gone with the ACL file: a new
+	// access with an old name must not read them.
+	keep := func() saved {
+		if newACL {
+			return lostKeys("its accesses had been deleted")
+		}
+		return saveKeys(ctx, r, f, adminPassword)
+	}
+	var a Admin // to the Valkey that runs in the end
 	switch {
 	case !exists:
-		if _, err := docker(ctx, r, RunArgs(uid, gid, keyGID)...); err != nil {
-			return false, diagnose(ctx, r, c.Port, err)
-		}
-		changed = true
-	case status == "paused" || status == "running":
-		if status == "paused" {
-			if _, err := docker(ctx, r, "unpause", Container); err != nil {
-				return false, diagnose(ctx, r, c.Port, err)
+		err, res.Changed = run(), true
+	case image != Image:
+		replace := func() error {
+			if err := remove(ctx, r); err != nil {
+				return err
 			}
-			changed = true
+			return run()
 		}
+		if status == "running" {
+			if a, err = relaunch(ctx, r, f, c.Port, adminPassword, keep(), &res, replace); err != nil {
+				return res, err
+			}
+		} else {
+			err, res.Changed = replace(), true
+		}
+	case status != "running":
+		if err = writeACL(); err == nil {
+			_, err = docker(ctx, r, "start", Container)
+		}
+		res.Changed = true
+	case newACL:
 		// A running Valkey keeps the ACL it loaded: a first ACL file written
 		// now (users.acl deleted to reset a lost admin password) reaches it
 		// only through a restart. Without it, the old ACL keeps answering
 		// WRONGPASS, and its next ACL SAVE would overwrite the new file.
-		if newACL {
-			if _, err := docker(ctx, r, "restart", Container); err != nil {
-				return false, diagnose(ctx, r, c.Port, err)
-			}
-			changed = true
+		if a, err = relaunch(ctx, r, f, c.Port, adminPassword, keep(), &res, restart); err != nil {
+			return res, err
 		}
-	default:
-		if _, err := docker(ctx, r, "start", Container); err != nil {
-			return false, diagnose(ctx, r, c.Port, err)
-		}
-		changed = true
 	}
-
-	a, err := waitReady(ctx, r, c.Port, adminPassword)
 	if err != nil {
-		return false, err
+		return res, diagnose(ctx, r, c.Port, err)
+	}
+	if a == nil {
+		if a, err = waitReady(ctx, r, c.Port, adminPassword); err != nil {
+			return res, err
+		}
 	}
 	// What Valkey runs with is decided on its live settings, never on a
 	// comparison of the file: a run stopped after writing valkey.conf and
@@ -170,55 +237,119 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	stale, err := staleSettings(ctx, a, c)
 	if err != nil {
 		a.Close()
-		return false, err
+		return res, err
 	}
-	if stale != "" {
+	if len(stale) > 0 && !tune(ctx, a, stale) {
 		a.Close()
-		if _, err := docker(ctx, r, "restart", Container); err != nil {
-			return false, diagnose(ctx, r, c.Port, err)
+		if a, err = relaunch(ctx, r, f, c.Port, adminPassword, keep(), &res, restart); err != nil {
+			return res, err
 		}
-		changed = true
-		if a, err = waitReady(ctx, r, c.Port, adminPassword); err != nil {
-			return false, err
-		}
+	} else if len(stale) > 0 {
+		res.Tuned = true
 	}
 	defer a.Close()
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
-		return false, err
+		return res, err
 	}
-	if replaced != "" {
+	if image != Image {
 		// Basalith's former images, keeping the replaced one for a rollback.
-		pgsetup.PruneFormerImages(ctx, r, Pins, Image, replaced)
+		pgsetup.PruneFormerImages(ctx, r, Pins, Image, image)
 	}
-	return changed, nil
+	return res, nil
 }
 
-// staleSettings returns the name of the first live setting that differs from
-// c, "" if Valkey runs with all of them.
-func staleSettings(ctx context.Context, a Admin, c Config) (string, error) {
-	want := []struct{ key, val string }{
-		{"tls-port", strconv.Itoa(c.Port)},
-		{"maxmemory", strconv.FormatInt(c.MaxMemory, 10)},
-		{"maxclients", strconv.Itoa(c.MaxClients)},
-		{"tls-cert-file", c.CertFile},
-		{"tls-key-file", c.KeyFile},
+// relaunch runs stopStart, which stops the running Valkey and starts it again,
+// loads its keys (s, from saveKeys) and returns a connection to the new one.
+// Its errors are those of a Valkey that no longer starts: keys that cannot be
+// kept are only said in res.
+func relaunch(ctx context.Context, r system.Runner, f system.Files, port int, adminPassword string, s saved, res *Result, stopStart func() error) (Admin, error) {
+	defer s.close()
+	if err := ctx.Err(); err != nil {
+		s.resume()
+		return nil, err
 	}
-	for _, w := range want {
+	from := time.Now()
+	if err := stopStart(); err != nil {
+		s.resume()
+		return nil, diagnose(ctx, r, port, err)
+	}
+	res.Changed = true
+	if s.ok && !waitLoaded(ctx, r, adminPassword) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.ok, s.why = false, "Valkey could not load the copy of its keys"
+		if err := eraseKeys(f); err != nil {
+			return nil, fsFailure(err)
+		}
+		if _, err := docker(ctx, r, "restart", Container); err != nil {
+			return nil, diagnose(ctx, r, port, err)
+		}
+	}
+	a, err := waitReady(ctx, r, port, adminPassword)
+	if err != nil {
+		return nil, err
+	}
+	res.Downtime += time.Since(from)
+	if s.ok {
+		if n, _, err := a.Size(ctx); err != nil || n == 0 {
+			s.ok, s.why = false, "Valkey found no key in the copy"
+		}
+	}
+	switch {
+	case s.why != "":
+		res.Keys, res.Why = KeysEmptied, s.why
+	case s.ok && res.Keys == "":
+		res.Keys = KeysKept
+	}
+	return a, nil
+}
+
+// setting is a line of valkey.conf that Valkey can be asked for.
+type setting struct {
+	key, val string
+	live     bool // CONFIG SET is enough
+}
+
+// staleSettings returns the live settings that differ from c.
+func staleSettings(ctx context.Context, a Admin, c Config) ([]setting, error) {
+	var stale []setting
+	for _, w := range []setting{
+		{"tls-port", strconv.Itoa(c.Port), false},
+		{"maxmemory", strconv.FormatInt(c.MaxMemory, 10), true},
+		{"maxclients", strconv.Itoa(c.MaxClients), true},
+		{"tls-cert-file", c.CertFile, false},
+		{"tls-key-file", c.KeyFile, false},
+	} {
 		got, err := a.Setting(ctx, w.key)
 		if err != nil {
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return nil, ctx.Err()
 			}
-			return "", &StartError{
+			return nil, &StartError{
 				Cause: "Valkey runs but its setting " + w.key + " cannot be read: " + err.Error() + ".",
 				Fix:   "Run \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
 			}
 		}
 		if got != w.val {
-			return w.key, nil
+			stale = append(stale, w)
 		}
 	}
-	return "", nil
+	return stale, nil
+}
+
+// tune applies settings to the running Valkey; false if one of them needs a
+// restart, or was refused.
+func tune(ctx context.Context, a Admin, settings []setting) bool {
+	if slices.ContainsFunc(settings, func(s setting) bool { return !s.live }) {
+		return false
+	}
+	for _, s := range settings {
+		if a.SetConfig(ctx, s.key, s.val) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // lookup returns the uid of basalith-valkey, the gid of the console group

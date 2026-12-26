@@ -1740,7 +1740,7 @@ func TestForgottenUnits_IncludeInventory(t *testing.T) {
 func TestForgottenUnits_IncludeUpdatesVerif(t *testing.T) {
 	assert.Contains(t, ForgottenUnits, units.UpdatesCheckService)
 	assert.Contains(t, ForgottenUnits, units.UpdatesCheckTimer)
-	assert.Equal(t, []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath,
+	assert.Equal(t, []string{units.InventoryTimer, units.UpdatesCheckTimer, units.UpdatesAutoTimer, units.AlertsRequestPath, units.PoolRequestPath, units.DomainRequestPath, units.UpdatesRequestPath,
 		firewall.SSHPathName, firewall.SSHServiceName}, StoppedOnRollback)
 }
 
@@ -1759,7 +1759,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 	e := newEnv(t)
 	e.applyErr[newBin] = errors.New("new failure")
 	require.Error(t, e.run(Options{}))
-	assert.Equal(t, []string{"apply:" + newBin, "disable:" + units.InventoryTimer + " " + units.UpdatesCheckTimer + " " + units.UpdatesAutoTimer + " " + units.AlertsRequestPath + " " + units.PoolRequestPath + " " + units.DomainRequestPath + " " + firewall.SSHPathName + " " + firewall.SSHServiceName, "apply:" + oldBin},
+	assert.Equal(t, []string{"apply:" + newBin, "disable:" + units.InventoryTimer + " " + units.UpdatesCheckTimer + " " + units.UpdatesAutoTimer + " " + units.AlertsRequestPath + " " + units.PoolRequestPath + " " + units.DomainRequestPath + " " + units.UpdatesRequestPath + " " + firewall.SSHPathName + " " + firewall.SSHServiceName, "apply:" + oldBin},
 		only(e.calls, "apply:", "disable:"))
 
 	t.Run("old without upgrade apply", func(t *testing.T) {
@@ -1767,7 +1767,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 		e.noApply[oldBin] = true
 		e.applyErr[newBin] = errors.New("new failure")
 		require.Error(t, e.run(Options{Yes: true}))
-		assert.Contains(t, e.calls, "disable:"+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName)
+		assert.Contains(t, e.calls, "disable:"+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+units.UpdatesRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName)
 	})
 	t.Run("stop failure: reported, the rollback goes to the end", func(t *testing.T) {
 		e := newEnv(t)
@@ -1778,7 +1778,7 @@ func TestUpgrade_RollbackDisablesInventoryTimer(t *testing.T) {
 		assert.NotContains(t, err.Error(), "inconsistent")
 		assert.Contains(t, e.calls, "apply:"+oldBin)
 		assert.Equal(t, Phase(RolledBack), e.state().Phase)
-		assert.Contains(t, e.out.String(), "Warning: basalith-inventory.timer, basalith-updates-check.timer, basalith-updates-auto.timer, basalith-alerts-request.path, basalith-pool-request.path, basalith-domain-request.path, basalith-firewall-ssh.path and basalith-firewall-ssh.service could not be stopped; run sudo systemctl disable --now "+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName+".")
+		assert.Contains(t, e.out.String(), "Warning: basalith-inventory.timer, basalith-updates-check.timer, basalith-updates-auto.timer, basalith-alerts-request.path, basalith-pool-request.path, basalith-domain-request.path, basalith-updates-request.path, basalith-firewall-ssh.path and basalith-firewall-ssh.service could not be stopped; run sudo systemctl disable --now "+units.InventoryTimer+" "+units.UpdatesCheckTimer+" "+units.UpdatesAutoTimer+" "+units.AlertsRequestPath+" "+units.PoolRequestPath+" "+units.DomainRequestPath+" "+units.UpdatesRequestPath+" "+firewall.SSHPathName+" "+firewall.SSHServiceName+".")
 	})
 	t.Run("no rollback: nothing is stopped", func(t *testing.T) {
 		e := newEnv(t)
@@ -2006,6 +2006,31 @@ func TestForgottenUnits_IncludeAlertsRequest(t *testing.T) {
 // A binary that does not know "basalith pool request": likewise, without
 // the modules its units are removed; with them, the .path unit is stopped at
 // each rollback.
+func TestForgottenUnits_IncludeUpdatesRequest(t *testing.T) {
+	assert.Contains(t, ForgottenUnits, units.UpdatesRequestPath)
+	assert.Contains(t, ForgottenUnits, units.UpdatesRequestService)
+	assert.Contains(t, StoppedOnRollback, units.UpdatesRequestPath)
+	assert.NotContains(t, StoppedOnRollback, units.UpdatesRequestService, "it may run this rollback")
+}
+
+// The lock of "updates apply" and "updates request" is not the common one,
+// which upgrade.Run takes under it.
+func TestApplyLock(t *testing.T) {
+	f := system.Files{Root: t.TempDir()}
+	require.NoError(t, os.MkdirAll(filepath.Join(f.Root, "/var/lib/basalith"), 0o755))
+	unlock, err := ApplyLock(f)()
+	require.NoError(t, err)
+	_, err = ApplyLock(f)()
+	require.ErrorIs(t, err, ErrBusy)
+	common, err := FileLock(f)()
+	require.NoError(t, err)
+	common()
+	unlock()
+	unlock, err = ApplyLock(f)()
+	require.NoError(t, err)
+	unlock()
+}
+
 func TestForgottenUnits_IncludeDomainRequest(t *testing.T) {
 	assert.Contains(t, ForgottenUnits, units.DomainRequestPath)
 	assert.Contains(t, ForgottenUnits, units.DomainRequestService)

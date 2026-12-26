@@ -14,6 +14,10 @@
 //	    line is allowed, another minor is refused);
 //	  - the output is read back by release.ParseManifest: what the server
 //	    would refuse is never written.
+//
+// It also writes components.json next to it: the version and the exact image
+// of Postgres, PgBouncer and Valkey (internal/components). release.json cannot
+// carry them: v0.2.0 refuses the whole file on a field it does not know.
 package main
 
 import (
@@ -22,12 +26,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/basalith/basalith/internal/components"
 	"github.com/basalith/basalith/internal/pgsetup"
+	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/release"
 )
 
@@ -36,11 +43,7 @@ const (
 	dockerfilePath    = "deploy/pgbouncer/Dockerfile"
 )
 
-// pinRe matches the exact version of an "apk add ... pgbouncer=X.Y.Z-rN" line.
-var (
-	tagRe = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
-	pinRe = regexp.MustCompile(`(?:^|\s)pgbouncer=(\d+\.\d+\.\d+)-r\d+(?:\s|\\|$)`)
-)
+var tagRe = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
 func main() {
 	if err := run(os.Args[1:], os.Stderr); err != nil {
@@ -71,7 +74,11 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bouncer, err := readPgBouncer(filepath.Join(*root, dockerfilePath))
+	dockerfile, err := os.ReadFile(filepath.Join(*root, dockerfilePath))
+	if err != nil {
+		return fmt.Errorf("reading the PgBouncer Dockerfile: %w", err)
+	}
+	bouncer, err := poolersetup.PinnedVersion(dockerfile)
 	if err != nil {
 		return err
 	}
@@ -91,10 +98,29 @@ func run(args []string, stderr io.Writer) error {
 	if _, err := release.ParseManifest(raw, *version); err != nil {
 		return fmt.Errorf("the release.json produced would be refused: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+	if err := write(*out, raw); err != nil {
 		return err
 	}
-	return os.WriteFile(*out, raw, 0o644)
+
+	raw, err = release.MarshalComponents(*version, components.Embedded())
+	if err != nil {
+		return err
+	}
+	read, err := release.ParseComponents(raw, *version)
+	if err != nil {
+		return fmt.Errorf("the components.json produced would be ignored: %w", err)
+	}
+	if !maps.Equal(read, components.Embedded()) {
+		return errors.New("the components.json produced would be read without one of its components")
+	}
+	return write(filepath.Join(filepath.Dir(*out), "components.json"), raw)
+}
+
+func write(path string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o644)
 }
 
 // readSecuritySince reads security-since: empty, or a vX.Y.Z number that is
@@ -121,50 +147,4 @@ func readSecuritySince(path, version string, snapshot bool) (string, error) {
 		return "", fmt.Errorf("security-since (%s) is newer than the published version (%s): fix the file", since, version)
 	}
 	return since, nil
-}
-
-// readPgBouncer reads the exact version the Dockerfile pins, without the
-// Alpine revision. A comment line does not count; exactly one is required.
-func readPgBouncer(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("reading the PgBouncer Dockerfile: %w", err)
-	}
-	var found []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") || !strings.Contains(line, "apk add") {
-			continue
-		}
-		m := pinRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		if err := checkFallback(line, m[1]); err != nil {
-			return "", err
-		}
-		found = append(found, m[1])
-	}
-	if len(found) != 1 {
-		return "", fmt.Errorf("the PgBouncer Dockerfile must pin the exact version on one \"apk add ... pgbouncer=X.Y.Z-rN\" line (found: %d)", len(found))
-	}
-	return found[0], nil
-}
-
-// checkFallback checks the other "pgbouncer..." packages on the pinned line.
-// The only one allowed is the fallback on the same minor ("pgbouncer~X.Y"),
-// installed when Alpine no longer has the exact revision: release.json says
-// X.Y.Z, the server may get another revision of X.Y, never another minor.
-func checkFallback(line, pinned string) error {
-	minor := pinned[:strings.LastIndex(pinned, ".")]
-	for _, tok := range strings.Fields(line) {
-		tok = strings.Trim(tok, `'"();\`)
-		if !strings.HasPrefix(tok, "pgbouncer") || pinRe.MatchString(tok) {
-			continue
-		}
-		if tok != "pgbouncer~"+minor {
-			return fmt.Errorf("the PgBouncer Dockerfile may only fall back on the same minor (\"pgbouncer~%s\"), found: %q", minor, tok)
-		}
-	}
-	return nil
 }

@@ -230,11 +230,12 @@ to stay away; launching means undoing that in three places at once.
   empty summary). GitHub Actions (`.github/workflows/release.yml`) refuses any
   other tag, then builds, signs and publishes: `basalith_linux_amd64`,
   `basalith_linux_arm64`, `checksums.txt`, `checksums.txt.sig`, `version.txt`,
-  `install.sh` (prepared version), `release.json` and `basalith.spdx.json`.
-  `version.txt`, `release.json` and `install.sh` are in `checksums.txt`, so
-  they are covered by the signature. `release.json` is written by
-  `deploy/release/manifest` (called by `deploy/release/prepare.sh`): see
-  "Publish a security update" below.
+  `install.sh` (prepared version), `release.json`, `components.json` and
+  `basalith.spdx.json`. `version.txt`, `release.json`, `components.json` and
+  `install.sh` are in `checksums.txt`, so they are covered by the signature.
+  `release.json` and `components.json` are written by `deploy/release/manifest`
+  (called by `deploy/release/prepare.sh`): see "Publish a security update"
+  below.
   GoReleaser first creates a **draft** (invisible, not "latest"). The last step
   downloads it, verifies it (signature by cosign, then by `openssl` with the
   key of the published `install.sh`, checksums, version) and only then makes it
@@ -302,6 +303,13 @@ expiry in this design.
 `internal/pgsetup`), `pgbouncer` (taken from the Dockerfile) and the summary.
 Its strict reader (`internal/release`) refuses an unknown field: do not change
 its format without changing the reader, in a release published **before**.
+
+`components.json` holds, for `postgres`, `pgbouncer` and `valkey`, the version
+and the exact image the release runs. The console compares it with what the
+server has, to say what an update restarts. It is a file of its own because
+v0.2.0 refuses an unknown field in `release.json`. Without it, or when it
+cannot be read, the update is still offered, and the console says that every
+service may restart: it can never hide a security release.
 
 Before the first published release, `docs/verify-updates.md` must be run
 through on a real server.

@@ -29,7 +29,7 @@ func runUpdatesVerify(ctx context.Context) error {
 		// The commands run (systemctl, apt) are not copied: the
 		// service output only says the result.
 		Runner:     system.NewExecRunner(io.Discard),
-		Latest:     f.Latest,
+		Latest:     f.LatestWithComponents,
 		PGVersions: func(ctx context.Context) ([]byte, error) { return updates.FetchPGVersions(ctx, nil) },
 		Installed:  buildinfo.Version,
 		BaseURL:    f.BaseURL,
@@ -78,6 +78,14 @@ func updatesVerify(ctx context.Context, d updates.CheckDeps) error {
 func runUpdatesApply() (updates.ApplyDeps, func(), error) {
 	d, err := updatesApplyDeps(system.Files{}, system.NewExecRunner(io.Discard))
 	return d, func() {}, err
+}
+
+func openUpdatesRequests() (cli.UpdatesRequests, error) {
+	uid, _, err := system.LookupIDs("basalith", "")
+	if err != nil {
+		return cli.UpdatesRequests{}, err
+	}
+	return cli.UpdatesRequests{Files: system.Files{}, Owner: uint32(uid)}, nil
 }
 
 // updatesApplyDeps reads the basalith.conf settings (updates module,

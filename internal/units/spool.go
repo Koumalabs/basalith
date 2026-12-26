@@ -11,8 +11,8 @@ import (
 	"github.com/basalith/basalith/internal/system"
 )
 
-// spoolRoot: the parent of AlertsDropDir, PoolDropDir and DomainDropDir,
-// 0755 root:root.
+// spoolRoot: the parent of AlertsDropDir, PoolDropDir, DomainDropDir and
+// UpdatesDropDir, 0755 root:root.
 const spoolRoot = "/run/basalith"
 
 // SpoolPaths: one console request folder. Temp, a direct child
@@ -22,16 +22,17 @@ type SpoolPaths struct {
 	Temp, Requests string
 }
 
-// The request folders: alerts, pool and domain, same permissions, same tmpfiles
+// The request folders: alerts, pool, domain and updates, same permissions, same tmpfiles
 // rule (SpoolTmpfiles), same check (OpenSpoolAt).
 var (
-	AlertsSpool = SpoolPaths{Temp: AlertsDropDir, Requests: AlertsSpoolDir}
-	PoolSpool   = SpoolPaths{Temp: PoolDropDir, Requests: PoolSpoolDir}
-	DomainSpool = SpoolPaths{Temp: DomainDropDir, Requests: DomainSpoolDir}
+	AlertsSpool  = SpoolPaths{Temp: AlertsDropDir, Requests: AlertsSpoolDir}
+	PoolSpool    = SpoolPaths{Temp: PoolDropDir, Requests: PoolSpoolDir}
+	DomainSpool  = SpoolPaths{Temp: DomainDropDir, Requests: DomainSpoolDir}
+	UpdatesSpool = SpoolPaths{Temp: UpdatesDropDir, Requests: UpdatesSpoolDir}
 )
 
 // spools: all the request folders, for EnsureSpool.
-var spools = []SpoolPaths{AlertsSpool, PoolSpool, DomainSpool}
+var spools = []SpoolPaths{AlertsSpool, PoolSpool, DomainSpool, UpdatesSpool}
 
 // valid says whether the paths really are /run/basalith/<name>/<name>: OpenSpoolAt
 // descends by base names, which must therefore be the ones it announces.

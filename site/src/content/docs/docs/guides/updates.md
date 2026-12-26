@@ -1,13 +1,42 @@
 ---
 title: Updates
-description: Update Basalith, roll back, understand the interruption, and control the automatic security updates.
+description: Update Basalith, Postgres and Valkey from the console or the command line, roll back, understand the interruption, and control the automatic security updates.
 sidebar:
   order: 8
 ---
 
-`sudo basalith upgrade` updates Basalith with a backup first and a rollback on failure. By default, the server also installs Basalith security updates by itself, in a nightly slot. It restarts the server only if you allowed it. This page covers both, and what an update costs your applications.
+A new version of Basalith brings the new versions of Postgres, PgBouncer and Valkey with it: they are updated together. Install it with a button in the console, or with `sudo basalith upgrade` on the server: both back up first and roll back on failure. By default, the server also installs Basalith security updates by itself, in a nightly slot. It restarts the server only if you allowed it. This page covers all of it, and what an update costs your applications.
 
-## Update Basalith
+## Update from the console
+
+Open **Server > Updates**. When a new version is out, the page says what it changes: the version of each service, before and after, and what your applications will see. Click **Install vX.Y.Z**, read the effects, confirm.
+
+The page then follows the four steps: download and signature, backup of all the databases, installation, checks. You can leave it: the update runs on the server, not in your browser. The console restarts on the way; the page waits for it, then reloads.
+
+| What changes | What your applications see |
+|---|---|
+| **Postgres**, pool in `transaction` mode (the default) | connections through PgBouncer are kept; requests, reads included, wait a few seconds |
+| **Postgres**, pool in `session` mode | the databases are cut off for a few seconds |
+| **PgBouncer** | open connections are closed, and new ones refused for a few seconds |
+| **Valkey** | writes wait while the keys are copied, then the cache does not answer for about 1 second; the keys are kept (see [When the cache keeps its keys](/docs/guides/valkey-cache/#when-the-cache-keeps-its-keys)) |
+| **Basalith** | the console restarts |
+
+These times are those of a server that is not busy: 3 seconds for Postgres and under a second for the cache on a small virtual machine. On an overloaded server, starting a container takes longer, and so do the waits.
+
+A service marked **no new version** is not restarted, with one exception: a version of Basalith that changes the settings of Postgres restarts it. A service marked **rebuilt** keeps its version but gets a new image, so it restarts too.
+
+The button installs **the latest version, and only that one**. The console cannot run commands as root: it leaves a request with a version number, and the server accepts it only if it is the latest signed version it knows and is newer than the one in place. The download and its signature are then checked again. The button never:
+
+- restarts the server;
+- goes back to an older version;
+- skips the checks before the update (`--allow-unhealthy`);
+- moves Postgres to a new major version.
+
+It does not depend on the `updates` module, which only controls the automatic updates. There is no button when the server has nothing to install, when `BASALITH_UPDATES_NETWORK` is `off`, when the settings cannot be read, or while another command changes the server: the page says why, and what to do.
+
+An update started from the console appears in **Latest attempts** with the others. If it fails, the nightly update can still try the same version, when it is a security update.
+
+## Update from the command line
 
 On a remote server, start a `tmux` (or `screen`) session first, then run the update in it:
 
@@ -100,10 +129,20 @@ sudo systemctl daemon-reload
 
 The next update to a version that has this feature creates them again.
 
+A binary older than the console button leaves two more units in place, `basalith-updates-request.path` and `basalith-updates-request.service`. They do nothing: the console of that version never makes a request. To remove them:
+
+```sh
+sudo systemctl disable --now basalith-updates-request.path
+sudo rm -f /etc/systemd/system/basalith-updates-request.path \
+  /etc/systemd/system/basalith-updates-request.service
+sudo systemctl daemon-reload
+```
+
 ## What an update costs your applications
 
 - **Postgres.** If the update changes the Postgres image (the case of every Postgres security update), the Postgres container is recreated, with its data kept. In the `transaction` pool mode (the default), PgBouncer pauses first: requests sent through the pooler wait instead of failing, and `upgrade` says how long (`requests through PgBouncer waited ..., no connection was refused.`). PgBouncer waits up to 30 seconds for the transactions in progress to finish; if they do not, Postgres is not restarted, the update fails (`Postgres was not restarted: transactions through PgBouncer did not finish within 30 s.`) and is rolled back. In `session` mode, there is no pause: a few seconds of downtime.
 - **The pooler.** If the update changes the PgBouncer image, the pooler is recreated: a few seconds of refused connections (`the pooler was restarted: a few seconds of refused connections`).
+- **The cache.** If the update changes the Valkey image, Valkey is replaced and its keys are copied across: writes wait during the copy, then the cache does not answer for about a second (`The cache was restarted: its keys were kept, ... of downtime.`). When the copy is not possible, the update goes on and the cache starts empty (`The cache was restarted and emptied: ...`).
 - **A server restart**, when Ubuntu asks for one, cuts everything for about a minute. Basalith does it only if you allowed it (see [The automatic restart](#the-automatic-restart)); otherwise you choose the moment.
 
 Each automatic attempt records its measured duration in the history of the console's **Updates** page (**Latest attempts**) and in `/var/log/basalith/upgrade.log`. If the nightly slot is a bad time, move it or turn off the module (see below).
@@ -143,7 +182,7 @@ Only a Basalith version that is a **security update for your server**: when your
 
 It never installs by itself:
 
-- a normal version: it is announced, and you run `sudo basalith upgrade` when you decide;
+- a normal version: it is announced, and you install it when you decide, from the console or with `sudo basalith upgrade`;
 - a version that asks for a typed confirmation (with no rollback possible);
 - anything that needs `--allow-unhealthy`: the automatic update never passes it, so a server already in a bad state waits for a person;
 - a new major version of Postgres.
@@ -202,7 +241,7 @@ sudo basalith updates auto-reboot off   # back to the default
 sudo basalith updates auto-reboot       # show the current state
 ```
 
-The installer also asks "Restart the server by itself at night when Ubuntu asks for it?" on a new installation with the `updates` module on (default: No). To answer in advance, use `--auto-reboot` or `--no-auto-reboot`; `--yes` asks nothing and leaves it off. Installing again keeps the value you chose. The console only displays the setting: it never changes it.
+The installer also asks "Restart the server by itself at night when Ubuntu asks for it?" on a new installation with the `updates` module on (default: No). To answer in advance, use `--auto-reboot` or `--no-auto-reboot`; `--yes` asks nothing and leaves it off. Installing again keeps the value you chose. The console only displays this setting: it never changes it.
 
 **Coming from v0.2.0.** v0.2.0 restarts the server by itself when Ubuntu asks for it. If the nightly update installs the new version, it is v0.2.0 that finishes the night: it may still restart the server that one night. To avoid it, update by hand before the night with `sudo basalith upgrade`.
 

@@ -1249,6 +1249,21 @@ func TestUninstall_RemovesDomainSpoolDir(t *testing.T) {
 	}
 }
 
+// TestUninstall_RemovesUpdatesSpoolDir: the same for the updates requests,
+// whose service is never stopped (see units.RemoveUnits).
+func TestUninstall_RemovesUpdatesSpoolDir(t *testing.T) {
+	m := full(t)
+	m.put(units.SpoolTmpfilesPath, string(units.SpoolTmpfiles()))
+	m.put(units.UpdatesSpoolDir+"/0123456789abcdef0123456789abcdef.json", "{}")
+	out, err := run(m, "", false, uninstall.Options{DeleteData: true, Yes: true})
+	require.NoError(t, err, out)
+	assert.GreaterOrEqual(t, m.has("systemctl disable --now "+units.UpdatesRequestPath), 0)
+	assert.GreaterOrEqual(t, m.has("systemctl disable "+units.UpdatesRequestService), 0)
+	for _, p := range []string{units.UnitDir + "/" + units.UpdatesRequestPath, units.UnitDir + "/" + units.UpdatesRequestService, units.UpdatesDropDir} {
+		assert.False(t, m.exists(p), p)
+	}
+}
+
 // TestUninstall_RemovesSpoolDir: the console request units
 // go with the others, then the tmpfiles rule (otherwise the folder
 // would come back at startup, with the group of a removed account) and the folder

@@ -18,7 +18,7 @@
 #              (TestPgBouncer_NewlineInjection).
 #
 #   valkey     the digest of the pinned valkey/valkey tag (a rebuilt tag), against
-#              internal/cachesetup/image.go. The tag itself (9.2.1) is moved by
+#              internal/cachesetup/image.go. The tag itself (9.2.2) is moved by
 #              hand: a new Valkey version changes what the cache does.
 #
 # Only one open request at a time per image (branch image-watch/<image>-...),

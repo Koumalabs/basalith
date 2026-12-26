@@ -9,7 +9,7 @@ import type {
   UpdatesResponse,
 } from "../api-types";
 import { dispatch } from "./router";
-import { ALERTS_DELAY_MS, POOL_PICKUP_MS, POOL_RELOAD_MS, POOL_RESTART_MS, SELF_SIGNED_PEM, budgetOf, normalizeValues } from "./server";
+import { ALERTS_DELAY_MS, POOL_PICKUP_MS, POOL_RELOAD_MS, POOL_RESTART_MS, SELF_SIGNED_PEM, UPDATE_MS, UPDATE_PICKUP_MS, budgetOf, normalizeValues } from "./server";
 import { resetState, state } from "./state";
 import { toneLabel } from "../pages/server/services";
 
@@ -60,7 +60,11 @@ test("GET inventory: modules, services, checks and config; a log per present ser
   expect(body.ageSeconds).toBeLessThan(61);
   expect(body.modules.map((m) => m.name)).toEqual(["certificate", "firewall", "protection", "backups", "console", "alerts", "updates"]);
   expect(body.modules.find((m) => m.name === "alerts")!.channels).toEqual(["discord"]);
-  expect(body.checks.every((c) => c.status === "ok")).toBe(true);
+  // The only remark: the version offered on the Updates page. It blocks nothing.
+  expect(body.checks.filter((c) => c.status !== "ok")).toEqual([{
+    id: "updates", title: "Updates", status: "failed", blocking: false,
+    detail: "Postgres 18.8 is out, Basalith ships 18.7: install v0.4.3 (sudo basalith upgrade)", fix: "Run sudo basalith upgrade.",
+  }]);
   expect(body.services.slice(0, 2).map((s) => s.id)).toEqual(["basalith-postgres", "basalith-pgbouncer"]);
   expect(body.config.map((g) => g.id)).toEqual(["server", "postgres", "pooler", "console", "backups", "firewall", "certificate"]);
   for (const s of body.services) {
@@ -102,6 +106,48 @@ test("GET updates: v0.4.2 installed, v0.4.3 available, automatic updates on", as
   expect(body.hour).toBe("04:00");
   expect(body.attempts[0].version).toBe("v0.4.2");
   for (let i = 1; i < body.attempts.length; i++) expect(Date.parse(body.attempts[i - 1].at)).toBeGreaterThan(Date.parse(body.attempts[i].at));
+});
+
+test("GET updates: v0.4.3 brings a new Postgres and can be installed from the page", async () => {
+  const { body } = await get<UpdatesResponse>("/api/v1/server/updates");
+  expect(body.components).toEqual([
+    { name: "postgres", installed: "18.7", latest: "18.8", kind: "new" },
+    { name: "pgbouncer", installed: "1.25.1", latest: "1.25.1", kind: "none" },
+    { name: "valkey", installed: "9.2.1", latest: "9.2.1", kind: "none" },
+  ]);
+  expect(body).toMatchObject({ poolMode: "transaction", install: { ready: true }, run: null, pending: null });
+  expect(body.state!.postgres).toMatchObject({ status: "warning", detail: "Postgres 18.8 is out, Basalith ships 18.7: install v0.4.3 (sudo basalith upgrade)." });
+});
+
+test("install v0.4.3: the steps in about 12 s, then installed everywhere", async () => {
+  const read = async () => (await get<UpdatesResponse>("/api/v1/server/updates")).body;
+  const post = (version: unknown) => call<{ id: string }>("POST", "/api/v1/server/updates/install", { version });
+  expect((await post("latest")).status).toBe(400);
+  expect((await post("v0.4.2")).status).toBe(409);
+  const r = await post("v0.4.3");
+  expect(r.status).toBe(202);
+  expect(await read()).toMatchObject({ pending: r.body.id, run: null, install: { ready: false, why: "running" } });
+  expect(await post("v0.4.3")).toEqual({ status: 409, body: err("request_pending", "An update is already in progress.") });
+
+  const steps = new Set<string>();
+  advance(UPDATE_PICKUP_MS);
+  for (let t = UPDATE_PICKUP_MS; t < UPDATE_MS; t += 500) {
+    const { run } = await read();
+    expect(run).toMatchObject({ id: r.body.id, state: "running", from: "v0.4.2", version: "v0.4.3" });
+    steps.add(run!.step!);
+    advance(500);
+  }
+  expect([...steps]).toEqual(["prepare", "backup", "install", "verify"]);
+  expect(UPDATE_MS).toBe(12_000);
+
+  const done = await read();
+  expect(done.run).toMatchObject({ id: r.body.id, state: "installed", downtimeSeconds: 3, held: true });
+  expect(done).toMatchObject({ pending: null, install: { ready: false, why: "none" }, state: { basalith: { installed: "v0.4.3", latest: "v0.4.3" }, postgres: { status: "ok", embedded: "18.8" } } });
+  expect(done.components!.every((c) => c.kind === "none")).toBe(true);
+  expect(done.attempts[0]).toMatchObject({ version: "v0.4.3", source: "console" });
+  expect((await get<ServerInfo>("/api/v1/server")).body.postgresVersion).toBe("18.8");
+  expect((await get<InventoryResponse>("/api/v1/server/inventory")).body.version).toBe("v0.4.3");
+  expect((await post("v0.4.3")).status).toBe(409);
 });
 
 test("certificate.pem: 404 with a domain, the PEM file when self-signed", async () => {
