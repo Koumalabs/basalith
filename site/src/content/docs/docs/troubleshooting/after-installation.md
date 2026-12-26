@@ -1058,7 +1058,7 @@ sudo basalith admin reset-password <email>
 
 **What you see.** A copy of `/etc/basalith/basalith.conf` was sent, shared or left somewhere it should not be.
 
-**Why.** This file holds the password of the Postgres superuser and that of the PgBouncer administrator. Both only open from the server itself, never from the Internet.
+**Why.** This file holds the passwords of the administrators of Postgres, PgBouncer and the cache. The first two only open from the server itself. The third also opens from the Internet if the `cache` module is on: whoever has it can read, change and empty the whole cache.
 
 **What to do.** Change them:
 
@@ -1066,9 +1066,12 @@ sudo basalith admin reset-password <email>
 sudo basalith passwords rotate
 ```
 
-Nothing is printed, the databases keep their passwords (`DATABASE_URL` and `DIRECT_URL` do not change), and no connection is cut. The console restarts. If you keep a copy of `basalith.conf`, make a new one.
+Nothing is printed. The databases and the cache accesses keep their passwords, so `DATABASE_URL`, `DIRECT_URL` and `REDIS_URL` do not change. The console restarts, and connections opened with the old administrator password of the cache are closed. If you keep a copy of `basalith.conf`, make a new one.
 
-The file also holds your S3 keys if you copy the backups off the server: change those at your storage provider, then in `basalith.conf`.
+- The command applies the configuration again, as an update does. If the memory of the server changed since the last update, Postgres restarts to follow it, and the command says so.
+- It refuses to start during a backup, a restore with `--replace`, or the creation or deletion of a database. A nightly backup that starts while it runs is skipped: run `sudo basalith backup run` afterwards.
+- `BASALITH_AUTH_PASSWORD` and `BASALITH_EXPLORER_PASSWORD` do not change: they only open from the server.
+- The file also holds your S3 keys if you copy the backups off the server. Change those at your storage provider, then in `basalith.conf`.
 
 #### The old passwords are back
 
@@ -1088,7 +1091,17 @@ Error: … The old passwords could not be put back everywhere: …
 
 **Why.** The server cannot apply its configuration at all: Docker is stopped or the disk is full, for example.
 
-**What to do.** Read `sudo basalith doctor`, fix what it reports, then run `sudo basalith passwords rotate` again. It does not need the current passwords, so it also repairs a server where the command was killed halfway.
+**What to do.** Read `sudo basalith doctor`, fix what it reports, then run `sudo basalith passwords rotate` again. It does not need the current passwords, so it also repairs a server where the command was killed halfway. `sudo basalith install` repairs it too, with the passwords of `basalith.conf`.
+
+#### A database is being created, deleted or changed, or a restore is running
+
+```text
+Error: A database is being created, deleted or changed, or a restore is running. Nothing was changed.
+```
+
+**Why.** These operations keep the password they read when they started, and need it at the end.
+
+**What to do.** Wait for the operation to finish, then run the command again.
 
 ### An update fails
 

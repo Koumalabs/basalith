@@ -22,11 +22,13 @@ func newPasswordsCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "passwords", Short: "Internal passwords of the server"}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "rotate",
-		Short: "Change the passwords of the Postgres superuser and of the PgBouncer administrator",
-		Long: "Replaces the two passwords Basalith uses to administer the server, kept in\n" +
-			"/etc/basalith/basalith.conf: the Postgres superuser and the PgBouncer administrator.\n" +
-			"Neither is printed. The passwords of the databases do not change: the applications\n" +
-			"have nothing to do, and no connection is cut. The console restarts.\n" +
+		Short: "Change the passwords of the administrators of Postgres, PgBouncer and the cache",
+		Long: "Replaces the passwords Basalith uses to administer the server, kept in\n" +
+			"/etc/basalith/basalith.conf: the administrators of Postgres, PgBouncer and the cache.\n" +
+			"None is printed. The passwords of the databases and of the cache accesses do not\n" +
+			"change: the applications have nothing to do. The console restarts.\n" +
+			"The configuration is applied again, as by an update: a service restarts only if its\n" +
+			"settings have to change.\n" +
 			"A failure puts the old passwords back; if the command is killed, run it again.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return rotatePasswords(cmd, deps) },
@@ -66,13 +68,22 @@ func rotatePasswords(cmd *cobra.Command, deps Deps) error {
 	if err != nil {
 		return &ExitError{Code: 1, Msg: "Error: " + err.Error()}
 	}
-	// What already fails does not count: a server left broken by a command that
-	// was killed is precisely what this one repairs.
 	d.Out, d.Health = out, healthCheck(deps)
-	d.Known = upgrade.KnownFailures(d.Health(ctx))
+	d.WriteReport = func(rep upgrade.Report) error {
+		for _, l := range rep.Restarts() {
+			fmt.Fprintln(out, l)
+		}
+		return nil
+	}
 	err = svc.RotatePasswords(ctx, install.PasswordOptions{
 		Progress: func(l string) { fmt.Fprintln(out, l) },
-		Apply:    func(ctx context.Context) error { return upgrade.Apply(ctx, d) },
+		// What already fails does not count: a server left broken by a command that
+		// was killed is precisely what this one repairs.
+		Start: func(ctx context.Context) {
+			fmt.Fprintln(out, upgrade.CheckingLine)
+			d.Known = upgrade.KnownFailures(d.Health(ctx))
+		},
+		Apply: func(ctx context.Context) error { return upgrade.Apply(ctx, d) },
 	})
 	if errors.Is(err, install.ErrNothingChanged) && ctxCanceled(err) {
 		return &ExitError{Code: 130, Msg: "Interrupted: nothing was changed."}
@@ -81,7 +92,7 @@ func rotatePasswords(cmd *cobra.Command, deps Deps) error {
 		return &ExitError{Code: 1, Msg: errMsg(err)}
 	}
 	fmt.Fprintln(out, "✓ The internal passwords were changed.")
-	fmt.Fprintln(out, "The databases keep theirs: DATABASE_URL and DIRECT_URL do not change.")
+	fmt.Fprintln(out, "The applications have nothing to do: DATABASE_URL, DIRECT_URL and REDIS_URL do not change.")
 	return nil
 }
 

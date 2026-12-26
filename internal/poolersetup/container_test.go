@@ -372,6 +372,20 @@ func TestEnsure_AdminPasswordKnownToNobody(t *testing.T) {
 	}
 }
 
+// A PgBouncer that does not answer gets no signal: only a refused password is
+// worth one.
+func TestReloadAs_NoSignalWithoutARefusal(t *testing.T) {
+	fk := systemtest.New(t)
+	f := system.Files{Root: t.TempDir()}
+	const dsn = "postgres://pgbouncer_admin:new-pw@127.0.0.1:6432/pgbouncer?sslmode=disable"
+	err := poolersetup.ReloadAs(context.Background(), fk, f, dsn, func(_ context.Context, d string) error {
+		assert.Equal(t, dsn, d, "no userlist.txt: the password of basalith.conf")
+		return errors.New("connection refused")
+	})
+	require.ErrorContains(t, err, "connection refused")
+	assert.Empty(t, fk.Lines())
+}
+
 // Nothing works, the signal included: the error says so, without a password.
 func TestEnsure_ReloadRefusedToTheEnd(t *testing.T) {
 	fast(t)

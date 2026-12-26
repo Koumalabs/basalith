@@ -144,12 +144,15 @@ func saveKeys(ctx context.Context, r system.Runner, f system.Files, adminPasswor
 // failed is err, the failure of a Valkey that had to restart, and says that the
 // keys are gone if they are: it held some, and it no longer runs.
 func (s saved) failed(ctx context.Context, r system.Runner, err error) error {
-	var se *StartError
-	if !s.ok && s.why == "" || !errors.As(err, &se) {
+	if !s.ok && s.why == "" || ctx.Err() != nil {
 		return err
 	}
 	if st, ok, ierr := inspect(ctx, r); ierr != nil || ok && st == "running" {
 		return err
+	}
+	var se *StartError
+	if !errors.As(err, &se) {
+		return fmt.Errorf("%w; the cache was emptied: Valkey did not start again", err)
 	}
 	return &StartError{Cause: se.Cause + " The cache was emptied: Valkey did not start again.", Fix: se.Fix}
 }

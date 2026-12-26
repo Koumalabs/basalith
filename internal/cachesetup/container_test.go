@@ -229,12 +229,16 @@ func TestEnsure_ACLThatCannotBeWritten(t *testing.T) {
 			e.atStart = func(line string) {
 				if strings.HasPrefix(line, c.before) {
 					require.NoError(t, os.Chmod(dir, 0o500))
+					if c.status == "running" {
+						existing(e.env, "exited", cachesetup.Image)
+					}
 				}
 			}
 			_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
 			require.ErrorIs(t, err, fs.ErrPermission)
 			assert.Contains(t, err.Error(), "preparing Valkey: ")
 			assert.False(t, e.ran("docker logs"), "Docker is not the cause")
+			assert.Equal(t, c.status == "running", strings.Contains(err.Error(), "the cache was emptied: Valkey did not start again"), err.Error())
 		})
 	}
 }

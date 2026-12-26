@@ -7,39 +7,119 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/poolersetup"
 	"github.com/basalith/basalith/internal/system"
 )
 
 const alterRole = "docker exec -i basalith-postgres psql"
 
-// pwServer plays the two servers a password opens: Postgres knows the last
-// verifier it was given on stdin, PgBouncer the last password written for it.
+// pwServer plays the servers a password opens. Postgres knows the last verifier
+// it was given on stdin. PgBouncer knows what it last read in userlist.txt.
+// Valkey accepts every password of its administrator's list.
 type pwServer struct {
 	fx *fixture
 	// first is the Postgres password of the installation.
 	first string
+	// pooler is the password PgBouncer has in memory.
+	pooler string
 	// stale makes PgBouncer accept its first password as well.
-	stale  bool
-	logins []string
+	stale     string
+	valkey    map[string]bool
+	valkeyErr error
+	poolerErr error
+	killed    int
+	logins    []string
 }
 
-func (fx *fixture) passwordServer() *pwServer {
+const (
+	hupPooler  = "docker exec basalith-pgbouncer sh -c kill -HUP 1"
+	askProject = "docker exec basalith-postgres psql -X -U postgres -d postgres -tAc SELECT pg_try_advisory_lock"
+)
+
+func (fx *fixture) passwordServer(without ...modules.Name) *pwServer {
 	fx.t.Helper()
-	fx.installed()
+	fx.installed(without...)
+	return fx.serve()
+}
+
+// serve replaces the servers of an installed machine.
+func (fx *fixture) serve() *pwServer {
+	fx.t.Helper()
+	conf := fx.conf()
+	s := &pwServer{fx: fx, first: conf[keyPostgresPw], pooler: conf[keyAdminPw], valkey: map[string]bool{conf[keyValkeyPw]: true}}
 	fx.fake.On(alterRole, out(""), nil)
-	s := &pwServer{fx: fx, first: fx.conf()[keyPostgresPw]}
+	fx.fake.On(askProject, out("t\n"), nil)
+	fx.fake.On(hupPooler, out(""), nil)
+	fx.fake.Do(hupPooler, func() { s.pooler = s.userlist() })
+	s.writeUserlist(s.pooler)
 	fx.inst.hooks.login = s.login
+	fx.inst.hooks.reload = s.reload
+	pooler := fx.inst.hooks.pooler
+	fx.inst.hooks.pooler = func(ctx context.Context, r system.Runner, f system.Files, c poolersetup.Config, auth, admin string, uid, gid int) (poolersetup.Result, error) {
+		// As Ensure: the file, then a RELOAD that never needs the new password.
+		s.writeUserlist(admin)
+		s.pooler = admin
+		return pooler(ctx, r, f, c, auth, admin, uid, gid)
+	}
+	fx.inst.hooks.cacheAdmin = func(_ context.Context, pw string) (cacheAdmin, error) {
+		if s.valkeyErr != nil {
+			return nil, s.valkeyErr
+		}
+		if !s.valkey[pw] {
+			return nil, errors.New("connect to Valkey: WRONGPASS invalid username-password pair or user is disabled.")
+		}
+		return (*fakeValkey)(s), nil
+	}
 	return s
 }
+
+func (s *pwServer) writeUserlist(admin string) {
+	data, err := poolersetup.Userlist("auth-password", admin)
+	require.NoError(s.fx.t, err)
+	require.NoError(s.fx.t, s.fx.inst.Files.MkdirAll(poolersetup.ConfDir, 0o755, "", ""))
+	require.NoError(s.fx.t, s.fx.inst.Files.Write(poolersetup.UserlistPath, data, 0o600, "", ""))
+}
+
+func (s *pwServer) userlist() string {
+	_, rest, ok := strings.Cut(s.fx.read(poolersetup.UserlistPath), "\"pgbouncer_admin\" \"")
+	require.True(s.fx.t, ok)
+	pw, _, _ := strings.Cut(rest, "\"")
+	return pw
+}
+
+// reload is RELOAD: only for who knows the password PgBouncer has in memory.
+func (s *pwServer) reload(ctx context.Context, dsn string) error {
+	if err := s.login(ctx, dsn); err != nil {
+		return errors.New("PgBouncer console: SASL authentication failed")
+	}
+	s.pooler = s.userlist()
+	return nil
+}
+
+type fakeValkey pwServer
+
+func (v *fakeValkey) AllowPassword(_ context.Context, pw string) error {
+	v.valkey[pw] = true
+	return nil
+}
+func (v *fakeValkey) KeepPassword(_ context.Context, pw string) error {
+	v.valkey = map[string]bool{pw: true}
+	v.killed++
+	return nil
+}
+func (v *fakeValkey) Close() {}
 
 func (s *pwServer) login(_ context.Context, dsn string) error {
 	u, err := url.Parse(dsn)
@@ -56,10 +136,10 @@ func (s *pwServer) login(_ context.Context, dsn string) error {
 			ok = verifies(s.fx.t, v, pw)
 		}
 	case "pgbouncer_admin":
-		s.fx.mu.Lock()
-		calls := s.fx.poolerCalls
-		s.fx.mu.Unlock()
-		ok = pw == calls[len(calls)-1].admin || s.stale && pw == calls[0].admin
+		if s.poolerErr != nil {
+			return s.poolerErr
+		}
+		ok = pw == s.pooler || pw == s.stale
 	default:
 		s.fx.t.Errorf("unexpected login of %s", user)
 	}
@@ -67,6 +147,17 @@ func (s *pwServer) login(_ context.Context, dsn string) error {
 		return &pgconn.PgError{Code: "28P01", Message: "password authentication failed"}
 	}
 	return nil
+}
+
+// opens says whether the passwords of basalith.conf open everything.
+func (s *pwServer) opens() {
+	t, conf := s.fx.t, s.fx.conf()
+	t.Helper()
+	assert.NoError(t, s.login(context.Background(), conf["BASALITH_ADMIN_DSN"]), "Postgres")
+	assert.NoError(t, s.login(context.Background(), conf["BASALITH_POOLER_ADMIN_DSN"]), "PgBouncer")
+	if s.fx.confSettings().Modules.On(modules.Cache) {
+		assert.True(t, s.valkey[conf[keyValkeyPw]], "Valkey")
+	}
 }
 
 // verifier returns the last one given to Postgres, "" without any.
@@ -114,7 +205,7 @@ func (fx *fixture) noSecret(lines []string, err error, confs ...map[string]strin
 		}
 	}
 	for _, conf := range confs {
-		for _, k := range []string{keyPostgresPw, keyAdminPw} {
+		for _, k := range []string{keyPostgresPw, keyAdminPw, keyValkeyPw} {
 			require.NotEmpty(fx.t, conf[k])
 			assert.NotContains(fx.t, text, conf[k], k)
 		}
@@ -129,7 +220,7 @@ func errText(err error) string {
 	return err.Error()
 }
 
-func TestRotatePasswords_ChangesBoth(t *testing.T) {
+func TestRotatePasswords_ChangesThem(t *testing.T) {
 	fx := newFixture(t)
 	s := fx.passwordServer()
 	before, digest := fx.conf(), fx.state().SettingsDigest
@@ -140,13 +231,15 @@ func TestRotatePasswords_ChangesBoth(t *testing.T) {
 	require.NoError(t, err)
 
 	after := fx.conf()
-	for _, k := range []string{keyPostgresPw, keyAdminPw} {
+	// Valkey is off: its password still changes, or turning it on later would
+	// use the one that leaked.
+	for _, k := range []string{keyPostgresPw, keyAdminPw, keyValkeyPw} {
 		assert.NotEqual(t, before[k], after[k], k)
 		assert.Len(t, after[k], 32, k)
 	}
 	assert.NotEqual(t, after[keyPostgresPw], after[keyAdminPw])
-	// The three others are given to roles and users that stay as they are.
-	for _, k := range []string{keyAuthPw, keyExplorerPw, keyValkeyPw} {
+	// The two others only open from the server, for roles without rights.
+	for _, k := range []string{keyAuthPw, keyExplorerPw} {
 		assert.Equal(t, before[k], after[k], k)
 	}
 	assert.Contains(t, after["BASALITH_ADMIN_DSN"], after[keyPostgresPw])
@@ -155,7 +248,7 @@ func TestRotatePasswords_ChangesBoth(t *testing.T) {
 	assert.Equal(t, digest, fx.state().SettingsDigest, "nothing is left pending")
 
 	// New then old, for each.
-	assert.Equal(t, []string{"postgres", "postgres", "pgbouncer_admin", "pgbouncer_admin"}, s.logins)
+	assert.Equal(t, []string{"postgres", "postgres", "pgbouncer_admin", "pgbouncer_admin"}, s.logins[len(s.logins)-4:])
 	for _, c := range fx.since(n) {
 		assert.NotContains(t, c, "docker restart", "no database is restarted")
 		assert.NotContains(t, c, "docker rm", c)
@@ -234,7 +327,7 @@ func TestRotatePasswords_OldOneStillAccepted(t *testing.T) {
 	fx := newFixture(t)
 	s := fx.passwordServer()
 	before := fx.conf()
-	s.stale = true
+	s.stale = before[keyAdminPw]
 	err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{})
 	require.Error(t, err)
 	assert.Contains(t, errText(err), "The PgBouncer administrator still opens with its old password")
@@ -261,9 +354,10 @@ func TestRotatePasswords_RefusalMustComeFromTheServer(t *testing.T) {
 // The way back fails too: the error says so and gives the way out.
 func TestRotatePasswords_WayBackFails(t *testing.T) {
 	fx := newFixture(t)
-	fx.passwordServer()
+	s := fx.passwordServer()
 	before := fx.conf()
 	err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{Apply: func(context.Context) error {
+		s.poolerErr = errors.New("PgBouncer does not answer")
 		return errors.New("Docker does not answer")
 	}})
 	require.Error(t, err)
@@ -273,6 +367,210 @@ func TestRotatePasswords_WayBackFails(t *testing.T) {
 	assert.Contains(t, errText(err), "sudo basalith passwords rotate")
 	// The file and Postgres agree all the same.
 	assert.Equal(t, before[keyPostgresPw], fx.conf()[keyPostgresPw])
+}
+
+// The configuration cannot be applied, for a reason that lasts (Tailscale
+// stopped): the old passwords do open everywhere, and the message says that.
+func TestRotatePasswords_OldOnesBackButNotApplied(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.passwordServer()
+	before := fx.conf()
+	err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{Apply: func(context.Context) error {
+		return &StepError{Cause: "Tailscale is not running on this server.", Fix: "Run sudo tailscale up."}
+	}})
+	require.Error(t, err)
+	assert.Contains(t, errText(err), "Tailscale is not running")
+	assert.Contains(t, errText(err), "The old passwords are back")
+	assert.NotContains(t, errText(err), "could not be put back")
+	assert.Contains(t, errText(err), "Run sudo tailscale up.")
+	assert.Equal(t, before[keyPostgresPw], fx.conf()[keyPostgresPw])
+	s.opens()
+}
+
+// The way back has its own time: the way forward may have used all of its own.
+func TestRotatePasswords_WayBackHasItsOwnTime(t *testing.T) {
+	fx := newFixture(t)
+	fx.passwordServer()
+	var ends []time.Time
+	_ = fx.inst.RotatePasswords(context.Background(), PasswordOptions{Apply: func(ctx context.Context) error {
+		end, ok := ctx.Deadline()
+		require.True(t, ok)
+		ends = append(ends, end)
+		time.Sleep(5 * time.Millisecond)
+		return errors.New("no")
+	}})
+	require.Len(t, ends, 2)
+	assert.True(t, ends[1].After(ends[0]))
+}
+
+// With a certificate of its own, a server reloads PgBouncer before the step that
+// gives it the new password.
+func TestRotatePasswords_ProvidedCertificate(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.passwordServer(modules.Certificate)
+	before := fx.conf()
+	require.NoError(t, fx.inst.RotatePasswords(context.Background(), PasswordOptions{}))
+	assert.NotEqual(t, before[keyAdminPw], fx.conf()[keyAdminPw])
+	s.opens()
+}
+
+// The same server, killed at each point: the command run again, install and
+// upgrade all repair it.
+func TestRotatePasswords_RepairedByEveryCommand(t *testing.T) {
+	lost := func(c string) string { return strings.Repeat(c, 32) }
+	cuts := map[string]func(s *pwServer, conf map[string]string){
+		"after basalith.conf": func(s *pwServer, conf map[string]string) {},
+		"after userlist.txt":  func(s *pwServer, conf map[string]string) { s.writeUserlist(conf[keyAdminPw]) },
+		"twice": func(s *pwServer, conf map[string]string) {
+			s.writeUserlist(lost("Q"))
+			s.pooler = lost("R")
+			s.first = lost("S")
+		},
+	}
+	repairs := map[string]func(fx *fixture) error{
+		"passwords rotate": func(fx *fixture) error {
+			return fx.inst.RotatePasswords(context.Background(), PasswordOptions{})
+		},
+		"install": func(fx *fixture) error {
+			in := fx.inputs()
+			if !fx.confSettings().Modules.On(modules.Certificate) {
+				in.Without, in.CertFile, in.KeyFile = []modules.Name{modules.Certificate}, providedCert, providedKey
+			}
+			_, err := fx.inst.Run(context.Background(), in)
+			return err
+		},
+		"upgrade": func(fx *fixture) error {
+			_, err := fx.inst.Reconcile(context.Background())
+			return err
+		},
+	}
+	for _, without := range [][]modules.Name{nil, {modules.Certificate}} {
+		for cut, do := range cuts {
+			for repair, run := range repairs {
+				t.Run(fmt.Sprintf("%s then %s, without %v", cut, repair, without), func(t *testing.T) {
+					fx := newFixture(t)
+					s := fx.passwordServer(without...)
+					conf := fx.conf()
+					conf[keyPostgresPw], conf[keyAdminPw] = lost("Y"), lost("Z")
+					conf["BASALITH_ADMIN_DSN"] = localDSN("postgres", lost("Y"), 5432, "postgres")
+					conf["BASALITH_POOLER_ADMIN_DSN"] = localDSN("pgbouncer_admin", lost("Z"), 6432, "pgbouncer")
+					fx.writeConf(conf)
+					st := fx.state()
+					st.SettingsDigest = ""
+					require.NoError(t, st.Save())
+					do(s, conf)
+					require.NoError(t, run(fx))
+					s.opens()
+					assert.NotEmpty(t, fx.state().SettingsDigest)
+				})
+			}
+		}
+	}
+}
+
+// Killed right after the first write: the state says that a change is not
+// finished, so that install does not answer "already done".
+func TestRotatePasswords_MarksTheChange(t *testing.T) {
+	fx := newFixture(t)
+	fx.passwordServer()
+	digest := "?"
+	_ = fx.inst.RotatePasswords(context.Background(), PasswordOptions{Apply: func(context.Context) error {
+		if digest == "?" {
+			digest = fx.state().SettingsDigest
+		}
+		return nil
+	}})
+	assert.Empty(t, digest)
+}
+
+func (fx *fixture) cacheServer() *pwServer {
+	fx.t.Helper()
+	fx.installedWithCache()
+	return fx.serve()
+}
+
+// The administrator of the cache opens from the Internet: it changes too, and
+// what is connected with the old password is closed.
+func TestRotatePasswords_Cache(t *testing.T) {
+	fx := newFixture(t)
+	s := fx.cacheServer()
+	before := fx.conf()
+	require.NoError(t, fx.inst.RotatePasswords(context.Background(), PasswordOptions{Apply: func(ctx context.Context) error {
+		// Whatever happens here, the password of the file opens Valkey.
+		assert.True(t, s.valkey[fx.conf()[keyValkeyPw]])
+		assert.True(t, s.valkey[before[keyValkeyPw]])
+		_, err := fx.inst.Reconcile(ctx)
+		return err
+	}}))
+	after := fx.conf()
+	assert.NotEqual(t, before[keyValkeyPw], after[keyValkeyPw])
+	assert.Equal(t, map[string]bool{after[keyValkeyPw]: true}, s.valkey)
+	assert.Equal(t, 1, s.killed)
+	fx.noSecret(nil, nil, before, after)
+}
+
+func TestRotatePasswords_CacheFailure(t *testing.T) {
+	t.Run("does not answer", func(t *testing.T) {
+		fx := newFixture(t)
+		s := fx.cacheServer()
+		s.valkeyErr = errors.New("dial unix: connection refused")
+		conf, digest := fx.read(config.DefaultFile), fx.state().SettingsDigest
+		err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{})
+		require.Error(t, err)
+		assert.Contains(t, errText(err), "Nothing was changed")
+		assert.Contains(t, errText(err), "connection refused")
+		assert.Equal(t, conf, fx.read(config.DefaultFile))
+		assert.Equal(t, digest, fx.state().SettingsDigest)
+		assert.Empty(t, s.verifier(), "Postgres was not told anything")
+	})
+	t.Run("later", func(t *testing.T) {
+		fx := newFixture(t)
+		s := fx.cacheServer()
+		before, n := fx.conf(), 0
+		err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{Apply: func(ctx context.Context) error {
+			if n++; n == 1 {
+				return errors.New("no")
+			}
+			_, err := fx.inst.Reconcile(ctx)
+			return err
+		}})
+		require.Error(t, err)
+		assert.Contains(t, errText(err), "The old passwords are back")
+		assert.Equal(t, map[string]bool{before[keyValkeyPw]: true}, s.valkey)
+		s.opens()
+	})
+}
+
+// A restore keeps the password it read when it started, and needs it at the end.
+func TestRotatePasswords_DatabaseOperationRunning(t *testing.T) {
+	fx := newFixture(t)
+	fx.passwordServer()
+	fx.fake.On(askProject, out("f\n"), nil)
+	before := fx.snapshot()
+	err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{Start: func(context.Context) {
+		t.Error("the checks would wait for the end of the restore, without a word")
+	}})
+	require.Error(t, err)
+	assert.Contains(t, errText(err), "restore")
+	assert.Contains(t, errText(err), "Nothing was changed")
+	assert.Equal(t, before, fx.snapshot())
+}
+
+// What already fails is read before anything changes, and a database operation
+// that starts meanwhile is seen.
+func TestRotatePasswords_Start(t *testing.T) {
+	fx := newFixture(t)
+	fx.passwordServer()
+	before := fx.snapshot()
+	started := 0
+	err := fx.inst.RotatePasswords(context.Background(), PasswordOptions{Start: func(context.Context) {
+		started++
+		assert.Equal(t, before, fx.snapshot())
+		fx.fake.On(askProject, out("f\n"), nil)
+	}})
+	require.Error(t, err)
+	assert.Equal(t, 1, started)
+	assert.Equal(t, before, fx.snapshot())
 }
 
 func TestRotatePasswords_InterruptedBefore(t *testing.T) {

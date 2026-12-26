@@ -118,10 +118,10 @@ Never exposed to the Internet. From the user's computer: `ssh -L 7400:127.0.0.1:
 ## Internal passwords
 
 ```sh
-sudo basalith passwords rotate    # Postgres superuser and PgBouncer administrator
+sudo basalith passwords rotate    # administrators of Postgres, PgBouncer and the cache
 ```
 
-For a leaked `basalith.conf`. Prints no password, cuts no connection; the console restarts. Database URLs do not change. Killed halfway: run it again.
+For a leaked `basalith.conf` (the cache one works from the Internet). Prints no password; the console restarts; `DATABASE_URL`, `DIRECT_URL` and `REDIS_URL` do not change. Killed halfway: run it again.
 
 ## Uninstall
 

@@ -650,7 +650,7 @@ func (r *run) reloadServed(ctx context.Context, what, pending, done string) erro
 	}
 	if pooler {
 		r.detail("PgBouncer is reloading the new certificate")
-		if err := r.h.reload(ctx, poolersetup.RunningAdminDSN(ctx, r.i.Runner, r.cfg.PoolerAdminDSN)); err != nil {
+		if err := r.reloadPooler(ctx); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -757,7 +757,7 @@ func stepProvidedCert(ctx context.Context, r *run) (string, error) {
 	// would otherwise leave PgBouncer on the old certificate.
 	if running {
 		r.detail("PgBouncer is reloading the provided certificate")
-		if err := r.h.reload(ctx, poolersetup.RunningAdminDSN(ctx, r.i.Runner, r.cfg.PoolerAdminDSN)); err != nil {
+		if err := r.reloadPooler(ctx); err != nil {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
@@ -924,6 +924,12 @@ func currentCert(f system.Files, domain string, now time.Time) (time.Time, bool)
 	return notAfter, true
 }
 
+// reloadPooler makes PgBouncer read its files again, before the step that gives
+// it its settings (stepPooler).
+func (r *run) reloadPooler(ctx context.Context) error {
+	return poolersetup.ReloadAs(ctx, r.i.Runner, r.i.Files, poolersetup.RunningAdminDSN(ctx, r.i.Runner, r.cfg.PoolerAdminDSN), r.h.reload)
+}
+
 // Step 4: Postgres tuned from the memory base (memoryBase).
 func stepPostgres(ctx context.Context, r *run) (string, error) {
 	if err := r.recordMemoryBase(); err != nil {
@@ -947,6 +953,15 @@ func stepPostgres(ctx context.Context, r *run) (string, error) {
 	}
 	r.pg = res
 	r.unchanged = len(res.Changed) == 0 && !res.Restarted && !res.Recreated
+	// Postgres refuses the password of basalith.conf: "passwords rotate" was
+	// killed between the two. Any other error is left to the steps that follow.
+	if err := r.h.login(ctx, r.cfg.AdminDSN); isRefusal(err) {
+		r.detail("Postgres takes the password of basalith.conf")
+		if err := tellPostgres(ctx, r.i.Runner, r.secrets.postgres, r.redact); err != nil {
+			return "", err
+		}
+		r.unchanged = false
+	}
 	if err := purgeStatements(ctx, r); err != nil {
 		return "", err
 	}

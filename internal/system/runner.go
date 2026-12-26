@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -104,8 +105,9 @@ func CommandLine(c Cmd) string {
 }
 
 type execRunner struct {
-	mu  sync.Mutex
-	log io.Writer
+	mu    sync.Mutex
+	log   io.Writer
+	group bool
 }
 
 // NewExecRunner really runs the commands and logs to log.
@@ -114,6 +116,16 @@ func NewExecRunner(log io.Writer) Runner {
 		log = io.Discard
 	}
 	return &execRunner{log: log}
+}
+
+// NewGroupRunner is NewExecRunner whose commands have their own process group: a
+// Ctrl-C or a hangup of the terminal, sent to the foreground group, does not
+// kill them. For a command that goes to its end once started.
+func NewGroupRunner(log io.Writer) Runner {
+	if log == nil {
+		log = io.Discard
+	}
+	return &execRunner{log: log, group: true}
 }
 
 func (r *execRunner) logf(format string, a ...any) {
@@ -129,6 +141,9 @@ func (r *execRunner) Run(ctx context.Context, c Cmd) (Result, error) {
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Stdin = c.Stdin
+	if r.group {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	if len(c.Env) > 0 {
 		cmd.Env = append(cmd.Environ(), c.Env...)
 	}

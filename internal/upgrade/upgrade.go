@@ -762,6 +762,16 @@ func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur
 		u.d.OnReport(rep)
 	}
 	u.say("\nBasalith %s → %s: up to date\n", from, cand.version)
+	for _, l := range rep.Restarts() {
+		u.say("%s\n", l)
+	}
+	return nil
+}
+
+// Restarts says, one line each, what was restarted and what it cost.
+func (rep Report) Restarts() []string {
+	var lines []string
+	say := func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
 	held := ""
 	// A recreated pooler cut its clients anyway: no "no connection was refused".
 	if rep.PostgresPaused && !rep.PoolerRecreated {
@@ -769,24 +779,24 @@ func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur
 	}
 	switch {
 	case rep.PostgresRecreated && held != "":
-		u.say("Postgres was recreated on its new image (data kept): %s\n", held)
+		say("Postgres was recreated on its new image (data kept): %s", held)
 	case rep.PostgresRecreated:
-		u.say("Postgres was recreated on its new image (data kept): a few seconds of downtime.\n")
+		say("Postgres was recreated on its new image (data kept): a few seconds of downtime.")
 	case rep.PostgresRestarted && held != "":
-		u.say("Postgres was restarted: %s\n", held)
+		say("Postgres was restarted: %s", held)
 	case rep.PostgresRestarted:
-		u.say("Postgres was restarted: a few seconds of downtime.\n")
+		say("Postgres was restarted: a few seconds of downtime.")
 	}
 	if rep.PoolerRecreated {
-		u.say("the pooler was restarted: a few seconds of refused connections\n")
+		say("the pooler was restarted: a few seconds of refused connections")
 	}
 	switch rep.CacheKeys {
 	case cachesetup.KeysKept:
-		u.say("The cache was restarted: its keys were kept, %s of downtime.\n", waited(rep.CacheDowntime))
+		say("The cache was restarted: its keys were kept, %s of downtime.", waited(rep.CacheDowntime))
 	case cachesetup.KeysEmptied:
-		u.say("The cache was restarted and emptied: %s.\n", rep.CacheWhy)
+		say("The cache was restarted and emptied: %s.", rep.CacheWhy)
 	}
-	return nil
+	return lines
 }
 
 // waited writes how long the requests were held, to the second.

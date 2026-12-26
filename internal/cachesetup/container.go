@@ -475,6 +475,9 @@ func passwordError() error {
 	}
 }
 
+// IsAuthError says whether Valkey answered, and refused the password.
+func IsAuthError(err error) bool { return err != nil && isAuthError(err) }
+
 func isAuthError(err error) bool {
 	m := strings.ToLower(err.Error())
 	return strings.Contains(m, "wrongpass") || strings.Contains(m, "noauth") || strings.Contains(m, "invalid username-password")

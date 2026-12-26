@@ -24,11 +24,13 @@ type fakePasswords struct {
 	rotated    int
 	reconciled int
 	applyErr   error
+	summary    install.Summary
 	onRotate   func()
 }
 
 func (f *fakePasswords) RotatePasswords(ctx context.Context, o install.PasswordOptions) error {
 	f.rotated++
+	o.Start(ctx)
 	if f.onRotate != nil {
 		f.onRotate()
 	}
@@ -42,7 +44,7 @@ func (f *fakePasswords) deps() Deps {
 	return Deps{Passwords: func() (PasswordService, upgrade.ApplyDeps, func(), error) {
 		f.opened++
 		return f, upgrade.ApplyDeps{
-			Reconcile: func(context.Context) (install.Summary, error) { f.reconciled++; return install.Summary{}, nil },
+			Reconcile: func(context.Context) (install.Summary, error) { f.reconciled++; return f.summary, nil },
 			Now:       func() time.Time { return now },
 			Sleep:     func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil },
 		}, func() {}, nil
@@ -164,6 +166,15 @@ func TestPasswordsRotate_Checks(t *testing.T) {
 		assert.NoError(t, f.applyErr)
 		assert.Contains(t, r.out, "Still failing, as before: Console")
 	})
+}
+
+// Applying the configuration can restart a service (memory of the server
+// changed): the command says so, as an update does.
+func TestPasswordsRotate_SaysWhatRestarted(t *testing.T) {
+	f := &fakePasswords{summary: install.Summary{PostgresRestarted: true}}
+	r := runPasswords(t, f.deps(), "rotate")
+	require.Equal(t, 0, r.code, r.err)
+	assert.Contains(t, r.out, "Postgres was restarted: a few seconds of downtime.")
 }
 
 func TestPasswordsRotate_Failure(t *testing.T) {

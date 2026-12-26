@@ -15,12 +15,12 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ### Added
 
-- **`sudo basalith passwords rotate`** changes the two passwords Basalith uses
-  to administer the server: the Postgres superuser and the PgBouncer
-  administrator. Use it when `/etc/basalith/basalith.conf` may have been read by
-  someone else. The databases keep their passwords, no connection is cut, and
-  only the console restarts. The command checks that the new passwords work and
-  that the old ones are refused; on failure, it puts the old ones back.
+- **`sudo basalith passwords rotate`** changes the passwords Basalith uses to
+  administer the server: those of Postgres, PgBouncer and the cache. Use it when
+  `/etc/basalith/basalith.conf` may have been read by someone else: the cache one
+  works from the Internet. The databases and the cache accesses keep their
+  passwords, and the console restarts. The command checks that the new passwords
+  work and that the old ones are refused; on failure, it puts the old ones back.
 
 ### Fixed
 

@@ -22,6 +22,9 @@ func openPasswords() (cli.PasswordService, upgrade.ApplyDeps, func(), error) {
 	// fails, the command goes on. Killed halfway, it would lock the console out.
 	signal.Ignore(syscall.SIGPIPE)
 	inst := newInstaller(logFile, nil)
+	// Nor does a Ctrl-C kill the docker or systemctl command that runs.
+	inst.Runner = system.NewGroupRunner(logFile)
+	inst.Host.Runner = inst.Runner
 	return inst, upgrade.ApplyDeps{Reconcile: inst.Reconcile, Now: time.Now, Sleep: sleepCtx},
 		func() { _ = logFile.Close() }, nil
 }

@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/basalith/basalith/internal/system"
@@ -159,5 +161,25 @@ func TestFake_HonoursStdout(t *testing.T) {
 	}
 	if out.String() != "PGDMP" || len(res.Stdout) != 0 {
 		t.Errorf("out = %q, Result.Stdout = %q", out.String(), res.Stdout)
+	}
+}
+
+// A Ctrl-C reaches the whole foreground group: a command that must finish has
+// its commands in a group of their own.
+func TestGroupRunner_OwnProcessGroup(t *testing.T) {
+	group := func(r system.Runner) string {
+		t.Helper()
+		res, err := r.Run(context.Background(), system.Cmd{Name: "sh", Args: []string{"-c", "ps -o pgid= -p $$"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(res.Stdout))
+	}
+	own := strconv.Itoa(syscall.Getpgrp())
+	if got := group(system.NewExecRunner(nil)); got != own {
+		t.Errorf("NewExecRunner: group %s, want %s", got, own)
+	}
+	if got := group(system.NewGroupRunner(nil)); got == own || got == "" {
+		t.Errorf("NewGroupRunner: group %q, the one of the caller", got)
 	}
 }

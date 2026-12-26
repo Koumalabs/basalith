@@ -23,6 +23,24 @@ func (a *Admin) Repair(ctx context.Context, adminPassword string) error {
 	return repair(ctx, a.do, adminPassword)
 }
 
+// AllowPassword lets basalith-admin log in with this password too; those it
+// already has keep working.
+func (a *Admin) AllowPassword(ctx context.Context, password string) error {
+	if err := a.do(ctx, "ACL", "SETUSER", AdminUser, "#"+HashPassword(password)).Error(); err != nil {
+		return fmt.Errorf("set the Valkey user %s: %w", AdminUser, err)
+	}
+	return a.save(ctx)
+}
+
+// KeepPassword makes this password the only one of basalith-admin and closes
+// its other connections.
+func (a *Admin) KeepPassword(ctx context.Context, password string) error {
+	if err := a.Repair(ctx, password); err != nil {
+		return err
+	}
+	return a.killClients(ctx, AdminUser)
+}
+
 // RepairBootstrap does the same as Repair on a Valkey where nobody has set
 // basalith-admin up: an ACL file that was lost or emptied leaves the default
 // user on, without a password, and that is the only way in. It connects as
