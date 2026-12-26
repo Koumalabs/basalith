@@ -3,6 +3,7 @@ package cachesetup_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,6 +207,36 @@ func TestEnsure_KeepsExistingACL(t *testing.T) {
 	_, err := e.ensure()
 	require.NoError(t, err)
 	assert.Equal(t, existing, e.read(cachesetup.ACLFile))
+}
+
+// The missing ACL file cannot be written: the cause is the disk, not Docker.
+func TestEnsure_ACLThatCannotBeWritten(t *testing.T) {
+	for name, c := range map[string]struct{ status, before string }{
+		"first install": {"", "docker inspect"},
+		"stopped":       {"exited", "docker inspect"},
+		"running":       {"running", "docker stop"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newKeysEnv(t, cachesetup.Image)
+			require.NoError(t, os.Remove(filepath.Join(e.root, cachesetup.ACLFile)))
+			if c.status == "" {
+				e.gone()
+			} else {
+				existing(e.env, c.status, cachesetup.Image)
+			}
+			dir := filepath.Join(e.root, cachesetup.ACLDir)
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			e.atStart = func(line string) {
+				if strings.HasPrefix(line, c.before) {
+					require.NoError(t, os.Chmod(dir, 0o500))
+				}
+			}
+			_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.Contains(t, err.Error(), "preparing Valkey: ")
+			assert.False(t, e.ran("docker logs"), "Docker is not the cause")
+		})
+	}
 }
 
 func TestEnsure_RefusesACLThatIsNotAFile(t *testing.T) {

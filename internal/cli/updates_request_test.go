@@ -122,6 +122,33 @@ func TestUpdatesRequest_Installs(t *testing.T) {
 	assert.Zero(t, e.reboots)
 }
 
+// A server that loses power during the update must find it in the history: it
+// is written before the update starts, then replaced by its result.
+func TestUpdatesRequest_InTheHistoryBeforeItStarts(t *testing.T) {
+	e := newUpdatesReq(t)
+	older := updates.Attempt{At: e.now.Add(-time.Hour).UTC(), Version: "v1.4.2", Result: updates.ResultInstalled, Source: updates.SourceConsole}
+	require.NoError(t, updates.WriteAttempts(e.files, []updates.Attempt{older}))
+	var during []updates.Attempt
+	open := e.d.Upgrade
+	e.d.Upgrade = func() (upgrade.Deps, func(), error) {
+		ud, c, err := open()
+		apply := ud.Apply
+		ud.Apply = func(ctx context.Context, p string, a []string, w io.Writer) (upgrade.Report, error) {
+			during = e.attempts()
+			return apply(ctx, p, a, w)
+		}
+		return ud, c, err
+	}
+	e.ask("v1.4.3")
+	require.Equal(t, 0, e.request(), e.errOut.String())
+	assert.Equal(t, []updates.Attempt{older, {At: e.now.UTC(), Version: "v1.4.3", Result: updates.ResultFailed, Source: updates.SourceConsole,
+		Reason: "interrupted during the update (log /var/log/basalith/upgrade.log)"}}, during)
+	as := e.attempts()
+	require.Len(t, as, 2)
+	assert.Equal(t, older, as[0])
+	assert.Equal(t, updates.ResultInstalled, as[1].Result)
+}
+
 // The server is never restarted from the console, whatever Ubuntu asks for and
 // whatever the settings of the night.
 func TestUpdatesRequest_NeverReboots(t *testing.T) {

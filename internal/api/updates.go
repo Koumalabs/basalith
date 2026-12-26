@@ -162,6 +162,13 @@ func (s *server) getUpdates(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	s.installView(r, &body, set)
+	if run := body.Run; run != nil && run.State == updates.RunRunning {
+		// Written before the update, in case it is cut: the page follows it as
+		// body.Run until then.
+		body.Attempts = slices.DeleteFunc(body.Attempts, func(a updatesAttempt) bool {
+			return a.Source == updates.SourceConsole && a.At.Equal(run.Started)
+		})
+	}
 	writeJSON(w, http.StatusOK, body)
 }
 

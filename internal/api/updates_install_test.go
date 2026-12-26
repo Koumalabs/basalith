@@ -227,6 +227,30 @@ func TestUpdatesInstall_Run(t *testing.T) {
 	assert.EqualValues(t, 90, v.Run.ElapsedSeconds)
 }
 
+// The attempt written before the update is only shown once it was cut: while
+// the update runs, the page follows it.
+func TestUpdatesInstall_AttemptOfTheRunningUpdate(t *testing.T) {
+	e := newInstallEnv(t)
+	e.run(updates.RunRunning)
+	older := updates.Attempt{At: e.clock.now().Add(-time.Hour), Version: "v1.4.3", Result: updates.ResultFailed, Source: updates.SourceConsole, Reason: "older"}
+	require.NoError(t, updates.WriteAttempts(e.files, []updates.Attempt{older,
+		{At: e.clock.now().Add(-90 * time.Second), Version: "v1.4.3", Result: updates.ResultFailed, Source: updates.SourceConsole, Reason: "interrupted"}}))
+	reasons := func() (out []string) {
+		w := e.call("GET", updatesRoute, "")
+		var v struct {
+			Attempts []updatesAttempt `json:"attempts"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
+		for _, a := range v.Attempts {
+			out = append(out, a.Reason)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"older"}, reasons())
+	e.active = false
+	assert.Equal(t, []string{"interrupted", "older"}, reasons())
+}
+
 func TestUpdatesInstall_Post(t *testing.T) {
 	e := newInstallEnv(t)
 	w := e.call("POST", updatesInstallRoute, installBody)

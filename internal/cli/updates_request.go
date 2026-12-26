@@ -111,6 +111,11 @@ func (r *updatesRequest) handle(ctx context.Context, p pendingRequest) {
 		r.run.Step = step
 		r.write(updates.RunRunning)
 	}
+	// In the history before it starts: a server that loses power in the middle
+	// finds it there. A failure is said below, with the result.
+	started := updates.Attempt{At: r.run.Started, Version: req.Version, Source: updates.SourceConsole,
+		Result: updates.ResultFailed, Reason: updates.InterruptedReason}
+	_ = updates.AddAttempt(r.f, started)
 	res, err := autoUpgrade(ctx, r.deps, ud, r.out, req.Version)
 	a := updates.Attempt{At: r.deps.now(), Version: req.Version, Source: updates.SourceConsole}
 	switch {
@@ -127,7 +132,7 @@ func (r *updatesRequest) handle(ctx context.Context, p pendingRequest) {
 		r.run.Message, r.run.Inconsistent = sentence(err), errors.Is(err, upgrade.ErrInconsistent)
 		r.write(updates.RunFailed)
 	}
-	if herr := updates.AddAttempt(r.f, a); herr != nil {
+	if herr := updates.ReplaceAttempt(r.f, started, a); herr != nil {
 		fmt.Fprintf(r.out, "Warning: this update is not in the history: %s\n", herr)
 	}
 	if err == nil {

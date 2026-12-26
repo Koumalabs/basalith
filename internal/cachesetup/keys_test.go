@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basalith/basalith/internal/cachesetup"
+	"github.com/basalith/basalith/internal/pgsetup"
 	"github.com/basalith/basalith/internal/system"
 )
 
@@ -321,7 +323,61 @@ func TestKeys_CancelledDuringTheCopy(t *testing.T) {
 func TestKeys_NewValkeyDoesNotStart(t *testing.T) {
 	e := newKeysEnv(t, formerImage)
 	e.fake.On("docker run", system.Result{}, &system.ExitError{Cmd: "docker", Code: 125, Stderr: "address already in use"})
+	e.atStart = func(line string) {
+		if strings.HasPrefix(line, "docker rm") {
+			e.gone()
+		}
+	}
 	_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
-	require.Error(t, err)
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, "Port 6380 is already used by another program. The cache was emptied: Valkey did not start again.", se.Cause)
+	assert.NotEmpty(t, se.Fix)
 	e.noCopyLeft()
+}
+
+// gone: the container was removed.
+func (e *keysEnv) gone() {
+	e.fake.On("docker inspect -f {{.State.Status}}", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "Error: No such object: basalith-valkey"})
+}
+
+// Valkey started again but never answered, then stopped.
+func TestKeys_NewValkeyStops(t *testing.T) {
+	e := newKeysEnv(t, formerImage)
+	e.atStart = func(line string) {
+		if strings.HasPrefix(line, "docker run") || strings.HasPrefix(line, "docker restart") {
+			existing(e.env, "exited", cachesetup.Image)
+			e.dialErrs = slices.Repeat([]error{errors.New("connection refused")}, 1000)
+		}
+	}
+	_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, " The cache was emptied: Valkey did not start again.")
+}
+
+// Nothing is said of the keys when they are still there, or when there was
+// none.
+func TestKeys_FailureThatLosesNothing(t *testing.T) {
+	t.Run("not stopped", func(t *testing.T) {
+		e := newKeysEnv(t, formerImage)
+		e.fake.On("docker stop", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "cannot stop container"})
+		_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "emptied")
+		assert.Equal(t, "resume", e.log[len(e.log)-1], "the writes go on")
+	})
+	t.Run("no key", func(t *testing.T) {
+		e := newKeysEnv(t, formerImage)
+		e.admin.keys = 0
+		e.fake.On("docker run", system.Result{}, &system.ExitError{Cmd: "docker", Code: 125, Stderr: "address already in use"})
+		e.atStart = func(line string) {
+			if strings.HasPrefix(line, "docker rm") {
+				e.gone()
+			}
+		}
+		_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "emptied")
+	})
 }

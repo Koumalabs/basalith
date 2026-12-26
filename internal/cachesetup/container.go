@@ -159,7 +159,10 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 		if !newACL {
 			return nil
 		}
-		return f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User)
+		if err := f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User); err != nil {
+			return &fileError{fsFailure(err)}
+		}
+		return nil
 	}
 	run := func() error {
 		if err := writeACL(); err != nil {
@@ -272,14 +275,20 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 
 // relaunch runs stopStart, which stops the running Valkey and starts it again,
 // loads its keys (s, from saveKeys) and returns a connection to the new one.
-// Its errors are those of a Valkey that no longer starts: keys that cannot be
+// Its errors are those of a Valkey that no longer starts, and say if its keys
+// were lost: a rollback starts it again, empty. Otherwise, keys that cannot be
 // kept are only said in res.
-func relaunch(ctx context.Context, r system.Runner, f system.Files, port int, adminPassword string, s saved, res *Result, stopStart func() error) (Admin, error) {
+func relaunch(ctx context.Context, r system.Runner, f system.Files, port int, adminPassword string, s saved, res *Result, stopStart func() error) (_ Admin, err error) {
 	defer s.close()
 	if err := ctx.Err(); err != nil {
 		s.resume()
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			err = s.failed(ctx, r, err)
+		}
+	}()
 	from := time.Now()
 	if err := stopStart(); err != nil {
 		s.resume()
@@ -549,11 +558,21 @@ func inspect(ctx context.Context, r system.Runner) (status string, exists bool, 
 	return strings.TrimSpace(string(res.Stdout)), true, nil
 }
 
+// fileError is a failure of the files, already explained (fsFailure), among the
+// errors of docker commands: diagnose must not look for it in the logs.
+type fileError struct{ err error }
+
+func (e *fileError) Error() string { return e.err.Error() }
+
 // diagnose turns a start failure into a *StartError. The last log lines only
 // classify the cause: they are never copied as is.
 func diagnose(ctx context.Context, r system.Runner, port int, cause error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	var fe *fileError
+	if errors.As(cause, &fe) {
+		return fe.err
 	}
 	res, _ := docker(ctx, r, "logs", "--tail", "30", Container)
 	logs := string(res.Stdout) + "\n" + string(res.Stderr)
