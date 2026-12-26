@@ -12,6 +12,8 @@ and the project follows [semantic versioning](https://semver.org/).
 - **Valkey 9.2.2** (from 9.2.1) fixes several memory errors. Two of them are in
   the script debugger, which a cache access can start (CVE-2026-125939 and
   CVE-2026-125943). If the `cache` module is on, update.
+- **Built with Go 1.27.5** (from 1.27.1), which fixes 17 known flaws in the
+  standard library parts Basalith uses, mostly in its HTTP client and server.
 
 ### Added
 
