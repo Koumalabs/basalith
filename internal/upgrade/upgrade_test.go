@@ -936,7 +936,7 @@ func TestUpgrade_AllowUnhealthySameFailureSucceeds(t *testing.T) {
 	assert.Equal(t, Phase(Applied), e.state().Phase)
 	assert.Equal(t, [][]string{{"disk|4% free on /"}}, e.gotKnown)
 	assert.Contains(t, e.out.String(), "--allow-unhealthy")
-	assert.Contains(t, e.out.String(), "Still failing, as before the update: Disk")
+	assert.Contains(t, e.out.String(), "Still failing, as before: Disk")
 }
 
 // --allow-unhealthy: a check that passed before and fails after is a
@@ -1137,7 +1137,7 @@ func TestUpgrade_AllowUnhealthyComparesElements(t *testing.T) {
 	e.health = []hostcheck.Result{consoleDown("basalith-backup.timer")}
 	e.applyHealth = func() []hostcheck.Result { return []hostcheck.Result{consoleDown("basalith-backup.timer")} }
 	require.NoError(t, e.run(Options{AllowUnhealthy: true}))
-	assert.Contains(t, e.out.String(), "Still failing, as before the update: Console: basalith-backup.timer")
+	assert.Contains(t, e.out.String(), "Still failing, as before: Console: basalith-backup.timer")
 }
 
 // A check that does not name its items is compared by its exact message.
@@ -1323,7 +1323,7 @@ func TestUpgradeApply_LegacyUnitKeysStillKnown(t *testing.T) {
 			Failures: []string{c.unit}, FailureDetails: []string{c.unit + " is inactive"}}
 		out, err := applyWith(t, []string{c.old}, r)
 		require.NoError(t, err, c.old)
-		assert.Contains(t, out, "Still failing, as before the update: "+c.id+": "+c.unit)
+		assert.Contains(t, out, "Still failing, as before: "+c.id+": "+c.unit)
 
 		// Another unit failing remains a regression.
 		r2 := r

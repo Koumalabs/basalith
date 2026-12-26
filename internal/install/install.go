@@ -226,6 +226,8 @@ type hooks struct {
 	cache       func(ctx context.Context, r system.Runner, f system.Files, c cachesetup.Config, adminPassword string) (cachesetup.Result, error)
 	removeCache func(ctx context.Context, r system.Runner) error
 	reloadCache func(ctx context.Context, socket, adminPassword, certFile, keyFile string) error
+	// login opens then closes a connection (RotatePasswords).
+	login func(ctx context.Context, dsn string) error
 }
 
 // withDefaults returns a copy where each missing call is the real one. The Installer
@@ -284,6 +286,9 @@ func (h hooks) withDefaults() hooks {
 	}
 	if h.reloadCache == nil {
 		h.reloadCache = cachesetup.Reload
+	}
+	if h.login == nil {
+		h.login = login
 	}
 	return h
 }

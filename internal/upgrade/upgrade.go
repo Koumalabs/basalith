@@ -606,9 +606,7 @@ func (u *upgrader) checkHealth(ctx context.Context, o Options) error {
 	if !o.AllowUnhealthy {
 		return fmt.Errorf("%s: first fix %s (details: sudo basalith doctor), then run sudo basalith upgrade again.\nIf the fix for this problem is precisely in the new version, run again with --allow-unhealthy.", upperFirst(u.nothingElse()), blocking(pre))
 	}
-	for _, r := range pre {
-		u.known = append(u.known, failureKeys(r, true)...)
-	}
+	u.known = append(u.known, KnownFailures(rs)...)
 	u.say("Warning: checks already failing: %s.\nThe update continues (--allow-unhealthy): these items no longer count; any other item failing after the update will make it roll back.\n", blocking(pre))
 	return nil
 }
@@ -1009,7 +1007,7 @@ func orLatest(v string) string {
 	return v
 }
 
-// ApplyDeps groups what Apply needs.
+// ApplyDeps groups what Apply needs. "basalith passwords rotate" uses Apply too.
 type ApplyDeps struct {
 	Out io.Writer
 	// Reconcile reapplies the 8 steps (Installer.Reconcile).
@@ -1094,7 +1092,7 @@ func Apply(ctx context.Context, d ApplyDeps) error {
 	}
 	fmt.Fprintln(d.Out, "Installation verified.")
 	if still := stillKnown(rs, d.Known); still != "" {
-		fmt.Fprintf(d.Out, "Still failing, as before the update: %s\n", still)
+		fmt.Fprintf(d.Out, "Still failing, as before: %s\n", still)
 	}
 	for _, line := range newCheckRemarks(rs) {
 		fmt.Fprintln(d.Out, line)
@@ -1182,6 +1180,15 @@ func installedFailures(rs []hostcheck.Result) []hostcheck.Result {
 		out = append(out, r)
 	}
 	return out
+}
+
+// KnownFailures names what already fails in rs, for ApplyDeps.Known.
+func KnownFailures(rs []hostcheck.Result) []string {
+	var known []string
+	for _, r := range installedFailures(rs) {
+		known = append(known, failureKeys(r, true)...)
+	}
+	return known
 }
 
 // isUnit says whether the item is a systemd unit: its name is the same whatever

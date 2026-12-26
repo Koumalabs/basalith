@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -259,7 +260,8 @@ func TestEnsure_ReloadFailureScrubsPasswords(t *testing.T) {
 	fk := systemtest.New(t).
 		On("docker image inspect", ok("[]"), nil).
 		On("docker inspect", ok("running\n"), nil).
-		On("docker inspect -f {{.Config.Image}}", ok(currentImage), nil)
+		On("docker inspect -f {{.Config.Image}}", ok(currentImage), nil).
+		On("docker exec basalith-pgbouncer sh -c kill -HUP 1", ok(""), nil)
 	defer poolersetup.SetReload(func(_ context.Context, dsn string) error {
 		return errors.New("failure with " + adminPw + " in " + dsn)
 	})()
@@ -333,6 +335,59 @@ func TestEnsure_AdminRotationFallsBackToNewPassword(t *testing.T) {
 	require.NoError(t, ensureErr(context.Background(), fk, f, cfg(port), authPw, newPw, 998, 997))
 	require.Len(t, dsns, 2)
 	assert.Contains(t, dsns[1], ":"+newPw+"@")
+}
+
+// A command killed between userlist.txt and its RELOAD leaves a PgBouncer whose
+// password is in no file any more: SIGHUP, sent from inside the container, needs
+// none, and cuts nobody.
+func TestEnsure_AdminPasswordKnownToNobody(t *testing.T) {
+	fast(t)
+	port := listen(t)
+	f := system.Files{Root: t.TempDir()}
+	fk := systemtest.New(t).
+		On("docker image inspect", ok("[]"), nil).
+		On("docker inspect", ok("running\n"), nil).
+		On("docker inspect -f {{.Config.Image}}", ok(currentImage), nil).
+		On("docker exec basalith-pgbouncer sh -c kill -HUP 1", ok(""), nil)
+	restore := poolersetup.SetReload(func(context.Context, string) error { return nil })
+	require.NoError(t, ensure(context.Background(), fk, f, port))
+	restore()
+
+	const newPw = "N3w-adm1n-secret"
+	afterHUP := 0
+	defer poolersetup.SetReload(func(_ context.Context, d string) error {
+		if slices.Contains(fk.Lines(), "docker exec basalith-pgbouncer sh -c kill -HUP 1") && strings.Contains(d, ":"+newPw+"@") {
+			// The signal is handled a moment later.
+			if afterHUP++; afterHUP > 1 {
+				return nil
+			}
+		}
+		return errors.New("SASL authentication failed")
+	})()
+	require.NoError(t, ensureErr(context.Background(), fk, f, cfg(port), authPw, newPw, 998, 997))
+	assert.Equal(t, 2, afterHUP)
+	for _, l := range fk.Lines() {
+		assert.NotContains(t, l, "docker restart")
+		assert.NotContains(t, l, "docker kill", "it would turn the restart policy off")
+	}
+}
+
+// Nothing works, the signal included: the error says so, without a password.
+func TestEnsure_ReloadRefusedToTheEnd(t *testing.T) {
+	fast(t)
+	port := listen(t)
+	f := system.Files{Root: t.TempDir()}
+	fk := systemtest.New(t).
+		On("docker image inspect", ok("[]"), nil).
+		On("docker inspect", ok("running\n"), nil).
+		On("docker inspect -f {{.Config.Image}}", ok(currentImage), nil).
+		On("docker exec basalith-pgbouncer sh -c kill -HUP 1", ok(""), nil)
+	defer poolersetup.SetReload(func(context.Context, string) error {
+		return errors.New("SASL authentication failed for " + adminPw)
+	})()
+	err := ensure(context.Background(), fk, f, port)
+	require.ErrorContains(t, err, "PgBouncer did not reread its configuration: SASL authentication failed")
+	assert.NotContains(t, err.Error(), adminPw)
 }
 
 // tlsServer plays a minimal PgBouncer: SSLRequest, then "S" (and TLS) or "N".

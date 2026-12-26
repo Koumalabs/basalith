@@ -31,6 +31,10 @@ func scramLiteral(password string) (string, error) {
 	return "'" + verifier + "'", nil
 }
 
+// ScramLiteral is scramLiteral for a command that talks to Postgres itself
+// (install.RotatePasswords).
+func ScramLiteral(password string) (string, error) { return scramLiteral(password) }
+
 const scramIterations = 4096
 
 // scramVerifier computes client-side the SCRAM-SHA-256 verifier of a

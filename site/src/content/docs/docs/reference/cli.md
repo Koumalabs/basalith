@@ -313,6 +313,24 @@ Show the module state.
 basalith module list
 ```
 
+## basalith passwords
+
+Internal passwords of the server.
+
+- [`basalith passwords rotate`](#basalith-passwords-rotate): Change the passwords of the Postgres superuser and of the PgBouncer administrator
+
+### basalith passwords rotate
+
+Replaces the two passwords Basalith uses to administer the server, kept in
+/etc/basalith/basalith.conf: the Postgres superuser and the PgBouncer administrator.
+Neither is printed. The passwords of the databases do not change: the applications
+have nothing to do, and no connection is cut. The console restarts.
+A failure puts the old passwords back; if the command is killed, run it again.
+
+```sh
+basalith passwords rotate
+```
+
 ## basalith pool
 
 View or change the connection pool settings (PgBouncer and the Postgres maximum).

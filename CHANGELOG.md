@@ -13,6 +13,27 @@ and the project follows [semantic versioning](https://semver.org/).
   already exist get the new rule during the update; their passwords and their
   connections do not change, and Lua scripts keep working.
 
+### Added
+
+- **`sudo basalith passwords rotate`** changes the two passwords Basalith uses
+  to administer the server: the Postgres superuser and the PgBouncer
+  administrator. Use it when `/etc/basalith/basalith.conf` may have been read by
+  someone else. The databases keep their passwords, no connection is cut, and
+  only the console restarts. The command checks that the new passwords work and
+  that the old ones are refused; on failure, it puts the old ones back.
+
+### Fixed
+
+- **The history says when an update was cut.** An update started from the console
+  and killed halfway (power cut, for example) left no line on the Updates page.
+  It now stays there as interrupted.
+- **An emptied cache is always reported.** When the keys were copied but Valkey
+  did not start again with them, the update now says that the cache was emptied.
+- **A disk error is no longer blamed on Docker.** When the user file of the cache
+  cannot be written, the message names that file.
+- A copy of the cache keys left by an update that was cut is deleted at the next
+  start of the server.
+
 ### Good to know
 
 - After going back to 0.3.0 or earlier, the console shows the accesses with

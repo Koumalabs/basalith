@@ -1054,6 +1054,42 @@ The same exists for `basalith-pgbouncer`.
 sudo basalith admin reset-password <email>
 ```
 
+### basalith.conf may have been read by someone else
+
+**What you see.** A copy of `/etc/basalith/basalith.conf` was sent, shared or left somewhere it should not be.
+
+**Why.** This file holds the password of the Postgres superuser and that of the PgBouncer administrator. Both only open from the server itself, never from the Internet.
+
+**What to do.** Change them:
+
+```sh
+sudo basalith passwords rotate
+```
+
+Nothing is printed, the databases keep their passwords (`DATABASE_URL` and `DIRECT_URL` do not change), and no connection is cut. The console restarts. If you keep a copy of `basalith.conf`, make a new one.
+
+The file also holds your S3 keys if you copy the backups off the server: change those at your storage provider, then in `basalith.conf`.
+
+#### The old passwords are back
+
+```text
+Error: … The old passwords are back.
+```
+
+**Why.** A step or a check failed with the new passwords, so Basalith put the old ones back and checked the server again.
+
+**What to do.** Fix the cause given at the start of the message, then run the command again.
+
+#### The old passwords could not be put back everywhere
+
+```text
+Error: … The old passwords could not be put back everywhere: …
+```
+
+**Why.** The server cannot apply its configuration at all: Docker is stopped or the disk is full, for example.
+
+**What to do.** Read `sudo basalith doctor`, fix what it reports, then run `sudo basalith passwords rotate` again. It does not need the current passwords, so it also repairs a server where the command was killed halfway.
+
 ### An update fails
 
 `sudo basalith upgrade` backs up all the databases, then replaces the binary; if the new version does not start, it goes back to the old one. The log is in `/var/log/basalith/upgrade.log`. The backups are in the backups folder (`sudo basalith backup list`). See [Updates](/docs/guides/updates/).
