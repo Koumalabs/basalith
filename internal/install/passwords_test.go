@@ -124,7 +124,7 @@ func (v *fakeValkey) AllowPassword(_ context.Context, pw string) error {
 	v.valkey[pw] = true
 	return nil
 }
-func (v *fakeValkey) KeepPassword(_ context.Context, pw string) error {
+func (v *fakeValkey) Repair(_ context.Context, pw string) error {
 	v.valkey = map[string]bool{pw: true}
 	v.killed++
 	return nil

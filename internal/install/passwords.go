@@ -57,7 +57,7 @@ func (p internalPasswords) list() []string { return []string{p.postgres, p.admin
 // basalith-admin.
 type cacheAdmin interface {
 	AllowPassword(ctx context.Context, password string) error
-	KeepPassword(ctx context.Context, password string) error
+	Repair(ctx context.Context, password string) error
 	Close()
 }
 
@@ -307,7 +307,7 @@ func (p *passwordRun) allowCache(ctx context.Context, password string) error {
 }
 
 func (p *passwordRun) keepCache(ctx context.Context, password string) error {
-	return p.withCache(ctx, func(a cacheAdmin) error { return a.KeepPassword(ctx, password) })
+	return p.withCache(ctx, func(a cacheAdmin) error { return a.Repair(ctx, password) })
 }
 
 func (p *passwordRun) apply(ctx context.Context) error {
