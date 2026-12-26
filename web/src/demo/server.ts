@@ -142,7 +142,7 @@ const MODULE_TEXT: Record<ModuleName, { title: string; whenOn: string; whenOff: 
     userMustDo: "open the pooler port and SSH yourself in your firewall or your hosting provider's", units: ["basalith-firewall.service", "basalith-firewall-nftables.service", "basalith-firewall-ssh.path", "basalith-firewall-ssh.service"],
   },
   protection: {
-    title: "Protection", whenOn: "fail2ban on the pooler", whenOff: "the pooler is not protected against repeated password attempts",
+    title: "Protection", whenOn: "fail2ban on the pooler and the cache", whenOff: "the pooler and the cache are not protected against repeated password attempts",
     userMustDo: "", units: [],
   },
   backups: {
@@ -323,7 +323,7 @@ function checks(at: number): InventoryCheck[] {
     c("ports", "Other ports", "no other port open to everyone"),
     c("firewall", "Firewall", m.firewall ? `the inet basalith table active, SSH and ${ports} open` : "disabled: managed outside Basalith"),
     c("ssh-rules", "SSH in the firewall", m.firewall ? "the firewall lets in every port sshd listens on (22)" : "not checked: the firewall is managed outside Basalith"),
-    c("fail2ban", "fail2ban", m.protection ? `the basalith-pgbouncer jail watches port ${SERVER.poolerPort}` : "disabled"),
+    c("fail2ban", "fail2ban", m.protection ? `the basalith-pgbouncer jail watches port ${SERVER.poolerPort}, the basalith-valkey jail port ${SERVER.cachePort}` : "disabled"),
     c("backups", "Backups", `${latest.length} database(s), the oldest backup is ${formatAge(oldest)} old`),
     c("disk", "Disk", `${Math.round(100 - diskAt(at))}% free on /var/lib`),
     // The installer writes "db.example.com -> 203.0.113.10" with an arrow;

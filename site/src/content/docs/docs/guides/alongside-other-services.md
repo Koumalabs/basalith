@@ -15,7 +15,7 @@ The core, Postgres and the pooler, is always installed. **Docker is not a module
 |---|---|---|---|
 | `certificate` | `BASALITH_MODULE_CERTIFICATE` | on | Get and renew the certificate of the database domain yourself (for example with certbot), and add `basalith cert reload` to its renewal. Basalith never opens port 80. |
 | `firewall` | `BASALITH_MODULE_FIREWALL` | on | Open the pooler port and SSH in your own firewall and in your hosting provider's. Basalith sets up and changes no rule. |
-| `protection` | `BASALITH_MODULE_PROTECTION` | on | Nothing: the pooler is no longer protected against repeated password guessing (no fail2ban). |
+| `protection` | `BASALITH_MODULE_PROTECTION` | on | Nothing: the pooler and the cache are no longer protected against repeated password guessing (no fail2ban). |
 | `backups` | `BASALITH_MODULE_BACKUPS` | on | Back up yourself, if you want to. `doctor`, `status` and the console show "backups disabled". |
 | `console` | `BASALITH_MODULE_CONSOLE` | on | Nothing: there is no web interface, everything goes through the command line. |
 | `updates` | `BASALITH_MODULE_UPDATES` | on | Install the security updates yourself (`sudo basalith upgrade`): Basalith only warns. See [Updates](/docs/guides/updates/). |

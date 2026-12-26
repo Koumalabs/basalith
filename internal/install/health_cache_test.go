@@ -70,6 +70,7 @@ const cacheListener = "LISTEN 0 511 0.0.0.0:6380 0.0.0.0:* users:((\"valkey-serv
 // 6380 (ln), is open in the firewall and passes CheckSafe (safe).
 func (fx *healthFix) cacheOn(ln net.Listener, safe *error) {
 	fx.t.Helper()
+	fx.fake.On("fail2ban-client status basalith-valkey", out("Status for the jail: basalith-valkey\n"), nil)
 	set := modules.Defaults()
 	for k, v := range fx.d.Config.Modules {
 		set[k] = v

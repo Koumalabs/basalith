@@ -657,3 +657,61 @@ func TestResetPassword_ClientsKept(t *testing.T) {
 	_, err = v.client(t, "myapp", "new-pw")
 	require.NoError(t, err, "the new password works")
 }
+
+// RefusedLogins returns each refused login once, with the address it came
+// from, and the accesses of the same moment. What a client is refused after
+// its login (NOPERM) is not a refused login.
+func TestRefusedLogins(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a, myapp, _ := accessUsers(t, v)
+	_, _, err := a.RefusedLogins(ctx)
+	require.NoError(t, err)
+	before, err := a.Info(ctx)
+	require.NoError(t, err)
+
+	trap := "x\ncache login refused: client=6.6.6.6 addr=6.6.6.6:1"
+	for _, user := range []string{"default", "nobody", "basalith-admin", "myapp", trap} {
+		_, err := v.client(t, user, "wrong")
+		require.Error(t, err, user)
+	}
+	requireNoPerm(t, do(ctx, myapp, "KEYS", "*").Error(), "KEYS")
+
+	accesses, refused, err := a.RefusedLogins(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"myapp", "other"}, accesses)
+	var users []string
+	for _, r := range refused {
+		users = append(users, r.User)
+		assert.True(t, r.Client.IsValid(), r.User)
+		assert.NotEqual(t, "6.6.6.6", r.Client.String(), "the address never comes from the name")
+	}
+	assert.ElementsMatch(t, []string{"default", "nobody", "basalith-admin", "myapp", trap}, users)
+
+	_, refused, err = a.RefusedLogins(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, refused, "each refused login is returned once")
+
+	// The alert and the Cache page count from INFO: reading the log changes
+	// nothing there.
+	after, err := a.Info(ctx)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, after.AuthFailures-before.AuthFailures, int64(5))
+}
+
+// More refusals than the 10 entries ACL LOG returns by default.
+func TestRefusedLogins_All(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	_, _, err := a.RefusedLogins(ctx)
+	require.NoError(t, err)
+	for i := range 25 {
+		_, err := v.client(t, fmt.Sprintf("user%d", i), "wrong")
+		require.Error(t, err)
+	}
+	accesses, refused, err := a.RefusedLogins(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, accesses)
+	assert.Len(t, refused, 25)
+}

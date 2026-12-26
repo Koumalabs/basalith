@@ -39,7 +39,7 @@ func cacheProblems(ctx context.Context, d DetectDeps, now time.Time) []Problem {
 			Key: "cache-auth", Title: "Cache", Repeat: RemindEvery,
 			Detail: fmt.Sprintf("%d failed logins on the cache in %d minutes (more than %d): someone is trying passwords, or an app uses an old one",
 				n, int(CacheAuthWindow/time.Minute), CacheAuthBurst),
-			Fix: "Check the REDIS_URL of your apps against the console (a reset password stops the old one at once). " +
+			Fix: "Check the REDIS_URL of your apps against the console (a reset password stops the old one at once): a wrong password on an existing access never bans the app's address. " +
 				"If no app of yours should be failing, close the cache port at your hosting provider to the addresses that do not need it; " +
 				"the passwords are 32 random characters, guessing one is hopeless.",
 		})

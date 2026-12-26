@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"github.com/basalith/basalith/internal/guard"
 	"github.com/basalith/basalith/internal/system"
 	"github.com/basalith/basalith/internal/system/systemtest"
+	"github.com/basalith/basalith/internal/units"
 )
 
 // hostPattern replaces <HOST> in the tests: IPv4 or IPv6 address only
@@ -153,8 +156,8 @@ banaction = nftables-multiport
 usedns = no
 ignoreself = true
 `
-	assert.Equal(t, want, string(guard.Jail(6432)))
-	assert.Contains(t, string(guard.Jail(7000)), "port = 7000\n")
+	assert.Equal(t, want, string(guard.Jail(guard.Ports{Pooler: 6432})))
+	assert.Contains(t, string(guard.Jail(guard.Ports{Pooler: 7000})), "port = 7000\n")
 }
 
 const (
@@ -171,7 +174,7 @@ const (
 
 // ensureErr: Ensure when only its error matters.
 func ensureErr(ctx context.Context, r system.Runner, f system.Files, port int) error {
-	_, err := guard.Ensure(ctx, r, f, port)
+	_, err := guard.Ensure(ctx, r, f, guard.Ports{Pooler: port})
 	return err
 }
 
@@ -193,21 +196,21 @@ func TestEnsure_ReturnsOnlyThePackagesItInstalled(t *testing.T) {
 		if strings.Count(c.dpkg, " ii ") == 3 {
 			fk = ensureFake(t).On("dpkg-query", system.Result{Stdout: []byte(c.dpkg)}, nil)
 		}
-		got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)
+		got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, guard.Ports{Pooler: 6432})
 		require.NoError(t, err, c.name)
 		assert.Equal(t, c.want, got, c.name)
 	}
 	// dpkg-query cannot tell (broken database): installed as before, but
 	// nothing is claimed.
 	fk0 := ensureFake(t).On("dpkg-query", system.Result{}, &system.ExitError{Code: 2, Stderr: "dpkg: error: database broken"})
-	got0, err0 := guard.Ensure(context.Background(), fk0, system.Files{Root: t.TempDir()}, 6432)
+	got0, err0 := guard.Ensure(context.Background(), fk0, system.Files{Root: t.TempDir()}, guard.Ports{Pooler: 6432})
 	require.NoError(t, err0)
 	assert.Empty(t, got0)
 	assert.Contains(t, fk0.Lines(), aptI)
 
 	// apt fails: nothing is reported as installed.
 	fk := ensureFake(t).On(aptU, system.Result{}, nil).On(aptI, system.Result{}, &system.ExitError{Code: 100, Stderr: "E: broken"})
-	got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, 6432)
+	got, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, guard.Ports{Pooler: 6432})
 	require.Error(t, err)
 	assert.Empty(t, got)
 }
@@ -226,7 +229,7 @@ func TestEnsure_ActiveReloads(t *testing.T) {
 	assert.Equal(t, []string{dpkg, aptI, active, reload, status}, fk.Lines())
 	assert.Contains(t, fk.Calls()[1].Cmd.Env, "DEBIAN_FRONTEND=noninteractive")
 
-	for p, want := range map[string][]byte{filterP: guard.Filter(), jailP: guard.Jail(6432)} {
+	for p, want := range map[string][]byte{filterP: guard.Filter(), jailP: guard.Jail(guard.Ports{Pooler: 6432})} {
 		got, err := os.ReadFile(filepath.Join(root, p))
 		require.NoError(t, err)
 		assert.Equal(t, string(want), string(got))
@@ -251,7 +254,7 @@ func TestEnsure_Idempotent(t *testing.T) {
 	assert.Equal(t, []string{dpkg, aptI, active, reload, status, dpkg, aptI, active, reload, status}, fk.Lines())
 	got, err := os.ReadFile(filepath.Join(root, jailP))
 	require.NoError(t, err)
-	assert.Equal(t, string(guard.Jail(6432)), string(got))
+	assert.Equal(t, string(guard.Jail(guard.Ports{Pooler: 6432})), string(got))
 }
 
 func TestEnsure_SkipsAptWhenInstalled(t *testing.T) {
@@ -386,7 +389,7 @@ func TestGuardRemove_Idempotent(t *testing.T) {
 	require.NoError(t, f.MkdirAll("/etc/fail2ban/filter.d", 0o755, "", ""))
 	require.NoError(t, f.MkdirAll("/etc/fail2ban/jail.d", 0o755, "", ""))
 	require.NoError(t, f.Write(guard.FilterPath, guard.Filter(), 0o644, "", ""))
-	require.NoError(t, f.Write(guard.JailPath, guard.Jail(6432), 0o644, "", ""))
+	require.NoError(t, f.Write(guard.JailPath, guard.Jail(guard.Ports{Pooler: 6432}), 0o644, "", ""))
 
 	fk := systemtest.New(t).
 		On("systemctl is-active fail2ban", system.Result{}, nil).
@@ -404,8 +407,211 @@ func TestGuardRemove_Idempotent(t *testing.T) {
 	assert.Empty(t, fk.Lines())
 
 	// fail2ban stopped: files removed, no reload.
-	require.NoError(t, f.Write(guard.JailPath, guard.Jail(6432), 0o644, "", ""))
+	require.NoError(t, f.Write(guard.JailPath, guard.Jail(guard.Ports{Pooler: 6432}), 0o644, "", ""))
 	fk = systemtest.New(t).On("systemctl is-active fail2ban", system.Result{}, &system.ExitError{Code: 3})
 	require.NoError(t, guard.Remove(ctx, fk, f))
 	assert.Equal(t, []string{"systemctl is-active fail2ban"}, fk.Lines())
+}
+
+var bothPorts = guard.Ports{Pooler: 6432, Cache: 6380}
+
+const (
+	cacheStatus  = "fail2ban-client status basalith-valkey"
+	cacheFilterP = "etc/fail2ban/filter.d/basalith-valkey.conf"
+)
+
+func TestJail_WithCache(t *testing.T) {
+	want := string(guard.Jail(guard.Ports{Pooler: 6432})) + `
+[basalith-valkey]
+enabled = true
+backend = systemd
+filter = basalith-valkey
+port = 6380
+maxretry = 5
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
+banaction = nftables-multiport
+usedns = no
+ignoreself = true
+`
+	assert.Equal(t, want, string(guard.Jail(bothPorts)))
+}
+
+func TestCacheFilter_Exact(t *testing.T) {
+	assert.Equal(t, "# Managed by Basalith. Do not edit: the file is rewritten at every install.\n"+
+		"[Definition]\n"+
+		"failregex = "+guard.CacheFailRegex+"\n"+
+		"journalmatch = _SYSTEMD_UNIT="+units.CollectorService+"\n", string(guard.CacheFilter()))
+}
+
+func TestCacheFailRegex(t *testing.T) {
+	re := regexp.MustCompile(strings.ReplaceAll(guard.CacheFailRegex, "<HOST>", hostPattern))
+	host := func(line string) string {
+		if m := re.FindStringSubmatch(line); m != nil {
+			return m[re.SubexpIndex("host")]
+		}
+		return ""
+	}
+	const prefix = "vps basalith[1234]: "
+	for _, ip := range []string{"203.0.113.7", "2001:db8::5"} {
+		line := strings.TrimSuffix(guard.CacheRefusalLine(netip.MustParseAddr(ip)), "\n")
+		assert.Equal(t, ip, host(prefix+line))
+		assert.Equal(t, ip, host(line))
+	}
+	// The other lines of the same journal, whatever they quote.
+	var log strings.Builder
+	slog.New(slog.NewTextHandler(&log, nil)).Warn("cache login refused: client=6.6.6.6",
+		"cause", "x\ncache login refused: client=6.6.6.6")
+	for _, line := range append(strings.Split(log.String(), "\n"),
+		"cache login refused: client=6.6.6.6 and more",
+		"x: y cache login refused: client=6.6.6.6",
+		"\tcache login refused: client=6.6.6.6",
+		"cache login refused: client=owner.example",
+	) {
+		assert.Empty(t, host(prefix+line), line)
+	}
+}
+
+func TestEnsure_WithCache(t *testing.T) {
+	root := t.TempDir()
+	fk := ensureFake(t)
+	_, err := guard.Ensure(context.Background(), fk, system.Files{Root: root}, bothPorts)
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, reload, status, cacheStatus}, fk.Lines())
+	for p, want := range map[string][]byte{filterP: guard.Filter(), cacheFilterP: guard.CacheFilter(), jailP: guard.Jail(bothPorts)} {
+		got, err := os.ReadFile(filepath.Join(root, p))
+		require.NoError(t, err)
+		assert.Equal(t, string(want), string(got))
+	}
+
+	// Without the cache: its jail and its filter go, the pooler's stay.
+	fk = ensureFake(t)
+	require.NoError(t, ensureErr(context.Background(), fk, system.Files{Root: root}, 6432))
+	assert.Equal(t, []string{dpkg, aptI, active, reload, status}, fk.Lines())
+	_, err = os.Stat(filepath.Join(root, cacheFilterP))
+	assert.True(t, os.IsNotExist(err))
+	got, err := os.ReadFile(filepath.Join(root, jailP))
+	require.NoError(t, err)
+	assert.Equal(t, string(guard.Jail(guard.Ports{Pooler: 6432})), string(got))
+}
+
+func TestEnsure_CacheJailNeverAnswers(t *testing.T) {
+	guard.SetPoll(t, time.Millisecond, 30*time.Millisecond)
+	fk := ensureFake(t).On(cacheStatus, system.Result{}, &system.ExitError{Code: 255})
+	_, err := guard.Ensure(context.Background(), fk, system.Files{Root: t.TempDir()}, bothPorts)
+	var ge *guard.Error
+	require.ErrorAs(t, err, &ge)
+	assert.Equal(t, "fail2ban is not watching the cache.", ge.Cause)
+	assert.Contains(t, ge.Fix, "sudo fail2ban-client status basalith-valkey")
+}
+
+func TestEnsure_RejectsBadCachePort(t *testing.T) {
+	for _, port := range []int{-1, 65536} {
+		_, err := guard.Ensure(context.Background(), systemtest.New(t), system.Files{Root: t.TempDir()}, guard.Ports{Pooler: 6432, Cache: port})
+		var ge *guard.Error
+		require.ErrorAs(t, err, &ge)
+		assert.Contains(t, ge.Cause, "The cache port")
+	}
+}
+
+func TestGuardRemove_Cache(t *testing.T) {
+	root := t.TempDir()
+	f := system.Files{Root: root}
+	_, err := guard.Ensure(context.Background(), ensureFake(t), f, bothPorts)
+	require.NoError(t, err)
+	require.NoError(t, guard.Remove(context.Background(), ensureFake(t), f))
+	for _, p := range []string{jailP, filterP, cacheFilterP} {
+		_, err := os.Stat(filepath.Join(root, p))
+		assert.True(t, os.IsNotExist(err), p)
+	}
+}
+
+// fail2ban keeps the firewall rule of a jail that has banned on the port it
+// was created with: a plain reload would leave the new port unprotected.
+func TestEnsure_PortChangeRestartsTheJail(t *testing.T) {
+	const restart = "fail2ban-client reload --restart "
+	ctx := context.Background()
+	root := t.TempDir()
+	f := system.Files{Root: root}
+	_, err := guard.Ensure(ctx, ensureFake(t), f, bothPorts)
+	require.NoError(t, err)
+
+	fk := ensureFake(t)
+	_, err = guard.Ensure(ctx, fk, f, bothPorts)
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(fk.Lines(), "\n"), "--restart", "same ports")
+
+	fk = ensureFake(t)
+	_, err = guard.Ensure(ctx, fk, f, guard.Ports{Pooler: 6432, Cache: 6400})
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, reload, restart + "basalith-valkey", status, cacheStatus}, fk.Lines())
+
+	fk = ensureFake(t)
+	_, err = guard.Ensure(ctx, fk, f, guard.Ports{Pooler: 7000, Cache: 6400})
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, reload, restart + "basalith-pgbouncer", status, cacheStatus}, fk.Lines())
+
+	// fail2ban that was stopped starts with the new ports: nothing to restart.
+	fk = ensureFake(t).On(active, system.Result{}, &system.ExitError{Code: 3})
+	_, err = guard.Ensure(ctx, fk, f, bothPorts)
+	require.NoError(t, err)
+	assert.Equal(t, []string{dpkg, aptI, active, enable, status, cacheStatus}, fk.Lines())
+}
+
+// A failure leaves the previous file: the next run still sees the change.
+func TestEnsure_PortChangeFailureIsRetried(t *testing.T) {
+	ctx := context.Background()
+	for name, failing := range map[string]string{"reload": reload, "restart": "fail2ban-client reload --restart"} {
+		t.Run(name, func(t *testing.T) {
+			f := system.Files{Root: t.TempDir()}
+			_, err := guard.Ensure(ctx, ensureFake(t), f, bothPorts)
+			require.NoError(t, err)
+			moved := guard.Ports{Pooler: 6432, Cache: 6400}
+			_, err = guard.Ensure(ctx, ensureFake(t).On(failing, system.Result{}, &system.ExitError{Code: 255}), f, moved)
+			var ge *guard.Error
+			require.ErrorAs(t, err, &ge)
+
+			fk := ensureFake(t)
+			_, err = guard.Ensure(ctx, fk, f, moved)
+			require.NoError(t, err)
+			assert.Contains(t, fk.Lines(), "fail2ban-client reload --restart basalith-valkey")
+		})
+	}
+}
+
+// Whatever fails, every jail in the file has its filter: fail2ban would
+// otherwise refuse the file, the pooler's jail with it.
+func TestEnsure_FailureKeepsJailsAndFiltersTogether(t *testing.T) {
+	ctx := context.Background()
+	for name, next := range map[string]guard.Ports{
+		"cache off":               {Pooler: 6432},
+		"cache off, pooler moved": {Pooler: 7000},
+		"cache moved":             {Pooler: 6432, Cache: 6400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			f := system.Files{Root: root}
+			_, err := guard.Ensure(ctx, ensureFake(t), f, bothPorts)
+			require.NoError(t, err)
+			_, err = guard.Ensure(ctx, ensureFake(t).On(reload, system.Result{}, &system.ExitError{Code: 255}), f, next)
+			require.Error(t, err)
+			got, err := os.ReadFile(filepath.Join(root, jailP))
+			require.NoError(t, err)
+			for _, m := range regexp.MustCompile(`(?m)^filter = (\S+)$`).FindAllStringSubmatch(string(got), -1) {
+				assert.FileExists(t, filepath.Join(root, "etc/fail2ban/filter.d", m[1]+".conf"))
+			}
+
+			// Once fail2ban works again, the change goes through.
+			_, err = guard.Ensure(ctx, ensureFake(t), f, next)
+			require.NoError(t, err)
+			got, err = os.ReadFile(filepath.Join(root, jailP))
+			require.NoError(t, err)
+			assert.Equal(t, string(guard.Jail(next)), string(got))
+			if next.Cache == 0 {
+				assert.NoFileExists(t, filepath.Join(root, cacheFilterP))
+			}
+		})
+	}
 }

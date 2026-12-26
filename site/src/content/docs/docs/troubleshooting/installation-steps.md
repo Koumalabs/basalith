@@ -756,7 +756,7 @@ Action: Look at what put it there (ls -l …
 
 ## Step 6: Protection against password guessing
 
-This step sets up fail2ban for the pooler (the `protection` module).
+This step sets up fail2ban for the pooler, and for the cache when the `cache` module is on (the `protection` module).
 
 ### fail2ban is not installed
 
@@ -796,16 +796,32 @@ Action: Run "sudo systemctl status fail2ban" and "sudo journalctl -u fail2ban -n
 
 **What to do.** Read its status and its log.
 
-### fail2ban is not watching the pooler
+### fail2ban is not watching the pooler, or the cache
 
 ```text
 Message: fail2ban is not watching the pooler.
 Action: Run "sudo fail2ban-client status …
 ```
 
+```text
+Message: fail2ban is not watching the cache.
+Action: Run "sudo fail2ban-client status …
+```
+
 **Why.** On Debian 12 and Ubuntu 24.04, the jail can be slow to start.
 
 **What to do.** Run the installation once more before you dig deeper. If it comes back, check the jail with the command in the action.
+
+### fail2ban did not move the jail to its new port
+
+```text
+Message: fail2ban did not move the basalith-valkey jail to its new port.
+Action: Run "sudo systemctl restart fail2ban", then run sudo basalith install again.
+```
+
+**Why.** You changed the port of the pooler or of the cache, and fail2ban still bans on the old one.
+
+**What to do.** Restart fail2ban: it reads the new port. The bans in progress are kept.
 
 ### Could not query systemd about the state of fail2ban
 

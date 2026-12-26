@@ -253,6 +253,9 @@ func (i *Installer) PlanModule(ctx context.Context, name modules.Name, enable bo
 				p.Actions = append(p.Actions, "Port "+port+" is opened, with at most 30 new connections per second per IP address (burst of 60).")
 			}
 		}
+		if cur.Modules.On(modules.Protection) {
+			p.Actions = append(p.Actions, "fail2ban watches port "+port+": 5 logins refused in 10 minutes ban the IP address from the cache for an hour, longer each time.")
+		}
 		p.Expect = append(p.Expect, "Open "+port+"/tcp in your hosting provider's firewall, then check it from your computer: nc -vz "+next.PublicHost+" "+port+".")
 	case name == modules.Cache && !enable:
 		p.StrongConfirm, p.ConfirmPhrase = true, CacheRemovePhrase
@@ -465,7 +468,14 @@ func (r *run) applyModule(p ModulePlan, old string) error {
 				return err
 			}
 		}
-		return r.restartForCache()
+		if err := r.restartForCache(); err != nil {
+			return err
+		}
+		// So does its fail2ban jail. Last: a fail2ban that fails leaves a cache
+		// that works.
+		if r.settings.Modules.On(modules.Protection) {
+			return r.replay(6)
+		}
 	}
 	return nil
 }

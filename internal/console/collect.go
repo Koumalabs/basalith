@@ -108,6 +108,9 @@ func openCollector(ctx context.Context, cfg config.Config, log *slog.Logger, wd 
 		e.Close()
 		return nil, nil, err
 	}
+	if wd != nil {
+		wd.UseNames(st)
+	}
 	pool, err := openMetricsPool(ctx, cfg)
 	if err != nil {
 		st.Close()
@@ -150,8 +153,11 @@ func cacheDialer(cfg config.Config) func(ctx context.Context) (status.CacheAdmin
 	}
 }
 
-// cacheWatchdog returns the watchdog that stops the scripts blocking Valkey,
-// on its own admin connection; nil when the cache module is off.
+// cacheWatchdog returns the watchdog that stops the scripts blocking Valkey
+// and reports the refused logins, on its own admin connection; nil when the
+// cache module is off. The lines for fail2ban go to stderr, the journal of
+// the collector's unit, whether the protection module is on or not: only the
+// jail depends on it.
 func cacheWatchdog(cfg config.Config, log *slog.Logger) *status.CacheWatchdog {
 	if !cfg.Modules.On(modules.Cache) {
 		return nil
@@ -162,5 +168,5 @@ func cacheWatchdog(cfg config.Config, log *slog.Logger) *status.CacheWatchdog {
 			return nil, err // never a nil *cache.Admin inside the interface
 		}
 		return a, nil
-	}, log)
+	}, os.Stderr, log)
 }

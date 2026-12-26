@@ -155,8 +155,34 @@ If the self-signed certificate changes, update `REDIS_CA`. When you [add a domai
 
 - Valkey only answers over TLS; there is no plain port, and the `default` user is off.
 - Each password is 32 random characters. Guessing one is hopeless.
-- **No IP address is banned for the cache.** An IP address of Vercel is shared with other apps, and a failed login cannot be tied to the address reliably. Instead, with the nftables firewall, each IP address can open at most 30 new connections per second (a burst of 60). With UFW, this limit is not applied.
+- **An IP address that guesses is banned** (`protection` module, fail2ban): 5 failed logins in 10 minutes close the cache port to it for an hour, twice as long each time, a week at most. Its access to Postgres is left alone. See [Bans](#bans).
+- With the nftables firewall, each IP address can open at most 30 new connections per second (a burst of 60). With UFW, this limit is not applied.
 - An alert is sent when failed logins burst. See [Alerts](/docs/guides/alerts/).
+
+### Bans
+
+| Failed login | Counts towards a ban |
+|---|---|
+| Without a user name (Valkey reads it as `default`), or with a name that was never an access | Yes |
+| Wrong password on an access that exists | No |
+| On an access deleted less than 30 days ago | No |
+
+Several failures on the same name within 2 seconds count as one, so a burst takes about ten seconds to be banned.
+
+An app left with an old `REDIS_URL` is therefore never banned, nor are the other apps that share its address (on Vercel for example). The `Cache` alert tells you about it.
+
+Use the `REDIS_URL` as the console gives it, **with its user name**. A client set up with the password alone logs in as `default`, fails, and gets banned. ioredis 4 drops the user name of a URL: use ioredis 5 or later, or add `?allowUsernameInURI=true`.
+
+If your app shares its address with strangers (on Vercel for example), one of them can get that address banned by guessing. The ban ends by itself, or you can lift it.
+
+See the banned addresses, and lift a ban, on the server:
+
+```sh
+sudo fail2ban-client status basalith-valkey
+sudo fail2ban-client set basalith-valkey unbanip 203.0.113.7
+```
+
+On a server updated from a version without these bans, Basalith does not know which accesses were deleted before. For the first 30 days, a name that could be one of them is therefore not counted; `default` and the names no access can have are, from the start.
 
 ## Turn the cache off
 

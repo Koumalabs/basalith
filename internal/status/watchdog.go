@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -21,6 +22,9 @@ type CacheGuard interface {
 	Ping(ctx context.Context) error
 	KillScript(ctx context.Context) error
 	ShutdownNoSave(ctx context.Context) error
+	// RefusedLogins returns the accesses and the logins refused since the
+	// last call.
+	RefusedLogins(ctx context.Context) (accesses []string, refused []cache.RefusedLogin, err error)
 	Close()
 }
 
@@ -28,7 +32,9 @@ type CacheGuard interface {
 // script at a time: past busy-reply-threshold every other command gets BUSY,
 // for every database. Every 2 seconds the watchdog sends PING on its own
 // admin connection; on BUSY it sends SCRIPT KILL, and SHUTDOWN NOSAVE when the
-// script already wrote (UNKILLABLE: Docker starts Valkey again, empty).
+// script already wrote (UNKILLABLE: Docker starts Valkey again, empty). When
+// Valkey answers, the round also reports the refused logins to fail2ban
+// (logins.go).
 //
 // It runs in the collector's process, on its own clock: neither the minute
 // pass, its Postgres lock nor Postgres itself delay it. What it did waits in
@@ -41,16 +47,23 @@ type CacheWatchdog struct {
 	conn    CacheGuard
 	failing bool // an action failed: logged once until one succeeds
 
+	refusals     io.Writer // read by fail2ban: one line per refused login
+	fresh        bool      // the refused logins were not read yet on conn
+	loginsFailed string    // the step of checkLogins that failed: logged once until it succeeds
+
 	mu    sync.Mutex
-	event string // not yet written by the pass; the restart outranks
+	event string               // not yet written by the pass; the restart outranks
+	names CacheNames           // nil until Postgres is open
+	seen  map[string]time.Time // accesses seen by this process, and when last
 }
 
-// NewCacheWatchdog returns a watchdog that connects with dial.
-func NewCacheWatchdog(dial func(ctx context.Context) (CacheGuard, error), log *slog.Logger) *CacheWatchdog {
+// NewCacheWatchdog returns a watchdog that connects with dial and writes to
+// refusals the lines fail2ban reads (the journal of the collector).
+func NewCacheWatchdog(dial func(ctx context.Context) (CacheGuard, error), refusals io.Writer, log *slog.Logger) *CacheWatchdog {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &CacheWatchdog{dial: dial, log: log, every: watchdogEvery}
+	return &CacheWatchdog{dial: dial, refusals: refusals, log: log, every: watchdogEvery}
 }
 
 // Run checks Valkey right away, then every 2 seconds, until ctx.Done().
@@ -68,7 +81,8 @@ func (w *CacheWatchdog) Run(ctx context.Context) {
 	}
 }
 
-// Check does one round: PING, and on BUSY stops the script. An unreachable
+// Check does one round: PING, then the refused logins, or on BUSY stops the
+// script. An unreachable
 // Valkey is not logged here (the collector's pass logs the outages): the
 // next round dials again.
 func (w *CacheWatchdog) Check(ctx context.Context) {
@@ -79,10 +93,11 @@ func (w *CacheWatchdog) Check(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		w.conn = g
+		w.conn, w.fresh = g, true
 	}
 	err := w.conn.Ping(ctx)
 	if err == nil {
+		w.checkLogins(ctx)
 		return
 	}
 	if !cache.IsBusy(err) {

@@ -27,6 +27,7 @@ import (
 	"github.com/basalith/basalith/internal/certself"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/firewall"
+	"github.com/basalith/basalith/internal/guard"
 	"github.com/basalith/basalith/internal/hostcheck"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/pgsetup"
@@ -67,8 +68,6 @@ const (
 	tlsTimeout = 5 * time.Second
 	// healthCmdTimeout bounds each command.
 	healthCmdTimeout = 10 * time.Second
-
-	jailName = "basalith-pgbouncer" // jail of guard.Ensure
 )
 
 // HealthDeps groups what Health needs. Only Runner, Files and Config
@@ -1749,11 +1748,19 @@ func (d HealthDeps) checkFail2ban(ctx context.Context, set modules.Set) hostchec
 	if !set.On(modules.Protection) {
 		return good(id, title, "disabled")
 	}
-	if _, err := d.run(ctx, "fail2ban-client", "status", jailName); err != nil {
-		return bad(id, title, "the "+jailName+" jail is not responding",
-			"Run sudo systemctl restart fail2ban, then sudo fail2ban-client status "+jailName+"; if the jail is missing, run sudo basalith install again.")
+	jails := []string{guard.PoolerJail}
+	detail := "the " + guard.PoolerJail + " jail watches port " + strconv.Itoa(d.Config.PoolerPort)
+	if set.On(modules.Cache) {
+		jails = append(jails, guard.CacheJail)
+		detail += ", the " + guard.CacheJail + " jail port " + strconv.Itoa(d.Config.CachePort)
 	}
-	return good(id, title, "the "+jailName+" jail watches port "+strconv.Itoa(d.Config.PoolerPort))
+	for _, jail := range jails {
+		if _, err := d.run(ctx, "fail2ban-client", "status", jail); err != nil {
+			return bad(id, title, "the "+jail+" jail is not responding",
+				"Run sudo systemctl restart fail2ban, then sudo fail2ban-client status "+jail+"; if the jail is missing, run sudo basalith install again.")
+		}
+	}
+	return good(id, title, detail)
 }
 
 // --- backups -------------------------------------------------------------

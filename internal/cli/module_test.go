@@ -105,7 +105,7 @@ func TestModuleList_NoRoot(t *testing.T) {
 	assert.Equal(t, ""+
 		"certificate  enabled     Let's Encrypt on port 80, renewed twice a day\n"+
 		"firewall     disabled    to do: open the pooler port (6432) and SSH yourself in your firewall or your hosting provider's\n"+
-		"protection   enabled     fail2ban on the pooler\n"+
+		"protection   enabled     fail2ban on the pooler and the cache\n"+
 		"backups      enabled     every night around 3:00\n"+
 		"cache        disabled    to do: nothing\n"+
 		"console      enabled     web interface, locally or over Tailscale\n"+

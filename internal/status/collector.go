@@ -58,6 +58,7 @@ type CollectorStore interface {
 	TryCollectLock(ctx context.Context, fn func(ctx context.Context) error) (bool, error)
 	InsertStatements(ctx context.Context, times []store.BaseTime, top []store.TopQuery) error
 	InsertCacheSample(ctx context.Context, x store.CacheSample) error
+	SeeCacheNames(ctx context.Context, seen map[string]time.Time) error
 }
 
 // CacheAdmin is the connection to Valkey as basalith-admin (cache.Admin).
@@ -312,6 +313,13 @@ func (c *Collector) pass(ctx context.Context) error {
 			c.fail("cache_save", err)
 		} else if cs.Event != "" {
 			c.d.Watchdog.Recorded(cs.Event)
+		}
+	}
+	if c.d.Watchdog != nil {
+		if seen := c.d.Watchdog.SeenNames(); len(seen) > 0 {
+			if err := c.d.Store.SeeCacheNames(ctx, seen); err != nil {
+				c.fail("cache_names", err)
+			}
 		}
 	}
 

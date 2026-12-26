@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,8 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/config"
+	"github.com/basalith/basalith/internal/guard"
 	"github.com/basalith/basalith/internal/modules"
+	"github.com/basalith/basalith/internal/status"
+	"github.com/basalith/basalith/internal/testenv"
 )
 
 func TestRunWithRetry_RetriesUntilOpen(t *testing.T) {
@@ -79,4 +84,39 @@ func TestCacheWatchdog_OnlyWithModule(t *testing.T) {
 	require.NotNil(t, w)
 	w.Check(context.Background())
 	assert.Empty(t, w.Event())
+}
+
+// refusingGuard is a Valkey that refuses one login per round.
+type refusingGuard struct{ status.CacheGuard }
+
+func (refusingGuard) Ping(context.Context) error { return nil }
+func (refusingGuard) Close()                     {}
+func (refusingGuard) RefusedLogins(context.Context) ([]string, []cache.RefusedLogin, error) {
+	return nil, []cache.RefusedLogin{{User: "default", Client: netip.MustParseAddr("203.0.113.7")}}, nil
+}
+
+// The watchdog starts before Postgres and reports nothing until the collector
+// is open: opening it is what gives the watchdog the names of the accesses.
+func TestOpenCollector_WatchdogReportsRefusals(t *testing.T) {
+	s := testenv.StartStack(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	var journal bytes.Buffer
+	wd := status.NewCacheWatchdog(func(context.Context) (status.CacheGuard, error) { return refusingGuard{}, nil }, &journal, log)
+	wd.Check(ctx)
+	wd.Check(ctx)
+	require.Empty(t, journal.String())
+
+	cfg := config.Config{
+		AdminDSN: s.AdminDSN, PoolerAdminDSN: s.PoolerAdminDSN, PgBouncerProjectsFile: s.ProjectsFile,
+		AuthPassword: s.AuthPassword, ExplorerPassword: s.ExplorerPassword,
+		BackendHost: s.BackendHost, BackendPort: s.BackendPort, ICULocale: "en-US",
+		Settings: config.Settings{Modules: modules.Defaults()},
+	}
+	_, closeAll, err := openCollector(ctx, cfg, log, wd)
+	require.NoError(t, err)
+	defer closeAll()
+	wd.Check(ctx)
+	assert.Equal(t, guard.CacheRefusalLine(netip.MustParseAddr("203.0.113.7")), journal.String())
 }

@@ -125,8 +125,8 @@ func DescribeAt(n Name, hour string) Info {
 		i.UserMustDo = "open the pooler port and SSH yourself in your firewall or your hosting provider's"
 	case Protection:
 		i.Title = "Protection"
-		i.WhenOn = "fail2ban on the pooler"
-		i.WhenOff = "the pooler is not protected against repeated password attempts"
+		i.WhenOn = "fail2ban on the pooler and the cache"
+		i.WhenOff = "the pooler and the cache are not protected against repeated password attempts"
 		i.UserMustDo = NothingToDo
 	case Backups:
 		i.Title = "Backups"

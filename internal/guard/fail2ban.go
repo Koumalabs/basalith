@@ -1,6 +1,7 @@
-// Package guard protects the pooler against password guessing: fail2ban
-// reads the PgBouncer container log and bans the address that fails too
-// often.
+// Package guard protects the pooler and the cache against password guessing:
+// fail2ban reads the PgBouncer container log, and the lines the collector
+// writes for the logins Valkey refuses, and bans the address that fails too
+// often from the port it failed on.
 package guard
 
 import (
@@ -8,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -19,9 +22,17 @@ const (
 	// FilterPath and JailPath are the files that Basalith writes.
 	FilterPath = "/etc/fail2ban/filter.d/basalith-pgbouncer.conf"
 	JailPath   = "/etc/fail2ban/jail.d/basalith.conf"
+	// CacheFilterPath is there only with the cache. Its jail is in JailPath
+	// with the pooler's: an older Basalith that takes over rewrites that file,
+	// and the cache jail goes with it.
+	CacheFilterPath = "/etc/fail2ban/filter.d/basalith-valkey.conf"
 
-	jailName  = "basalith-pgbouncer"
+	// PoolerJail and CacheJail are the names of the jails.
+	PoolerJail = "basalith-pgbouncer"
+	CacheJail  = "basalith-valkey"
+
 	container = "basalith-pgbouncer"
+	collector = "basalith-collector.service" // units.CollectorService
 	header    = "# Managed by Basalith. Do not edit: the file is rewritten at every install.\n"
 )
 
@@ -98,13 +109,43 @@ func Filter() []byte {
 	return b.Bytes()
 }
 
-// Jail returns the fail2ban jail for the pooler port.
-func Jail(poolerPort int) []byte {
-	return []byte(header + "[" + jailName + "]\n" +
+// CacheFailRegex matches CacheRefusalLine, after the "host identifier[pid]:"
+// fail2ban puts in front. Every other line of the collector starts with
+// "time=" (slog), which quotes what it cites and escapes its line breaks.
+const CacheFailRegex = `^(?:\S+ \S+: )?cache login refused: client=<HOST>$`
+
+// CacheFilter returns the fail2ban filter of the cache. It reads the journal
+// of the collector's unit only: _SYSTEMD_UNIT is set by journald, no other
+// program can write under that name.
+func CacheFilter() []byte {
+	return []byte(header + "[Definition]\n" +
+		"failregex = " + CacheFailRegex + "\n" +
+		"journalmatch = _SYSTEMD_UNIT=" + collector + "\n")
+}
+
+// Ports are the ports to protect.
+type Ports struct {
+	Pooler int
+	Cache  int // 0: no cache
+}
+
+// Jail returns the fail2ban jails: the pooler's, then the cache's when there
+// is one. Each bans from its own port only.
+func Jail(p Ports) []byte {
+	out := header + jail(PoolerJail, p.Pooler)
+	if p.Cache != 0 {
+		out += "\n" + jail(CacheJail, p.Cache)
+	}
+	return []byte(out)
+}
+
+// jail returns the section of a jail, which has the name of its filter.
+func jail(name string, port int) string {
+	return "[" + name + "]\n" +
 		"enabled = true\n" +
 		"backend = systemd\n" +
-		"filter = " + jailName + "\n" +
-		"port = " + strconv.Itoa(poolerPort) + "\n" +
+		"filter = " + name + "\n" +
+		"port = " + strconv.Itoa(port) + "\n" +
 		"maxretry = 5\n" +
 		"findtime = 10m\n" +
 		"bantime = 1h\n" +
@@ -112,7 +153,15 @@ func Jail(poolerPort int) []byte {
 		"bantime.maxtime = 1w\n" +
 		"banaction = nftables-multiport\n" +
 		"usedns = no\n" +
-		"ignoreself = true\n")
+		"ignoreself = true\n"
+}
+
+// CacheRefusalLine is the line the collector writes to its journal for each
+// login refused by the cache that counts. A fixed text and an address: the
+// name tried is chosen by the client and never goes into it. No date either,
+// journald has its own.
+func CacheRefusalLine(ip netip.Addr) string {
+	return "cache login refused: client=" + ip.String() + "\n"
 }
 
 // Error carries an explanation ready to display: Cause says what
@@ -135,14 +184,19 @@ var (
 	pollTimeout  = 15 * time.Second
 )
 
-// Ensure installs fail2ban, writes the filter and the jail, loads the
-// configuration and waits for the jail to answer. Running Ensure again redoes the whole
+// Ensure installs fail2ban, writes the filters and the jails, loads the
+// configuration and waits for the jails to answer. Without a cache port, the
+// cache jail and its filter are removed. Running Ensure again redoes the whole
 // sequence without duplicating anything. It returns the packages it
 // installed (those dpkg did not list as installed before), also when a later
 // part fails: they are on the server all the same.
-func Ensure(ctx context.Context, r system.Runner, f system.Files, poolerPort int) ([]string, error) {
-	if poolerPort < 1 || poolerPort > 65535 {
-		return nil, fail(fmt.Sprintf("The pooler port (%d) is not valid: it must be between 1 and 65535.", poolerPort),
+func Ensure(ctx context.Context, r system.Runner, f system.Files, p Ports) ([]string, error) {
+	if p.Pooler < 1 || p.Pooler > 65535 {
+		return nil, fail(fmt.Sprintf("The pooler port (%d) is not valid: it must be between 1 and 65535.", p.Pooler),
+			"Run sudo basalith install again with a valid port.")
+	}
+	if p.Cache < 0 || p.Cache > 65535 {
+		return nil, fail(fmt.Sprintf("The cache port (%d) is not valid: it must be between 1 and 65535.", p.Cache),
 			"Run sudo basalith install again with a valid port.")
 	}
 	installed, err := installPackages(ctx, r)
@@ -167,14 +221,41 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, poolerPort int
 	if err := f.Write(FilterPath, Filter(), 0o644, "root", "root"); err != nil {
 		return installed, writeErr(FilterPath)
 	}
-	if err := f.Write(JailPath, Jail(poolerPort), 0o644, "root", "root"); err != nil {
+	// fail2ban refuses a jail without its filter: the cache filter is written
+	// before the jail, and removed once fail2ban has let the jail go.
+	if p.Cache != 0 {
+		if err := f.Write(CacheFilterPath, CacheFilter(), 0o644, "root", "root"); err != nil {
+			return installed, writeErr(CacheFilterPath)
+		}
+	}
+	previous, err := f.Read(JailPath)
+	if err != nil {
+		previous = nil // no jail yet, or none that can be read: nothing to compare
+	}
+	if err := f.Write(JailPath, Jail(p), 0o644, "root", "root"); err != nil {
 		return installed, writeErr(JailPath)
 	}
 
-	if err := load(ctx, r); err != nil {
+	changed := moved(previous, p)
+	if err := load(ctx, r, changed); err != nil {
+		if len(changed) > 0 {
+			// The next run must still see that a port changed.
+			_ = f.Write(JailPath, previous, 0o644, "root", "root")
+		}
 		return installed, err
 	}
-	return installed, waitJail(ctx, r)
+	if p.Cache == 0 {
+		if err := f.Remove(CacheFilterPath); err != nil {
+			return installed, writeErr(CacheFilterPath)
+		}
+	}
+	if err := waitJail(ctx, r, PoolerJail, "fail2ban is not watching the pooler."); err != nil {
+		return installed, err
+	}
+	if p.Cache != 0 {
+		return installed, waitJail(ctx, r, CacheJail, "fail2ban is not watching the cache.")
+	}
+	return installed, nil
 }
 
 // packages: fail2ban, its link with journald, and nftables (fail2ban only
@@ -215,8 +296,28 @@ func writeErr(path string) error {
 		"Check the disk space (df -h /etc) and look at /var/log/basalith/install.log, "+retry)
 }
 
-// load reloads fail2ban if it runs, otherwise enables and starts it.
-func load(ctx context.Context, r system.Runner) error {
+var jailPort = regexp.MustCompile(`(?m)^\[([a-z-]+)\]\n(?:[^\[\n].*\n)*?port = (\d+)$`)
+
+// moved lists the jails of the previous file whose port changes.
+func moved(previous []byte, p Ports) []string {
+	next := map[string]string{PoolerJail: strconv.Itoa(p.Pooler)}
+	if p.Cache != 0 {
+		next[CacheJail] = strconv.Itoa(p.Cache)
+	}
+	var out []string
+	for _, m := range jailPort.FindAllSubmatch(previous, -1) {
+		if port, ok := next[string(m[1])]; ok && port != string(m[2]) {
+			out = append(out, string(m[1]))
+		}
+	}
+	return out
+}
+
+// load reloads fail2ban if it runs, otherwise enables and starts it. A jail
+// that already banned keeps its firewall rule on the port it was created
+// with, through a reload: the jails that moved are restarted, which puts
+// their bans back on the new port.
+func load(ctx context.Context, r system.Runner, moved []string) error {
 	_, err := r.Run(ctx, system.Cmd{Name: "systemctl", Args: []string{"is-active", "fail2ban"}})
 	var ee *system.ExitError
 	switch {
@@ -224,6 +325,12 @@ func load(ctx context.Context, r system.Runner) error {
 		if _, err := r.Run(ctx, system.Cmd{Name: "fail2ban-client", Args: []string{"reload"}}); err != nil {
 			return fail("fail2ban refused the new configuration.",
 				"Run \"sudo fail2ban-client -t\" to see the error, "+retry)
+		}
+		for _, jail := range moved {
+			if _, err := r.Run(ctx, system.Cmd{Name: "fail2ban-client", Args: []string{"reload", "--restart", jail}}); err != nil {
+				return fail("fail2ban did not move the "+jail+" jail to its new port.",
+					"Run \"sudo systemctl restart fail2ban\", "+retry)
+			}
 		}
 		return nil
 	case errors.As(err, &ee):
@@ -253,7 +360,8 @@ func logJournal(r system.Runner) {
 	_, _ = r.Run(ctx, system.Cmd{Name: "sh", Args: []string{"-c", "journalctl -u fail2ban -n 20 --no-pager >&2; exit 1"}})
 }
 
-func waitJail(ctx context.Context, r system.Runner) error {
+// waitJail waits for a jail to answer; cause is what to say when it does not.
+func waitJail(ctx context.Context, r system.Runner, name, cause string) error {
 	deadline := time.NewTimer(pollTimeout)
 	defer deadline.Stop()
 	tick := time.NewTimer(0)
@@ -264,10 +372,10 @@ func waitJail(ctx context.Context, r system.Runner) error {
 			return ctx.Err()
 		case <-deadline.C:
 			logJournal(r)
-			return fail("fail2ban is not watching the pooler.",
-				"Run \"sudo fail2ban-client status "+jailName+"\" and \"sudo journalctl -u fail2ban -n 50\", "+retry)
+			return fail(cause,
+				"Run \"sudo fail2ban-client status "+name+"\" and \"sudo journalctl -u fail2ban -n 50\", "+retry)
 		case <-tick.C:
-			if _, err := r.Run(ctx, system.Cmd{Name: "fail2ban-client", Args: []string{"status", jailName}}); err == nil {
+			if _, err := r.Run(ctx, system.Cmd{Name: "fail2ban-client", Args: []string{"status", name}}); err == nil {
 				return nil
 			}
 			tick.Reset(pollInterval)
@@ -275,12 +383,12 @@ func waitJail(ctx context.Context, r system.Runner) error {
 	}
 }
 
-// Remove removes the filter and the jail, then reloads fail2ban if it runs
+// Remove removes the filters and the jails, then reloads fail2ban if it runs
 // so that it forgets them. The fail2ban package stays installed. What is already
 // missing is not an error; with no file to remove, nothing is reloaded.
 func Remove(ctx context.Context, r system.Runner, f system.Files) error {
 	removed := false
-	for _, p := range []string{JailPath, FilterPath} {
+	for _, p := range []string{JailPath, FilterPath, CacheFilterPath} {
 		if _, err := f.Lstat(p); err == nil {
 			removed = true
 		}

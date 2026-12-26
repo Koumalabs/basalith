@@ -24,6 +24,13 @@ and the project follows [semantic versioning](https://semver.org/).
   Postgres and the console are never opened, and an SSH port sshd uses cannot
   be closed. With UFW, the commands add or remove only Basalith's own rule.
 - **UDP ports** in `BASALITH_FIREWALL_EXTRA_PORTS` (`443,8080,51820/udp`).
+- **Bans on the cache port.** With the `cache` and `protection` modules on,
+  fail2ban bans an IP address after 5 failed logins on the cache in 10 minutes,
+  for an hour, longer each time, from the cache port only. A wrong password on
+  an existing access, or on one deleted less than 30 days ago, never counts:
+  an app left with an old URL is reported by the alert, not cut. An app that
+  uses the password without the user name logs in as `default` and gets banned
+  (ioredis 4 does so unless the URL ends with `?allowUsernameInURI=true`).
 
 ### Changed
 
@@ -69,6 +76,9 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- **fail2ban follows a port change.** After `BASALITH_POOLER_PORT` changed,
+  an address already banned, and every later ban, stayed on the old port until
+  fail2ban restarted. The jail is now restarted, its bans kept.
 - **psql and pg_dump commands with a domain.** The console's psql command
   (Connect, Direct view) and the pg_dump URL and command of restricted accounts
   now end with `&sslrootcert=system`: without it, libpq looks for

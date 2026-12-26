@@ -1071,7 +1071,8 @@ func stepPooler(ctx context.Context, r *run) (string, error) {
 	return fmt.Sprintf("TLS on port %d, mode %s + migrations access", r.in.PoolerPort, pool.Mode), nil
 }
 
-// Step 6: fail2ban on the pooler port. Without the protection module, the
+// Step 6: fail2ban on the pooler port, and on the cache port with the cache
+// module. Without the protection module, the
 // Basalith filter and jail are removed; the fail2ban package stays.
 func stepGuard(ctx context.Context, r *run) (string, error) {
 	if !r.settings.Modules.On(modules.Protection) {
@@ -1083,7 +1084,11 @@ func stepGuard(ctx context.Context, r *run) (string, error) {
 		}
 		return "disabled", nil
 	}
-	installed, err := guard.Ensure(ctx, r.i.Runner, r.i.Files, r.in.PoolerPort)
+	ports := guard.Ports{Pooler: r.in.PoolerPort}
+	if r.settings.Modules.On(modules.Cache) {
+		ports.Cache = r.settings.CachePort
+	}
+	installed, err := guard.Ensure(ctx, r.i.Runner, r.i.Files, ports)
 	// Recorded even when the step fails: the packages are there all the same.
 	if rerr := r.recordPackages(installed, err != nil); rerr != nil && err == nil {
 		return "", rerr
@@ -1093,7 +1098,10 @@ func stepGuard(ctx context.Context, r *run) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("fail2ban watches port %d", r.in.PoolerPort), nil
+	if ports.Cache != 0 {
+		return fmt.Sprintf("fail2ban watches ports %d and %d", ports.Pooler, ports.Cache), nil
+	}
+	return fmt.Sprintf("fail2ban watches port %d", ports.Pooler), nil
 }
 
 // recordPackages adds to the state the packages guard.Ensure installed. The

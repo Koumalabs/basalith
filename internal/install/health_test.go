@@ -962,6 +962,29 @@ func TestHealth_Fail2ban(t *testing.T) {
 	assert.Contains(t, r.Fix, "fail2ban")
 }
 
+// With the cache, both jails must answer; the fix names the one that does not.
+func TestHealth_Fail2banCacheJail(t *testing.T) {
+	fx := newHealthFix(t)
+	fx.d.Config.CachePort = 6380
+	on := modules.Defaults()
+	on[modules.Cache] = true
+	fx.fake.On("fail2ban-client status basalith-valkey", out(""), nil)
+	r := fx.d.checkFail2ban(context.Background(), on)
+	assert.Equal(t, hostcheck.OK, r.Status)
+	assert.Equal(t, "the basalith-pgbouncer jail watches port 6432, the basalith-valkey jail port 6380", r.Detail)
+
+	fx.fake.On("fail2ban-client status basalith-valkey", system.Result{}, exitErr(255, "Sorry but the jail 'basalith-valkey' does not exist"))
+	r = fx.d.checkFail2ban(context.Background(), on)
+	assert.Equal(t, hostcheck.Failed, r.Status)
+	assert.Equal(t, "the basalith-valkey jail is not responding", r.Detail)
+	assert.Contains(t, r.Fix, "sudo fail2ban-client status basalith-valkey;")
+
+	// Without the cache module its jail is not asked for.
+	r = fx.d.checkFail2ban(context.Background(), modules.Defaults())
+	assert.Equal(t, hostcheck.OK, r.Status)
+	assert.Equal(t, "the basalith-pgbouncer jail watches port 6432", r.Detail)
+}
+
 func TestHealth_NoSecretInResults(t *testing.T) {
 	fx := newHealthFix(t)
 	fx.d.Config.PostgresPassword = "pg-secret-123"

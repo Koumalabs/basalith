@@ -26,6 +26,28 @@ type fakeGuard struct {
 	shutdown error
 	calls    []string
 	closed   int
+
+	// RefusedLogins: one reply per call, then none.
+	accesses []string
+	logins   []loginReply
+	reads    int
+}
+
+type loginReply struct {
+	refused []cache.RefusedLogin
+	err     error
+}
+
+func (g *fakeGuard) RefusedLogins(context.Context) ([]string, []cache.RefusedLogin, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reads++
+	if len(g.logins) == 0 {
+		return g.accesses, nil, nil
+	}
+	r := g.logins[0]
+	g.logins = g.logins[1:]
+	return g.accesses, r.refused, r.err
 }
 
 func (g *fakeGuard) Ping(context.Context) error {
@@ -72,17 +94,18 @@ type wdEnv struct {
 	dials   int
 	dialErr error
 	log     *strings.Builder
+	lines   *strings.Builder // what fail2ban reads
 }
 
 func newWdEnv(g *fakeGuard) *wdEnv {
-	e := &wdEnv{g: g, log: &strings.Builder{}}
+	e := &wdEnv{g: g, log: &strings.Builder{}, lines: &strings.Builder{}}
 	e.w = NewCacheWatchdog(func(context.Context) (CacheGuard, error) {
 		e.dials++
 		if e.dialErr != nil {
 			return nil, e.dialErr
 		}
 		return e.g, nil
-	}, slog.New(slog.NewTextHandler(e.log, &slog.HandlerOptions{ReplaceAttr: dropTime})))
+	}, e.lines, slog.New(slog.NewTextHandler(e.log, &slog.HandlerOptions{ReplaceAttr: dropTime})))
 	return e
 }
 
