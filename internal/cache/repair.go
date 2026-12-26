@@ -41,6 +41,25 @@ func (a *Admin) KeepPassword(ctx context.Context, password string) error {
 	return a.killClients(ctx, AdminUser)
 }
 
+// OnlyPassword is KeepPassword when basalith-admin accepts anything else than
+// this password; otherwise it does nothing and closes nobody.
+func (a *Admin) OnlyPassword(ctx context.Context, password string) error {
+	m, err := a.do(ctx, "ACL", "GETUSER", AdminUser).AsMap()
+	if err != nil {
+		return fmt.Errorf("read the Valkey user %s: %w", AdminUser, err)
+	}
+	// With "nopass", the list is empty.
+	list := m["passwords"]
+	hashes, err := list.AsStrSlice()
+	if err != nil {
+		return fmt.Errorf("read the passwords of the Valkey user %s: %w", AdminUser, err)
+	}
+	if len(hashes) == 1 && hashes[0] == HashPassword(password) {
+		return nil
+	}
+	return a.KeepPassword(ctx, password)
+}
+
 // RepairBootstrap does the same as Repair on a Valkey where nobody has set
 // basalith-admin up: an ACL file that was lost or emptied leaves the default
 // user on, without a password, and that is the only way in. It connects as

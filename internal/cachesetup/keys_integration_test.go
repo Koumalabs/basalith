@@ -78,10 +78,11 @@ func (v *realValkey) must(args ...string) string {
 	return s
 }
 
-func (v *realValkey) CheckSafe(context.Context) error      { return nil }
-func (v *realValkey) Repair(context.Context, string) error { return nil }
-func (v *realValkey) UpdateRules(context.Context) error    { return nil }
-func (v *realValkey) Close()                               {}
+func (v *realValkey) CheckSafe(context.Context) error            { return nil }
+func (v *realValkey) Repair(context.Context, string) error       { return nil }
+func (v *realValkey) OnlyPassword(context.Context, string) error { return nil }
+func (v *realValkey) UpdateRules(context.Context) error          { return nil }
+func (v *realValkey) Close()                                     {}
 func (v *realValkey) Setting(_ context.Context, key string) (string, error) {
 	s, err := v.cli("CONFIG", "GET", key)
 	_, val, _ := strings.Cut(s, "\n")

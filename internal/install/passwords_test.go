@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/modules"
 	"github.com/basalith/basalith/internal/poolersetup"
@@ -72,6 +73,15 @@ func (fx *fixture) serve() *pwServer {
 		s.writeUserlist(admin)
 		s.pooler = admin
 		return pooler(ctx, r, f, c, auth, admin, uid, gid)
+	}
+	setup := fx.inst.hooks.cache
+	fx.inst.hooks.cache = func(ctx context.Context, r system.Runner, f system.Files, c cachesetup.Config, admin string) (cachesetup.Result, error) {
+		// As Ensure: Valkey keeps the password it is given, and no other.
+		if !s.valkey[admin] {
+			return cachesetup.Result{}, errors.New("Valkey refuses the password of basalith.conf")
+		}
+		s.valkey = map[string]bool{admin: true}
+		return setup(ctx, r, f, c, admin)
 	}
 	fx.inst.hooks.cacheAdmin = func(_ context.Context, pw string) (cacheAdmin, error) {
 		if s.valkeyErr != nil {
@@ -465,6 +475,38 @@ func TestRotatePasswords_RepairedByEveryCommand(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Same with the cache: Valkey accepts both passwords when the command is killed,
+// and the old one opens from the Internet.
+func TestRotatePasswords_CacheRepairedByEveryCommand(t *testing.T) {
+	for name, run := range map[string]func(fx *fixture) error{
+		"passwords rotate": func(fx *fixture) error {
+			return fx.inst.RotatePasswords(context.Background(), PasswordOptions{})
+		},
+		"install": func(fx *fixture) error {
+			_, err := fx.inst.Run(context.Background(), fx.inputs())
+			return err
+		},
+		"upgrade": func(fx *fixture) error {
+			_, err := fx.inst.Reconcile(context.Background())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture(t)
+			s := fx.cacheServer()
+			conf := fx.conf()
+			conf[keyValkeyPw] = strings.Repeat("V", 32)
+			s.valkey[conf[keyValkeyPw]] = true
+			fx.writeConf(conf)
+			st := fx.state()
+			st.SettingsDigest = ""
+			require.NoError(t, st.Save())
+			require.NoError(t, run(fx))
+			assert.Equal(t, map[string]bool{fx.conf()[keyValkeyPw]: true}, s.valkey)
+		})
 	}
 }
 

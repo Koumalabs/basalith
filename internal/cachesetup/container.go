@@ -30,6 +30,8 @@ var (
 type Admin interface {
 	CheckSafe(ctx context.Context) error
 	Repair(ctx context.Context, adminPassword string) error
+	// OnlyPassword takes any other password away from basalith-admin.
+	OnlyPassword(ctx context.Context, adminPassword string) error
 	// UpdateRules brings the accesses of a former version to today's rule.
 	UpdateRules(ctx context.Context) error
 	// Setting is CONFIG GET of one setting.
@@ -256,6 +258,17 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	defer a.Close()
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
 		return res, err
+	}
+	// A change of password that was killed leaves the old one accepted, from the
+	// Internet too.
+	if err := a.OnlyPassword(ctx, adminPassword); err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		return res, &StartError{
+			Cause: "Valkey is running but a former password of its administrator may still work: " + system.Redact(err.Error(), []string{adminPassword}) + ".",
+			Fix:   "Check the disk space (df -h " + ACLDir + ") and \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
+		}
 	}
 	if err := a.UpdateRules(ctx); err != nil {
 		if ctx.Err() != nil {

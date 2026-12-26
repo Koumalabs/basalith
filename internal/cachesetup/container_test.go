@@ -58,6 +58,9 @@ type fakeAdmin struct {
 	// rules counts UpdateRules; rulesErr is its answer.
 	rules    int
 	rulesErr error
+	// only are the passwords given to OnlyPassword; onlyErr is its answer.
+	only    []string
+	onlyErr error
 	// note records what was asked, among the commands (newEnv).
 	note func(string)
 }
@@ -103,6 +106,10 @@ func (a *fakeAdmin) CheckSafe(context.Context) error {
 	return err
 }
 func (a *fakeAdmin) Repair(context.Context, string) error { a.repairs++; return nil }
+func (a *fakeAdmin) OnlyPassword(_ context.Context, pw string) error {
+	a.only = append(a.only, pw)
+	return a.onlyErr
+}
 func (a *fakeAdmin) UpdateRules(context.Context) error {
 	a.rules++
 	return a.rulesErr
@@ -505,4 +512,25 @@ func TestRemove(t *testing.T) {
 
 	f = systemtest.New(t).On("docker rm", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "permission denied"})
 	assert.Error(t, cachesetup.Remove(context.Background(), f))
+}
+
+// The password of basalith.conf becomes the only one of basalith-admin: after a
+// change of password that was killed, the old one still opened from the Internet.
+func TestEnsure_OnlyThePasswordOfTheConf(t *testing.T) {
+	t.Run("asked", func(t *testing.T) {
+		e := newKeysEnv(t, cachesetup.Image)
+		_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+		require.NoError(t, err)
+		assert.Equal(t, []string{adminPw}, e.admin.only)
+	})
+	t.Run("refused", func(t *testing.T) {
+		e := newKeysEnv(t, cachesetup.Image)
+		e.admin.onlyErr = errors.New("save the Valkey ACL file: ERR no space near " + adminPw)
+		_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+		var se *cachesetup.StartError
+		require.ErrorAs(t, err, &se, "the run must not end as if all were applied")
+		assert.Contains(t, se.Cause, "a former password")
+		assert.NotContains(t, se.Cause, adminPw)
+		assert.NotEmpty(t, se.Fix)
+	})
 }
