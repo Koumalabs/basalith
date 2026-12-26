@@ -30,6 +30,8 @@ var (
 type Admin interface {
 	CheckSafe(ctx context.Context) error
 	Repair(ctx context.Context, adminPassword string) error
+	// UpdateRules brings the accesses of a former version to today's rule.
+	UpdateRules(ctx context.Context) error
 	// Setting is CONFIG GET of one setting.
 	Setting(ctx context.Context, key string) (string, error)
 	// SetConfig is CONFIG SET of one setting.
@@ -83,7 +85,8 @@ type Result struct {
 // Ensure writes valkey.conf, writes the ACL file only if it is missing, pulls
 // the image, creates or starts the container, then waits for the socket and
 // checks what keeps databases apart (cache.CheckSafe), repairing the default
-// user and basalith-admin if the ACL file lost them. It is idempotent.
+// user and basalith-admin if the ACL file lost them, and brings the accesses
+// of a former version to the rule of today. It is idempotent.
 //
 // A container on another image is recreated; one that runs with another port
 // is restarted. Both keep the keys (saveKeys), or say why they could not. The
@@ -250,6 +253,15 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	defer a.Close()
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
 		return res, err
+	}
+	if err := a.UpdateRules(ctx); err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		return res, &StartError{
+			Cause: "Valkey is running but the rules of its accesses could not be updated: " + err.Error() + ".",
+			Fix:   "Check the disk space (df -h " + ACLDir + ") and \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
+		}
 	}
 	if image != Image {
 		// Basalith's former images, keeping the replaced one for a rollback.

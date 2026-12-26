@@ -291,6 +291,8 @@ func TestAccess_Denied(t *testing.T) {
 		{"SCRIPT", "FLUSH"},
 		{"SCRIPT", "KILL"},
 		{"SCRIPT", "SHOW", "0123456789012345678901234567890123456789"},
+		{"SCRIPT", "DEBUG", "YES"},
+		{"SCRIPT", "DEBUG", "SYNC"},
 		{"FUNCTION", "LIST"},
 		{"FUNCTION", "FLUSH"},
 		{"SUBSCRIBE", "x"},

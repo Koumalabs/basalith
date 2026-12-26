@@ -25,6 +25,11 @@ const AdminUser = "basalith-admin"
 //
 // -script|show is added too: the script cache is shared, and SCRIPT SHOW
 // would return the body of another access's script.
+//
+// -script|debug, absent up to 0.3.0: SCRIPT DEBUG SYNC holds the whole server while a
+// script is stepped through, and YES forks it for each session. It comes last:
+// UpdateRules adds it to the end of the former rule, and both must read the
+// same.
 func AccessRule(name, passwordSHA256Hex string) []string {
 	return []string{
 		"reset", "on", "#" + passwordSHA256Hex,
@@ -36,8 +41,12 @@ func AccessRule(name, passwordSHA256Hex string) []string {
 		"-keys", "-scan", "-randomkey", "-dbsize", "-select", "-swapdb", "-move", "-flushdb", "-flushall",
 		"-script|flush", "-script|kill", "-function", "-wait", "-waitaof", "-object", "-migrate",
 		"-client|tracking", "-script|show",
+		noScriptDebug,
 	}
 }
+
+// noScriptDebug is what the rule of an access lacked up to 0.3.0.
+const noScriptDebug = "-script|debug"
 
 // HashPassword returns the lowercase SHA-256 hex of a password, the form
 // Valkey stores (#<hex>).

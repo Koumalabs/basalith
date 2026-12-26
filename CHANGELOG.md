@@ -5,6 +5,20 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **A cache access can no longer start the script debugger.** `SCRIPT DEBUG` is
+  refused to every access: it can hold the whole cache while a script is stepped
+  through, and Valkey 9.2.1 had two memory errors in it. The accesses that
+  already exist get the new rule during the update; their passwords and their
+  connections do not change, and Lua scripts keep working.
+
+### Good to know
+
+- After going back to 0.3.0 or earlier, the console shows the accesses with
+  "Custom rules": the apps keep working, but their password cannot be changed
+  until you update again.
+
 ## [0.3.0] - 2026-12-26
 
 ### Security

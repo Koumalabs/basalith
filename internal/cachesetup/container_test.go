@@ -54,6 +54,9 @@ type fakeAdmin struct {
 	// refuse: the CONFIG SET of this setting is refused.
 	refuse  string
 	sizeErr error
+	// rules counts UpdateRules; rulesErr is its answer.
+	rules    int
+	rulesErr error
 	// note records what was asked, among the commands (newEnv).
 	note func(string)
 }
@@ -99,7 +102,11 @@ func (a *fakeAdmin) CheckSafe(context.Context) error {
 	return err
 }
 func (a *fakeAdmin) Repair(context.Context, string) error { a.repairs++; return nil }
-func (a *fakeAdmin) Close()                               { a.closed = true }
+func (a *fakeAdmin) UpdateRules(context.Context) error {
+	a.rules++
+	return a.rulesErr
+}
+func (a *fakeAdmin) Close() { a.closed = true }
 
 type env struct {
 	t         *testing.T
@@ -408,6 +415,32 @@ func TestEnsure_StillUnsafeAfterRepair(t *testing.T) {
 	var se *pgsetup.StartError
 	require.ErrorAs(t, err, &se)
 	assert.Equal(t, 1, e.admin.repairs)
+}
+
+// The accesses a former version created get the rule of today, on a Valkey
+// that did not have to restart too.
+func TestEnsure_UpdatesTheRulesOfTheAccesses(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.Equal(t, 1, e.admin.rules)
+	existing(e, "running", cachesetup.Image)
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 2, e.admin.rules)
+}
+
+func TestEnsure_RulesThatCannotBeUpdated(t *testing.T) {
+	e := newEnv(t)
+	e.admin.rulesErr = errors.New("save the Valkey ACL file: ERR no space")
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "accesses")
+	assert.Contains(t, se.Cause, "no space")
+	assert.NotEmpty(t, se.Fix)
+	assert.True(t, e.admin.closed)
 }
 
 func TestEnsure_RefusesRoot(t *testing.T) {

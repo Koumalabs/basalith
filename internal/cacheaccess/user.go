@@ -12,7 +12,7 @@ type User struct {
 	// Standard: the name has the format of an access (ValidateName) and the
 	// rule is the one Basalith gives an access (no flag but on/off and
 	// sanitize-payload, its own <name>:* keys, no channel, the commands of
-	// cache.AccessRule). Otherwise the user has
+	// cache.AccessRule, of today or of a former version). Otherwise the user has
 	// custom rules: Basalith only deletes it.
 	Standard bool
 }
