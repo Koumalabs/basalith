@@ -103,3 +103,22 @@ func TestUpdateRules(t *testing.T) {
 	_, err = v.client(t, "shop", "shop-pw")
 	require.NoError(t, err, "same password")
 }
+
+// A run whose ACL SAVE failed left the rule of today in memory only: the next
+// one saves it, though it finds nothing to change.
+func TestUpdateRules_SavesWhatAFailedRunLeft(t *testing.T) {
+	v := startValkey(t)
+	ctx := context.Background()
+	a := v.admin(t)
+	require.NoError(t, do(ctx, a.Client(), formerRule("shop", "shop-pw")...).Error())
+	require.NoError(t, do(ctx, a.Client(), "ACL", "SAVE").Error())
+	require.NoError(t, do(ctx, a.Client(), "ACL", "SETUSER", "shop", "-script|debug").Error())
+
+	require.NoError(t, a.UpdateRules(ctx))
+
+	v.restart(t)
+	a = v.admin(t)
+	s, err := do(ctx, a.Client(), "ACL", "DRYRUN", "shop", "SCRIPT", "DEBUG", "YES").ToString()
+	require.NoError(t, err)
+	assert.NotEqual(t, "OK", s)
+}

@@ -289,12 +289,14 @@ var formerCommands = strings.TrimSuffix(standardCommands, " "+noScriptDebug)
 // UpdateRules brings the accesses a former version created to the rule of
 // AccessRule, and saves the ACL file. Their password, their state (on or off)
 // and their connections are kept. A user with custom rules is left alone.
+//
+// It saves in every case: after a run whose ACL SAVE failed, the rules are
+// those of today in memory and nowhere else.
 func (a *Admin) UpdateRules(ctx context.Context) error {
 	users, err := a.readUsers(ctx)
 	if err != nil {
 		return err
 	}
-	changed := false
 	for _, u := range users {
 		if !u.former {
 			continue
@@ -302,10 +304,6 @@ func (a *Admin) UpdateRules(ctx context.Context) error {
 		if err := a.do(ctx, "ACL", "SETUSER", u.Name, noScriptDebug).Error(); err != nil {
 			return fmt.Errorf("update the rule of the cache user %s: %w", u.Name, err)
 		}
-		changed = true
-	}
-	if !changed {
-		return nil
 	}
 	return a.save(ctx)
 }
