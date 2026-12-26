@@ -312,7 +312,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, auth
 		}
 		res.Restarted = true
 	case status == "running":
-		if err := reloadConf(ctx, c.Port, oldAdmin, adminPassword); err != nil {
+		if err := reloadConf(ctx, r, c.Port, oldAdmin, adminPassword); err != nil {
 			return res, err
 		}
 		if err := resumeConf(ctx, c.Port, adminPassword); err != nil {
@@ -322,7 +322,7 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, auth
 		if _, err := docker(ctx, r, "unpause", Container); err != nil {
 			return res, diagnose(ctx, r, c.Port, err)
 		}
-		if err := reloadConf(ctx, c.Port, oldAdmin, adminPassword); err != nil {
+		if err := reloadConf(ctx, r, c.Port, oldAdmin, adminPassword); err != nil {
 			return res, err
 		}
 		if err := resumeConf(ctx, c.Port, adminPassword); err != nil {
@@ -371,25 +371,83 @@ func adminPasswordOf(userlist []byte) string {
 }
 
 // reloadConf sends RELOAD. When the administration password changed,
-// the old one is used first: PgBouncer has not reread auth_file yet. No
-// returned error contains either password.
-func reloadConf(ctx context.Context, port int, oldAdmin, newAdmin string) error {
-	secrets := []string{oldAdmin, newAdmin}
-	if oldAdmin != "" && oldAdmin != newAdmin {
-		if err := reloadFn(ctx, adminDSN(port, oldAdmin)); err == nil {
-			return nil
-		} else if ctx.Err() != nil {
-			return ctx.Err()
-		}
+// the old one is used first: PgBouncer has not reread auth_file yet. No returned
+// error contains either password.
+func reloadConf(ctx context.Context, r system.Runner, port int, oldAdmin, newAdmin string) error {
+	first := oldAdmin
+	if first == "" {
+		first = newAdmin
 	}
-	if err := reloadFn(ctx, adminDSN(port, newAdmin)); err != nil {
+	err := reloadAny(ctx, r, reloadFn, adminDSN(port, newAdmin), adminDSN(port, first), adminDSN(port, newAdmin))
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("PgBouncer did not reread its configuration: %s", system.Redact(err.Error(), secrets))
+		return fmt.Errorf("PgBouncer did not reread its configuration: %s", system.Redact(err.Error(), []string{oldAdmin, newAdmin}))
 	}
 	return nil
 }
+
+// ReloadAs sends RELOAD, through reload, to a PgBouncer that may not know the
+// password of dsn yet: basalith.conf changes before userlist.txt, which only
+// Ensure writes. The password of userlist.txt is tried first.
+func ReloadAs(ctx context.Context, r system.Runner, f system.Files, dsn string, reload func(ctx context.Context, dsn string) error) error {
+	inFile := dsn
+	if list, err := f.Read(UserlistPath); err == nil {
+		if pw := adminPasswordOf(list); pw != "" {
+			inFile = withPassword(dsn, pw)
+		}
+	}
+	return reloadAny(ctx, r, reload, inFile, inFile, dsn)
+}
+
+func withPassword(dsn, password string) string {
+	u, err := url.Parse(dsn)
+	if err != nil || u.User == nil {
+		return dsn
+	}
+	u.User = url.UserPassword(u.User.Username(), password)
+	return u.String()
+}
+
+// reloadAny sends RELOAD with each of dsns in turn. When PgBouncer refuses them
+// all, its password is in no file any more (a command was killed between
+// userlist.txt and its RELOAD): SIGHUP does the same without a password, and
+// inFile, with the password of userlist.txt, then confirms it.
+func reloadAny(ctx context.Context, r system.Runner, reload func(ctx context.Context, dsn string) error, inFile string, dsns ...string) error {
+	var err error
+	for i, dsn := range dsns {
+		if i > 0 && dsn == dsns[i-1] {
+			continue
+		}
+		if err = reload(ctx, dsn); err == nil || ctx.Err() != nil {
+			return err
+		}
+	}
+	if !strings.Contains(err.Error(), "authentication failed") {
+		return err // it does not answer: a signal would change nothing
+	}
+	// From inside the container: "docker kill" would also turn its restart
+	// policy off.
+	if _, herr := docker(ctx, r, "exec", Container, "sh", "-c", "kill -HUP 1"); herr != nil {
+		return err
+	}
+	deadline := time.Now().Add(min(readyTimeout, reloadTimeout))
+	for {
+		err := reload(ctx, inFile)
+		if err == nil || ctx.Err() != nil || !time.Now().Add(readyInterval).Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(readyInterval):
+		}
+	}
+}
+
+// reloadTimeout: how long PgBouncer may take to handle a SIGHUP.
+const reloadTimeout = 5 * time.Second
 
 // resumeConf sends RESUME after the RELOAD: a pass killed between the PAUSE
 // and the RESUME of a Postgres restart (SIGKILL) may have left PgBouncer

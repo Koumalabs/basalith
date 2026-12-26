@@ -115,6 +115,14 @@ The cache is for caching and rate limiting only (no queues, no durable sessions)
 
 Never exposed to the Internet. From the user's computer: `ssh -L 7400:127.0.0.1:7400 <user>@<server>`, then http://localhost:7400. Lost administrator password: `sudo basalith admin reset-password <email>`.
 
+## Internal passwords
+
+```sh
+sudo basalith passwords rotate    # administrators of Postgres, PgBouncer and the cache
+```
+
+For a leaked `basalith.conf` (the cache one works from the Internet). Prints no password; the console restarts; `DATABASE_URL`, `DIRECT_URL` and `REDIS_URL` do not change. Killed halfway: run it again.
+
 ## Uninstall
 
 ```sh

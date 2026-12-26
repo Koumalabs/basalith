@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,4 +56,17 @@ func TestScramMatches(t *testing.T) {
 		require.NoError(t, err, bad)
 		require.False(t, ok, bad)
 	}
+}
+
+// ScramLiteral is what "basalith passwords rotate" sends to Postgres: a quoted
+// verifier of the password, never the password.
+func TestScramLiteral(t *testing.T) {
+	lit, err := ScramLiteral("s3cret-value")
+	require.NoError(t, err)
+	require.NotContains(t, lit, "s3cret-value")
+	require.Regexp(t, `^'SCRAM-SHA-256\$[A-Za-z0-9+/=$:-]+'$`, lit)
+	match, ok, err := scramMatches(strings.Trim(lit, "'"), "s3cret-value")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, match)
 }

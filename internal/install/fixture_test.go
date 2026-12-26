@@ -250,6 +250,7 @@ func newFixture(t *testing.T) *fixture {
 			return !fx.noAdmin, nil
 		},
 		selfBinary: func() ([]byte, error) { return []byte("#!test binary\n"), nil },
+		login:      func(context.Context, string) error { return nil },
 		getenv: func(k string) string {
 			if k == "SUDO_USER" {
 				return "admin"

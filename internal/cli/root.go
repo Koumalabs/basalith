@@ -101,6 +101,11 @@ type Deps struct {
 	// Domain prepares "basalith domain set"; the returned function closes
 	// the log. AddDomain does not take the common lock: the command holds it.
 	Domain func() (DomainService, func(), error)
+	// Passwords prepares "basalith passwords rotate": the installer, and what
+	// upgrade.Apply needs to apply basalith.conf again and check (Out, Health and
+	// Known are the command's). The returned function closes the log.
+	// RotatePasswords does not take the common lock: the command holds it.
+	Passwords func() (PasswordService, upgrade.ApplyDeps, func(), error)
 	// DomainRequests prepares "basalith domain request" (requests from the
 	// console's Domain page); nil: unavailable.
 	DomainRequests func() (DomainRequests, error)
@@ -160,6 +165,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	if deps.In != nil {
 		root.SetIn(deps.In)
 	}
-	root.AddCommand(newVersionCommand(), newProjectCommand(deps), newAdminCommand(deps), newConsoleCommand(deps), newCollectCommand(deps), newFirewallCommand(deps), newBackupCommand(deps), newRestoreCommand(deps), newInstallCommand(deps), newStatusCommand(deps), newDoctorCommand(deps), newCertCommand(deps), newUpgradeCommand(deps), newUninstallCommand(deps), newLogsCommand(deps), newModuleCommand(deps), newAlertsCommand(deps), newInventoryCommand(deps), newUpdatesCommand(deps), newPoolCommand(deps), newDomainCommand(deps), newCacheCommand(deps))
+	root.AddCommand(newVersionCommand(), newProjectCommand(deps), newAdminCommand(deps), newConsoleCommand(deps), newCollectCommand(deps), newFirewallCommand(deps), newBackupCommand(deps), newRestoreCommand(deps), newInstallCommand(deps), newStatusCommand(deps), newDoctorCommand(deps), newCertCommand(deps), newUpgradeCommand(deps), newUninstallCommand(deps), newLogsCommand(deps), newModuleCommand(deps), newAlertsCommand(deps), newInventoryCommand(deps), newUpdatesCommand(deps), newPoolCommand(deps), newDomainCommand(deps), newCacheCommand(deps), newPasswordsCommand(deps))
 	return root
 }

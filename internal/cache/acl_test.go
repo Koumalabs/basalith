@@ -18,7 +18,7 @@ func TestAccessRule(t *testing.T) {
 		"-keys", "-scan", "-randomkey", "-dbsize", "-select", "-swapdb", "-move",
 		"-flushdb", "-flushall", "-script|flush", "-script|kill", "-function",
 		"-wait", "-waitaof", "-object", "-migrate",
-		"-@dangerous", "-@admin", "-@pubsub", "-client|tracking", "-script|show",
+		"-@dangerous", "-@admin", "-@pubsub", "-client|tracking", "-script|show", "-script|debug",
 	} {
 		assert.Contains(t, rule, want)
 	}
@@ -35,6 +35,7 @@ func TestAccessRule(t *testing.T) {
 	assert.Less(t, idx("+@scripting"), idx("-@dangerous"))
 	assert.Less(t, idx("+@keyspace"), idx("-keys"))
 	assert.Less(t, idx("+@connection"), idx("-client|tracking"))
+	assert.Less(t, idx("+@scripting"), idx("-script|debug"))
 	assert.NotContains(t, rule, "~*")
 	assert.NotContains(t, rule, "&*")
 }

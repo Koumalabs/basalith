@@ -204,6 +204,25 @@ func AddAttempt(f FS, a Attempt) error {
 	return WriteAttempts(f, append(as, a))
 }
 
+// InterruptedReason is the reason of the attempt written before an update
+// starts. It stays in the history when nobody could replace it: the server lost
+// power, or the command was killed.
+const InterruptedReason = "interrupted during the update (log /var/log/basalith/upgrade.log)"
+
+// ReplaceAttempt puts a in place of started, written by AddAttempt before the
+// update; if it is no longer the last one of the history, a is added.
+func ReplaceAttempt(f FS, started, a Attempt) error {
+	as, err := ReadAttempts(f)
+	if err != nil {
+		return err
+	}
+	if n := len(as); n > 0 && as[n-1].At.Equal(started.At) && as[n-1].Version == started.Version &&
+		as[n-1].Source == started.Source && as[n-1].Reason == started.Reason {
+		as = as[:n-1]
+	}
+	return WriteAttempts(f, append(as, a))
+}
+
 // cleanAttempt reviews an entry (see ReadAttempts).
 func cleanAttempt(a Attempt) (Attempt, bool) {
 	if a.Version != "" && !release.Published(a.Version) {

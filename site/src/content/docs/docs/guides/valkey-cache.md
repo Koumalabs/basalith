@@ -148,7 +148,7 @@ If the self-signed certificate changes, update `REDIS_CA`. When you [add a domai
 - **Rate limiting is best effort when the cache is full.** A counter that was evicted starts again from zero, so a few extra requests can pass. Active counters are the last to go. The **Cache** page shows the evicted keys, and an alert tells you when the memory stays full.
 - **The cache can be emptied at any time**: when the server restarts, or when Valkey stops by itself. An update keeps the keys, most of the time (see [below](#when-the-cache-keeps-its-keys)). The users and their passwords always survive. The cache is not backed up.
 - **No client-side caching**: `CLIENT TRACKING` is refused, because it would leak the names of other accesses' keys. Leave the option off (it is off by default in ioredis and node-redis).
-- **Refused commands**: `INFO`, `KEYS`, `SCAN`, `FLUSHDB`, `FLUSHALL`, `SELECT`, `DBSIZE`, pub/sub, and the other commands that list or touch the whole keyspace. There is one logical database only.
+- **Refused commands**: `INFO`, `KEYS`, `SCAN`, `FLUSHDB`, `FLUSHALL`, `SELECT`, `DBSIZE`, pub/sub, `SCRIPT DEBUG`, and the other commands that list or touch the whole keyspace. There is one logical database only.
 - **A Lua script that runs for more than 1 second** blocks every access, because Valkey runs one command at a time. Basalith stops it within about 2 seconds after that first second. If it had already written, it cannot be stopped without a restart: Valkey restarts, the cache starts empty, and an alert is sent.
 
 ## When the cache keeps its keys

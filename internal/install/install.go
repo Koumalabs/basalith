@@ -27,6 +27,7 @@ import (
 
 	"github.com/basalith/basalith/internal/acme"
 	"github.com/basalith/basalith/internal/auth"
+	"github.com/basalith/basalith/internal/cache"
 	"github.com/basalith/basalith/internal/cachesetup"
 	"github.com/basalith/basalith/internal/config"
 	"github.com/basalith/basalith/internal/engine"
@@ -226,6 +227,10 @@ type hooks struct {
 	cache       func(ctx context.Context, r system.Runner, f system.Files, c cachesetup.Config, adminPassword string) (cachesetup.Result, error)
 	removeCache func(ctx context.Context, r system.Runner) error
 	reloadCache func(ctx context.Context, socket, adminPassword, certFile, keyFile string) error
+	// login opens then closes a connection.
+	login func(ctx context.Context, dsn string) error
+	// cacheAdmin connects to Valkey as basalith-admin, on its socket.
+	cacheAdmin func(ctx context.Context, password string) (cacheAdmin, error)
 }
 
 // withDefaults returns a copy where each missing call is the real one. The Installer
@@ -284,6 +289,14 @@ func (h hooks) withDefaults() hooks {
 	}
 	if h.reloadCache == nil {
 		h.reloadCache = cachesetup.Reload
+	}
+	if h.login == nil {
+		h.login = login
+	}
+	if h.cacheAdmin == nil {
+		h.cacheAdmin = func(ctx context.Context, password string) (cacheAdmin, error) {
+			return cache.Dial(ctx, cachesetup.Socket, password)
+		}
 	}
 	return h
 }

@@ -606,9 +606,7 @@ func (u *upgrader) checkHealth(ctx context.Context, o Options) error {
 	if !o.AllowUnhealthy {
 		return fmt.Errorf("%s: first fix %s (details: sudo basalith doctor), then run sudo basalith upgrade again.\nIf the fix for this problem is precisely in the new version, run again with --allow-unhealthy.", upperFirst(u.nothingElse()), blocking(pre))
 	}
-	for _, r := range pre {
-		u.known = append(u.known, failureKeys(r, true)...)
-	}
+	u.known = append(u.known, KnownFailures(rs)...)
 	u.say("Warning: checks already failing: %s.\nThe update continues (--allow-unhealthy): these items no longer count; any other item failing after the update will make it roll back.\n", blocking(pre))
 	return nil
 }
@@ -764,6 +762,16 @@ func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur
 		u.d.OnReport(rep)
 	}
 	u.say("\nBasalith %s → %s: up to date\n", from, cand.version)
+	for _, l := range rep.Restarts() {
+		u.say("%s\n", l)
+	}
+	return nil
+}
+
+// Restarts says, one line each, what was restarted and what it cost.
+func (rep Report) Restarts() []string {
+	var lines []string
+	say := func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
 	held := ""
 	// A recreated pooler cut its clients anyway: no "no connection was refused".
 	if rep.PostgresPaused && !rep.PoolerRecreated {
@@ -771,24 +779,24 @@ func (u *upgrader) replace(ctx context.Context, from string, cand candidate, cur
 	}
 	switch {
 	case rep.PostgresRecreated && held != "":
-		u.say("Postgres was recreated on its new image (data kept): %s\n", held)
+		say("Postgres was recreated on its new image (data kept): %s", held)
 	case rep.PostgresRecreated:
-		u.say("Postgres was recreated on its new image (data kept): a few seconds of downtime.\n")
+		say("Postgres was recreated on its new image (data kept): a few seconds of downtime.")
 	case rep.PostgresRestarted && held != "":
-		u.say("Postgres was restarted: %s\n", held)
+		say("Postgres was restarted: %s", held)
 	case rep.PostgresRestarted:
-		u.say("Postgres was restarted: a few seconds of downtime.\n")
+		say("Postgres was restarted: a few seconds of downtime.")
 	}
 	if rep.PoolerRecreated {
-		u.say("the pooler was restarted: a few seconds of refused connections\n")
+		say("the pooler was restarted: a few seconds of refused connections")
 	}
 	switch rep.CacheKeys {
 	case cachesetup.KeysKept:
-		u.say("The cache was restarted: its keys were kept, %s of downtime.\n", waited(rep.CacheDowntime))
+		say("The cache was restarted: its keys were kept, %s of downtime.", waited(rep.CacheDowntime))
 	case cachesetup.KeysEmptied:
-		u.say("The cache was restarted and emptied: %s.\n", rep.CacheWhy)
+		say("The cache was restarted and emptied: %s.", rep.CacheWhy)
 	}
-	return nil
+	return lines
 }
 
 // waited writes how long the requests were held, to the second.
@@ -1009,7 +1017,7 @@ func orLatest(v string) string {
 	return v
 }
 
-// ApplyDeps groups what Apply needs.
+// ApplyDeps groups what Apply needs. "basalith passwords rotate" uses Apply too.
 type ApplyDeps struct {
 	Out io.Writer
 	// Reconcile reapplies the 8 steps (Installer.Reconcile).
@@ -1094,7 +1102,7 @@ func Apply(ctx context.Context, d ApplyDeps) error {
 	}
 	fmt.Fprintln(d.Out, "Installation verified.")
 	if still := stillKnown(rs, d.Known); still != "" {
-		fmt.Fprintf(d.Out, "Still failing, as before the update: %s\n", still)
+		fmt.Fprintf(d.Out, "Still failing, as before: %s\n", still)
 	}
 	for _, line := range newCheckRemarks(rs) {
 		fmt.Fprintln(d.Out, line)
@@ -1182,6 +1190,15 @@ func installedFailures(rs []hostcheck.Result) []hostcheck.Result {
 		out = append(out, r)
 	}
 	return out
+}
+
+// KnownFailures names what already fails in rs, for ApplyDeps.Known.
+func KnownFailures(rs []hostcheck.Result) []string {
+	var known []string
+	for _, r := range installedFailures(rs) {
+		known = append(known, failureKeys(r, true)...)
+	}
+	return known
 }
 
 // isUnit says whether the item is a systemd unit: its name is the same whatever

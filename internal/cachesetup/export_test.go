@@ -12,7 +12,6 @@ func SetTiming(timeout, interval time.Duration) (restore func()) {
 }
 
 const (
-	KeysDir  = keysDir
 	KeysPart = keysPart
 )
 

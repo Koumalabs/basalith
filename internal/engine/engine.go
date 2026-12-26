@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -172,6 +173,11 @@ func withConnectTimeout(c *pgconn.Config) {
 // lockKey serializes project creations and deletions, including across
 // several Basalith processes.
 const lockKey int64 = 7022857781
+
+// TryLockSQL answers false while a database is being created, deleted, restored
+// in place or changed. The lock it takes ends with the session. To be run in the
+// postgres database: advisory locks belong to a database.
+var TryLockSQL = "SELECT pg_try_advisory_lock(" + strconv.FormatInt(lockKey, 10) + ")"
 
 // lock takes the advisory lock on a dedicated connection and returns that
 // connection and the function that releases the lock; the latter must be called

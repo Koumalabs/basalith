@@ -433,7 +433,7 @@ func (a *applier) basalith(ctx context.Context, b BasalithCheck) (ok bool, err e
 	// Written as consumed before starting: a cut in the middle
 	// (process killed, server turned off) does not make it retry on its own.
 	a.record(Attempt{Version: v, Result: ResultFailed, Consumed: true,
-		Reason: "interrupted during the update (log /var/log/basalith/upgrade.log)"})
+		Reason: InterruptedReason})
 	if err := a.write(); err != nil {
 		return false, err
 	}

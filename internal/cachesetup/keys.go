@@ -14,8 +14,9 @@ import (
 
 // KeysFile is the copy of the keys while Valkey is replaced or restarted: the
 // values of the apps, in clear, for a few seconds. 0600 in ACLDir (0700,
-// basalith-valkey), erased in every case. valkey.conf names it, so Valkey
-// loads it when it starts, if it is there.
+// basalith-valkey), erased in every case: by the command that made it, or at
+// boot (units.SpoolTmpfiles) if the server lost power in between. valkey.conf
+// names it, so Valkey loads it when it starts, if it is there.
 const (
 	keysName = "cache-keys.rdb"
 	KeysFile = ACLDir + "/" + keysName
@@ -24,8 +25,8 @@ const (
 	// otherwise find half a copy, and Valkey would refuse to start. It has a
 	// folder of its own, because a docker exec that is cut short leaves the
 	// copy running in the container: with the folder gone, it writes nowhere.
-	keysDir  = ACLDir + "/cache-keys.tmp"
-	keysPart = keysDir + "/" + keysName
+	KeysDir  = ACLDir + "/cache-keys.tmp"
+	keysPart = KeysDir + "/" + keysName
 )
 
 // What became of the keys of a Valkey that had to restart (Result.Keys).
@@ -111,7 +112,7 @@ func saveKeys(ctx context.Context, r system.Runner, f system.Files, adminPasswor
 		defer cancel()
 		_ = a.ResumeWrites(rctx) // otherwise they resume by themselves (writesPaused)
 	}
-	if err := f.MkdirAll(keysDir, 0o700, User, User); err != nil {
+	if err := f.MkdirAll(KeysDir, 0o700, User, User); err != nil {
 		resume()
 		a.Close()
 		return lostKeys("its keys could not be copied")
@@ -138,6 +139,22 @@ func saveKeys(ctx context.Context, r system.Runner, f system.Files, adminPasswor
 		return lostKeys("its keys could not be copied")
 	}
 	return saved{ok: true, resume: resume, close: a.Close}
+}
+
+// failed is err, the failure of a Valkey that had to restart, and says that the
+// keys are gone if they are: it held some, and it no longer runs.
+func (s saved) failed(ctx context.Context, r system.Runner, err error) error {
+	if !s.ok && s.why == "" || ctx.Err() != nil {
+		return err
+	}
+	if st, ok, ierr := inspect(ctx, r); ierr != nil || ok && st == "running" {
+		return err
+	}
+	var se *StartError
+	if !errors.As(err, &se) {
+		return fmt.Errorf("%w; the cache was emptied: Valkey did not start again", err)
+	}
+	return &StartError{Cause: se.Cause + " The cache was emptied: Valkey did not start again.", Fix: se.Fix}
 }
 
 // waitLoaded waits for a Valkey that starts with KeysFile: false when it
@@ -171,7 +188,7 @@ func waitLoaded(ctx context.Context, r system.Runner, adminPassword string) bool
 // eraseKeys deletes the copy, whole or not. RemoveAll: the folder belongs to
 // Valkey, and nothing it could put there must stop an update.
 func eraseKeys(f system.Files) error {
-	return errors.Join(f.RemoveAll(KeysFile), f.RemoveAll(keysDir))
+	return errors.Join(f.RemoveAll(KeysFile), f.RemoveAll(KeysDir))
 }
 
 // freeBytes is the free space of the disk that holds path.

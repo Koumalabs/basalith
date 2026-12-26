@@ -3,6 +3,7 @@ package cachesetup_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +55,12 @@ type fakeAdmin struct {
 	// refuse: the CONFIG SET of this setting is refused.
 	refuse  string
 	sizeErr error
+	// rules counts UpdateRules; rulesErr is its answer.
+	rules    int
+	rulesErr error
+	// only are the passwords given to OnlyPassword; onlyErr is its answer.
+	only    []string
+	onlyErr error
 	// note records what was asked, among the commands (newEnv).
 	note func(string)
 }
@@ -99,7 +106,15 @@ func (a *fakeAdmin) CheckSafe(context.Context) error {
 	return err
 }
 func (a *fakeAdmin) Repair(context.Context, string) error { a.repairs++; return nil }
-func (a *fakeAdmin) Close()                               { a.closed = true }
+func (a *fakeAdmin) OnlyPassword(_ context.Context, pw string) error {
+	a.only = append(a.only, pw)
+	return a.onlyErr
+}
+func (a *fakeAdmin) UpdateRules(context.Context) error {
+	a.rules++
+	return a.rulesErr
+}
+func (a *fakeAdmin) Close() { a.closed = true }
 
 type env struct {
 	t         *testing.T
@@ -199,6 +214,40 @@ func TestEnsure_KeepsExistingACL(t *testing.T) {
 	_, err := e.ensure()
 	require.NoError(t, err)
 	assert.Equal(t, existing, e.read(cachesetup.ACLFile))
+}
+
+// The missing ACL file cannot be written: the cause is the disk, not Docker.
+func TestEnsure_ACLThatCannotBeWritten(t *testing.T) {
+	for name, c := range map[string]struct{ status, before string }{
+		"first install": {"", "docker inspect"},
+		"stopped":       {"exited", "docker inspect"},
+		"running":       {"running", "docker stop"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newKeysEnv(t, cachesetup.Image)
+			require.NoError(t, os.Remove(filepath.Join(e.root, cachesetup.ACLFile)))
+			if c.status == "" {
+				e.gone()
+			} else {
+				existing(e.env, c.status, cachesetup.Image)
+			}
+			dir := filepath.Join(e.root, cachesetup.ACLDir)
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			e.atStart = func(line string) {
+				if strings.HasPrefix(line, c.before) {
+					require.NoError(t, os.Chmod(dir, 0o500))
+					if c.status == "running" {
+						existing(e.env, "exited", cachesetup.Image)
+					}
+				}
+			}
+			_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.Contains(t, err.Error(), "preparing Valkey: ")
+			assert.False(t, e.ran("docker logs"), "Docker is not the cause")
+			assert.Equal(t, c.status == "running", strings.Contains(err.Error(), "the cache was emptied: Valkey did not start again"), err.Error())
+		})
+	}
 }
 
 func TestEnsure_RefusesACLThatIsNotAFile(t *testing.T) {
@@ -410,6 +459,32 @@ func TestEnsure_StillUnsafeAfterRepair(t *testing.T) {
 	assert.Equal(t, 1, e.admin.repairs)
 }
 
+// The accesses a former version created get the rule of today, on a Valkey
+// that did not have to restart too.
+func TestEnsure_UpdatesTheRulesOfTheAccesses(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.ensure()
+	require.NoError(t, err)
+	assert.Equal(t, 1, e.admin.rules)
+	existing(e, "running", cachesetup.Image)
+	changed, err := e.ensure()
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 2, e.admin.rules)
+}
+
+func TestEnsure_RulesThatCannotBeUpdated(t *testing.T) {
+	e := newEnv(t)
+	e.admin.rulesErr = errors.New("save the Valkey ACL file: ERR no space")
+	_, err := e.ensure()
+	var se *pgsetup.StartError
+	require.ErrorAs(t, err, &se)
+	assert.Contains(t, se.Cause, "accesses")
+	assert.Contains(t, se.Cause, "no space")
+	assert.NotEmpty(t, se.Fix)
+	assert.True(t, e.admin.closed)
+}
+
 func TestEnsure_RefusesRoot(t *testing.T) {
 	e := newEnv(t)
 	t.Cleanup(cachesetup.SetLookup(func(string, string) (int, int, error) { return 0, 991, nil }))
@@ -437,4 +512,25 @@ func TestRemove(t *testing.T) {
 
 	f = systemtest.New(t).On("docker rm", system.Result{}, &system.ExitError{Cmd: "docker", Code: 1, Stderr: "permission denied"})
 	assert.Error(t, cachesetup.Remove(context.Background(), f))
+}
+
+// The password of basalith.conf becomes the only one of basalith-admin: after a
+// change of password that was killed, the old one still opened from the Internet.
+func TestEnsure_OnlyThePasswordOfTheConf(t *testing.T) {
+	t.Run("asked", func(t *testing.T) {
+		e := newKeysEnv(t, cachesetup.Image)
+		_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+		require.NoError(t, err)
+		assert.Equal(t, []string{adminPw}, e.admin.only)
+	})
+	t.Run("refused", func(t *testing.T) {
+		e := newKeysEnv(t, cachesetup.Image)
+		e.admin.onlyErr = errors.New("save the Valkey ACL file: ERR no space near " + adminPw)
+		_, err := cachesetup.Ensure(context.Background(), e, e.files, testConfig(), adminPw)
+		var se *cachesetup.StartError
+		require.ErrorAs(t, err, &se, "the run must not end as if all were applied")
+		assert.Contains(t, se.Cause, "a former password")
+		assert.NotContains(t, se.Cause, adminPw)
+		assert.NotEmpty(t, se.Fix)
+	})
 }

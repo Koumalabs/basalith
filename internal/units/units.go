@@ -873,6 +873,9 @@ MemoryDenyWriteExecute=yes
 // being able to list the folders or delete those of another user (sticky); root
 // reads them. /run/basalith has its
 // own line so that its permissions do not depend on tmpfiles.
+//
+// Its last lines erase, at boot only ("!"), what a power cut left of
+// cachesetup.KeysFile.
 func SpoolTmpfiles() []byte {
 	return []byte(`# Basalith: console request folders (alerts, pool, domain), on tmpfs.
 # The console (basalith group) drops a request there; only root reads it.
@@ -888,6 +891,10 @@ d ` + UpdatesSpoolDir + ` 1730 root ` + userConsole + ` -
 # The cache socket: Valkey (basalith-valkey) creates it, the console (basalith
 # group) connects to it.
 d ` + ValkeySocketDir + ` 0750 ` + userValkey + ` ` + userConsole + ` -
+# A copy of the cache keys, left by a command that lost power: erased at boot,
+# before Docker starts Valkey, which would load it.
+r! ` + cachesetup.KeysFile + `
+R! ` + cachesetup.KeysDir + `
 `)
 }
 

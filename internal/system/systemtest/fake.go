@@ -22,6 +22,7 @@ type Call struct {
 
 type rule struct {
 	prefix string
+	do     func()
 	res    system.Result
 	err    error
 }
@@ -45,7 +46,20 @@ func New(t testing.TB) *Fake { return &Fake{t: t} }
 func (f *Fake) On(prefix string, res system.Result, err error) *Fake {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rules = append(f.rules, rule{prefix, res, err})
+	f.rules = append(f.rules, rule{prefix: prefix, res: res, err: err})
+	return f
+}
+
+// Do runs do at each command the last On(prefix) answers.
+func (f *Fake) Do(prefix string, do func()) *Fake {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.rules) - 1; i >= 0; i-- {
+		if f.rules[i].prefix == prefix {
+			f.rules[i].do = do
+			break
+		}
+	}
 	return f
 }
 
@@ -91,6 +105,9 @@ func (f *Fake) Run(_ context.Context, c system.Cmd) (system.Result, error) {
 		msg := system.Redact(line, c.Secrets)
 		f.t.Errorf("command with no rule in the Fake: %s", msg)
 		return system.Result{}, fmt.Errorf("unexpected command: %s", msg)
+	}
+	if found.do != nil {
+		found.do()
 	}
 	res := found.res
 	if c.Stdout != nil {

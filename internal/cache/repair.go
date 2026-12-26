@@ -17,10 +17,39 @@ func AdminRule(passwordSHA256Hex string) []string {
 }
 
 // Repair brings back what CheckSafe needs and the ACL file should already
-// hold: the default user off and basalith-admin with this password. It then
-// saves the ACL file. It is idempotent and keeps every access.
+// hold: the default user off and basalith-admin with this password only. It
+// closes the other connections of both, then saves the ACL file. It keeps
+// every access.
 func (a *Admin) Repair(ctx context.Context, adminPassword string) error {
-	return repair(ctx, a.do, adminPassword)
+	return repair(ctx, a.c, adminPassword)
+}
+
+// AllowPassword lets basalith-admin log in with this password too; those it
+// already has keep working.
+func (a *Admin) AllowPassword(ctx context.Context, password string) error {
+	if err := a.do(ctx, "ACL", "SETUSER", AdminUser, "#"+HashPassword(password)).Error(); err != nil {
+		return fmt.Errorf("set the Valkey user %s: %w", AdminUser, err)
+	}
+	return a.save(ctx)
+}
+
+// OnlyPassword is Repair when basalith-admin accepts anything else than this
+// password; otherwise it does nothing and closes nobody.
+func (a *Admin) OnlyPassword(ctx context.Context, password string) error {
+	m, err := a.do(ctx, "ACL", "GETUSER", AdminUser).AsMap()
+	if err != nil {
+		return fmt.Errorf("read the Valkey user %s: %w", AdminUser, err)
+	}
+	// With "nopass", the list is empty.
+	list := m["passwords"]
+	hashes, err := list.AsStrSlice()
+	if err != nil {
+		return fmt.Errorf("read the passwords of the Valkey user %s: %w", AdminUser, err)
+	}
+	if len(hashes) == 1 && hashes[0] == HashPassword(password) {
+		return nil
+	}
+	return a.Repair(ctx, password)
 }
 
 // RepairBootstrap does the same as Repair on a Valkey where nobody has set
@@ -54,20 +83,46 @@ func repairBootstrap(ctx context.Context, addr string, fn dialFunc, adminPasswor
 	if err := do(ctx, "PING").Error(); err != nil {
 		return fmt.Errorf("ping Valkey at %s without credentials: %w", addr, err)
 	}
-	return repair(ctx, do, adminPassword)
+	return repair(ctx, c, adminPassword)
 }
 
-// repair creates the admin first: with the default user off and no admin,
-// nobody could log in again.
-func repair(ctx context.Context, do func(context.Context, ...string) valkey.ValkeyResult, adminPassword string) error {
-	args := append([]string{"ACL", "SETUSER", AdminUser}, AdminRule(HashPassword(adminPassword))...)
-	if err := do(ctx, args...).Error(); err != nil {
-		return fmt.Errorf("set the Valkey user %s: %w", AdminUser, err)
+// repair changes the users and closes their connections in one transaction: a
+// run that stops halfway, or an ACL file that cannot be saved, never leaves
+// open what came in with a former password. The admin comes first: with the
+// default user off and no admin, nobody could log in again.
+func repair(ctx context.Context, c valkey.Client, adminPassword string) error {
+	steps := []struct {
+		what string
+		args []string
+	}{
+		{"set the Valkey user " + AdminUser, append([]string{"ACL", "SETUSER", AdminUser}, AdminRule(HashPassword(adminPassword))...)},
+		{"turn off the Valkey default user", []string{"ACL", "SETUSER", "default", "off"}},
+		// CLIENT KILL spares the caller.
+		{"close the connections of " + AdminUser, []string{"CLIENT", "KILL", "USER", AdminUser}},
+		{"close the connections of the default user", []string{"CLIENT", "KILL", "USER", "default"}},
 	}
-	if err := do(ctx, "ACL", "SETUSER", "default", "off").Error(); err != nil {
-		return fmt.Errorf("turn off the Valkey default user: %w", err)
+	build := func(args ...string) valkey.Completed { return c.B().Arbitrary(args[0]).Args(args[1:]...).Build() }
+	cmds := valkey.Commands{build("MULTI")}
+	for _, s := range steps {
+		cmds = append(cmds, build(s.args...))
 	}
-	if err := do(ctx, "ACL", "SAVE").Error(); err != nil {
+	res := c.DoMulti(ctx, append(cmds, build("EXEC"))...)
+	// A command refused before EXEC says why; EXEC only says that there is one.
+	for n, s := range steps {
+		if err := res[n+1].Error(); err != nil {
+			return fmt.Errorf("%s: %w", s.what, err)
+		}
+	}
+	done, err := res[len(res)-1].ToArray()
+	if err != nil {
+		return fmt.Errorf("repair the Valkey users: %w", err)
+	}
+	for n := range done {
+		if err := done[n].Error(); err != nil {
+			return fmt.Errorf("%s: %w", steps[n].what, err)
+		}
+	}
+	if err := c.Do(ctx, build("ACL", "SAVE")).Error(); err != nil {
 		return fmt.Errorf("save the Valkey ACL file: %w", err)
 	}
 	return nil

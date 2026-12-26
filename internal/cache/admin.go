@@ -229,6 +229,24 @@ func (a *Admin) save(ctx context.Context) error {
 // standard access.
 // One ACL USERS, then the ACL GETUSER of every user in a single round trip.
 func (a *Admin) Users(ctx context.Context) ([]cacheaccess.User, error) {
+	list, err := a.readUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	users := make([]cacheaccess.User, len(list))
+	for i, u := range list {
+		users[i] = u.User
+	}
+	return users, nil
+}
+
+// ruledUser is a user, and whether its rule is the one of a former version.
+type ruledUser struct {
+	cacheaccess.User
+	former bool
+}
+
+func (a *Admin) readUsers(ctx context.Context) ([]ruledUser, error) {
 	all, err := a.do(ctx, "ACL", "USERS").AsStrSlice()
 	if err != nil {
 		return nil, fmt.Errorf("list the Valkey users: %w", err)
@@ -240,14 +258,14 @@ func (a *Admin) Users(ctx context.Context) ([]cacheaccess.User, error) {
 		}
 	}
 	if len(names) == 0 {
-		return []cacheaccess.User{}, nil
+		return nil, nil
 	}
 	sort.Strings(names)
 	cmds := make(valkey.Commands, len(names))
 	for i, n := range names {
 		cmds[i] = a.c.B().AclGetuser().Username(n).Build()
 	}
-	users := make([]cacheaccess.User, 0, len(names))
+	users := make([]ruledUser, 0, len(names))
 	for i, res := range a.c.DoMulti(ctx, cmds...) {
 		m, err := res.AsMap()
 		if valkey.IsValkeyNil(err) {
@@ -265,6 +283,31 @@ func (a *Admin) Users(ctx context.Context) ([]cacheaccess.User, error) {
 	return users, nil
 }
 
+// formerCommands is standardCommands up to 0.3.0.
+var formerCommands = strings.TrimSuffix(standardCommands, " "+noScriptDebug)
+
+// UpdateRules brings the accesses a former version created to the rule of
+// AccessRule, and saves the ACL file. Their password, their state (on or off)
+// and their connections are kept. A user with custom rules is left alone.
+//
+// It saves in every case: after a run whose ACL SAVE failed, the rules are
+// those of today in memory and nowhere else.
+func (a *Admin) UpdateRules(ctx context.Context) error {
+	users, err := a.readUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		if !u.former {
+			continue
+		}
+		if err := a.do(ctx, "ACL", "SETUSER", u.Name, noScriptDebug).Error(); err != nil {
+			return fmt.Errorf("update the rule of the cache user %s: %w", u.Name, err)
+		}
+	}
+	return a.save(ctx)
+}
+
 // standardCommands is the commands field ACL GETUSER reports for the rule of
 // AccessRule: its + and - tokens, in order, space-separated.
 var standardCommands = func() string {
@@ -280,11 +323,11 @@ var standardCommands = func() string {
 // readUser reads the reply of ACL GETUSER. The rule is standard when the
 // flags hold nothing but on/off and sanitize-payload, the key patterns are
 // exactly ~<name>:*, there is no channel, no selector, and the commands are
-// those of AccessRule. Fields this Valkey may not report
-// (databases, roles) count only when present: every database (alldbs) and no
-// role.
-func readUser(name string, m map[string]valkey.ValkeyMessage) (cacheaccess.User, error) {
-	u := cacheaccess.User{Name: name}
+// those of AccessRule, of today or of a former version. Fields this Valkey may
+// not report (databases, roles) count only when present: every database
+// (alldbs) and no role.
+func readUser(name string, m map[string]valkey.ValkeyMessage) (ruledUser, error) {
+	u := ruledUser{User: cacheaccess.User{Name: name}}
 	f := m["flags"]
 	flags, err := f.AsStrSlice()
 	if err != nil {
@@ -329,9 +372,10 @@ func readUser(name string, m map[string]valkey.ValkeyMessage) (cacheaccess.User,
 	u.Standard = cacheaccess.ValidateName(name) == nil && plainFlags &&
 		kok && keys == "~"+name+":*" &&
 		cok && channels == "" &&
-		mok && commands == standardCommands &&
+		mok && (commands == standardCommands || commands == formerCommands) &&
 		empty("selectors") && empty("roles") &&
 		(!hasDBs || (dok && dbs == "alldbs"))
+	u.former = u.Standard && commands == formerCommands
 	return u, nil
 }
 

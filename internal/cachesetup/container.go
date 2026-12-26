@@ -30,6 +30,10 @@ var (
 type Admin interface {
 	CheckSafe(ctx context.Context) error
 	Repair(ctx context.Context, adminPassword string) error
+	// OnlyPassword takes any other password away from basalith-admin.
+	OnlyPassword(ctx context.Context, adminPassword string) error
+	// UpdateRules brings the accesses of a former version to today's rule.
+	UpdateRules(ctx context.Context) error
 	// Setting is CONFIG GET of one setting.
 	Setting(ctx context.Context, key string) (string, error)
 	// SetConfig is CONFIG SET of one setting.
@@ -83,7 +87,8 @@ type Result struct {
 // Ensure writes valkey.conf, writes the ACL file only if it is missing, pulls
 // the image, creates or starts the container, then waits for the socket and
 // checks what keeps databases apart (cache.CheckSafe), repairing the default
-// user and basalith-admin if the ACL file lost them. It is idempotent.
+// user and basalith-admin if the ACL file lost them, and brings the accesses
+// of a former version to the rule of today. It is idempotent.
 //
 // A container on another image is recreated; one that runs with another port
 // is restarted. Both keep the keys (saveKeys), or say why they could not. The
@@ -156,7 +161,10 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 		if !newACL {
 			return nil
 		}
-		return f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User)
+		if err := f.Write(ACLFile, InitialACL(adminPassword), 0o600, User, User); err != nil {
+			return &fileError{fsFailure(err)}
+		}
+		return nil
 	}
 	run := func() error {
 		if err := writeACL(); err != nil {
@@ -251,6 +259,26 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 	if err := ensureSafe(ctx, a, adminPassword); err != nil {
 		return res, err
 	}
+	// A change of password that was killed leaves the old one accepted, from the
+	// Internet too.
+	if err := a.OnlyPassword(ctx, adminPassword); err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		return res, &StartError{
+			Cause: "Valkey is running but a former password of its administrator may still work: " + system.Redact(err.Error(), []string{adminPassword}) + ".",
+			Fix:   "Check the disk space (df -h " + ACLDir + ") and \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
+		}
+	}
+	if err := a.UpdateRules(ctx); err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		return res, &StartError{
+			Cause: "Valkey is running but the rules of its accesses could not be updated: " + err.Error() + ".",
+			Fix:   "Check the disk space (df -h " + ACLDir + ") and \"sudo docker logs " + Container + "\", then run sudo basalith install again.",
+		}
+	}
 	if image != Image {
 		// Basalith's former images, keeping the replaced one for a rollback.
 		pgsetup.PruneFormerImages(ctx, r, Pins, Image, image)
@@ -260,14 +288,20 @@ func Ensure(ctx context.Context, r system.Runner, f system.Files, c Config, admi
 
 // relaunch runs stopStart, which stops the running Valkey and starts it again,
 // loads its keys (s, from saveKeys) and returns a connection to the new one.
-// Its errors are those of a Valkey that no longer starts: keys that cannot be
+// Its errors are those of a Valkey that no longer starts, and say if its keys
+// were lost: a rollback starts it again, empty. Otherwise, keys that cannot be
 // kept are only said in res.
-func relaunch(ctx context.Context, r system.Runner, f system.Files, port int, adminPassword string, s saved, res *Result, stopStart func() error) (Admin, error) {
+func relaunch(ctx context.Context, r system.Runner, f system.Files, port int, adminPassword string, s saved, res *Result, stopStart func() error) (_ Admin, err error) {
 	defer s.close()
 	if err := ctx.Err(); err != nil {
 		s.resume()
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			err = s.failed(ctx, r, err)
+		}
+	}()
 	from := time.Now()
 	if err := stopStart(); err != nil {
 		s.resume()
@@ -454,6 +488,9 @@ func passwordError() error {
 	}
 }
 
+// IsAuthError says whether Valkey answered, and refused the password.
+func IsAuthError(err error) bool { return err != nil && isAuthError(err) }
+
 func isAuthError(err error) bool {
 	m := strings.ToLower(err.Error())
 	return strings.Contains(m, "wrongpass") || strings.Contains(m, "noauth") || strings.Contains(m, "invalid username-password")
@@ -537,11 +574,21 @@ func inspect(ctx context.Context, r system.Runner) (status string, exists bool, 
 	return strings.TrimSpace(string(res.Stdout)), true, nil
 }
 
+// fileError is a failure of the files, already explained (fsFailure), among the
+// errors of docker commands: diagnose must not look for it in the logs.
+type fileError struct{ err error }
+
+func (e *fileError) Error() string { return e.err.Error() }
+
 // diagnose turns a start failure into a *StartError. The last log lines only
 // classify the cause: they are never copied as is.
 func diagnose(ctx context.Context, r system.Runner, port int, cause error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	var fe *fileError
+	if errors.As(cause, &fe) {
+		return fe.err
 	}
 	res, _ := docker(ctx, r, "logs", "--tail", "30", Container)
 	logs := string(res.Stdout) + "\n" + string(res.Stderr)
