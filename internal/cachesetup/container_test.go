@@ -116,7 +116,8 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, root: t.TempDir(), admin: &fakeAdmin{}}
 	e.files = system.Files{Root: e.root}
 	e.fake = systemtest.New(t)
-	for _, c := range []string{"docker run", "docker start", "docker stop", "docker rm", "docker restart", "docker unpause", "docker logs"} {
+	// "docker ps" and "docker rmi": the pruning of the former pins.
+	for _, c := range []string{"docker run", "docker start", "docker stop", "docker rm", "docker restart", "docker unpause", "docker logs", "docker ps", "docker rmi"} {
 		e.fake.On(c, system.Result{}, nil)
 	}
 	e.fake.On("docker image inspect", system.Result{}, nil).

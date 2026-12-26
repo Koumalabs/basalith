@@ -18,6 +18,13 @@ func TestPins_CurrentLastAllByDigest(t *testing.T) {
 	}
 }
 
+// The image v0.2.0 installed stays in the list once the pin has moved:
+// without it, servers would keep that image forever.
+func TestPins_KeepReleasedImages(t *testing.T) {
+	assert.Contains(t, cachesetup.Pins,
+		"valkey/valkey:9.2.1@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70")
+}
+
 // An update that moves Valkey to a new image removes Basalith's former pins,
 // except the image of the replaced container and any image a container uses.
 func TestEnsure_NewImagePrunesFormerPins(t *testing.T) {

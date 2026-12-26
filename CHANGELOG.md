@@ -5,6 +5,14 @@ and the project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Security
+
+- **Valkey 9.2.2** (from 9.2.1) fixes several memory errors. Two of them are in
+  the script debugger, which a cache access can start (CVE-2026-125939 and
+  CVE-2026-125943). If the `cache` module is on, update.
+
 ### Added
 
 - **Updates from the console.** The Updates page shows what a new version
