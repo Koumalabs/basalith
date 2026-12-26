@@ -85,10 +85,21 @@ func (e *installEnv) inventory(phase string, age time.Duration) {
 	require.NoError(e.t, os.WriteFile(e.srv.d.InventoryPath, raw, 0o644))
 }
 
-func (e *installEnv) run(state string) {
+func (e *installEnv) run(state string, change ...func(*updates.Run)) {
 	e.t.Helper()
-	require.NoError(e.t, updates.WriteRun(e.files, updates.Run{ID: runID, From: "v1.4.1", Version: "v1.4.3", State: state,
-		Step: "backup", Started: e.clock.now().Add(-90 * time.Second), At: e.clock.now()}))
+	r := updates.Run{ID: runID, From: "v1.4.1", Version: "v1.4.3", State: state,
+		Step: "backup", Started: e.clock.now().Add(-90 * time.Second), At: e.clock.now()}
+	for _, f := range change {
+		f(&r)
+	}
+	require.NoError(e.t, updates.WriteRun(e.files, r))
+}
+
+// cut is an update whose service stopped without a result.
+func (e *installEnv) cut() {
+	e.t.Helper()
+	e.run(updates.RunRunning)
+	e.active = false
 }
 
 type installView struct {
@@ -166,9 +177,22 @@ func TestUpdatesInstall_WhyNot(t *testing.T) {
 		"nothing in the inventory": {func(e *installEnv) { e.inventory("", 0) }, "", http.StatusAccepted},
 		"inventory too old":        {func(e *installEnv) { e.inventory("running", 10*time.Minute) }, "", http.StatusAccepted},
 		"inventory older than the end of the last update": {func(e *installEnv) { e.inventory("running", time.Minute); e.run(updates.RunFailed) }, "", http.StatusAccepted},
-		"running":      {func(e *installEnv) { e.run(updates.RunRunning) }, "running", http.StatusConflict},
-		"module off":   {func(e *installEnv) { e.set.ModuleOn = false }, "", http.StatusAccepted},
-		"run was cut":  {func(e *installEnv) { e.run(updates.RunRunning); e.active = false }, "", http.StatusAccepted},
+		"running":    {func(e *installEnv) { e.run(updates.RunRunning) }, "running", http.StatusConflict},
+		"module off": {func(e *installEnv) { e.set.ModuleOn = false }, "", http.StatusAccepted},
+		// Cut short: the inventories taken during the update say "running", the
+		// last ones before a power cut are old, and the binary in place may
+		// already be the new one. Only an inventory taken since can clear it.
+		"run was cut":                               {func(e *installEnv) { e.cut() }, "interrupted", http.StatusConflict},
+		"run was cut, seen running":                 {func(e *installEnv) { e.cut(); e.inventory("running", 0) }, "interrupted", http.StatusConflict},
+		"run was cut, old inventory":                {func(e *installEnv) { e.cut(); e.clock.advance(10 * time.Minute); e.inventory("running", 9*time.Minute) }, "interrupted", http.StatusConflict},
+		"run was cut, inventory before it":          {func(e *installEnv) { e.cut(); e.inventory("", time.Minute) }, "interrupted", http.StatusConflict},
+		"run was cut, nothing newer":                {func(e *installEnv) { e.cut(); e.inventory("running", 0); e.latest("v1.4.1", nil) }, "interrupted", http.StatusConflict},
+		"run was cut, back in order":                {func(e *installEnv) { e.cut(); e.clock.advance(time.Minute); e.inventory("", 0) }, "", http.StatusAccepted},
+		"run was cut long ago, another command now": {func(e *installEnv) { e.cut(); e.clock.advance(24 * time.Hour); e.inventory("running", 0) }, "running", http.StatusConflict},
+		"rollback failed too": {func(e *installEnv) {
+			e.run(updates.RunFailed, func(r *updates.Run) { r.Inconsistent = true })
+			e.inventory("running", 0)
+		}, "interrupted", http.StatusConflict},
 		"last refused": {func(e *installEnv) { e.run(updates.RunRefused) }, "", http.StatusAccepted},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -193,11 +193,13 @@ export const securityLead = (r: UpdatesResponse, now: Date): string => securityS
 export function runOutcome(r: UpdatesResponse, now: Date): UpdateRun | null {
   const run = r.run;
   if (!run || run.state === "running") return null;
+  const between = run.state === "interrupted" || run.inconsistent;
+  const interrupted = r.install?.why === "interrupted";
+  if (interrupted && !between) return null; // a later update, started elsewhere
   if (run.state === "installed") return valid(run.at) && now.getTime() - Date.parse(run.at) < DAY ? run : null;
   const b = r.state?.basalith;
   if (b && b.latest === run.version && newer(b.latest, b.installed)) return run;
-  const between = run.state === "interrupted" || run.inconsistent;
-  return between && r.install?.why === "interrupted" ? run : null;
+  return between && interrupted ? run : null;
 }
 
 // The banner warnings. Untracked versions (not-configured,

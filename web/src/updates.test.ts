@@ -67,6 +67,12 @@ describe("runOutcome: which result the page still shows", () => {
     expect(outcome({ state: "interrupted" }, { installed: V }, { install: { ready: false, why: "interrupted" } })).toBe("interrupted");
     expect(outcome({ state: "interrupted" }, { installed: V })).toBeNull();
   });
+  it("an older result says nothing about a later update that was interrupted", () => {
+    const cut = { install: { ready: false, why: "interrupted" } };
+    expect(outcome({}, { installed: V, security: false }, cut)).toBeNull();
+    expect(outcome({ state: "refused" }, {}, cut)).toBeNull();
+    expect(outcome({ state: "failed" }, {}, cut)).toBeNull();
+  });
   it("running, or no run at all: no result", () => {
     expect(outcome({ state: "running" })).toBeNull();
     expect(runOutcome(parsed(), NOW)).toBeNull();

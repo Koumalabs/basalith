@@ -22,6 +22,9 @@ const (
 	// inventoryFresh: the inventory is taken every minute. An older one says
 	// nothing about an update in progress.
 	inventoryFresh = 3 * time.Minute
+	// cutSeen: how long after its last step an update that was cut may still be
+	// the one an inventory shows as running. Later, it is another command.
+	cutSeen = 30 * time.Minute
 )
 
 // Why no update can be started from the page (updatesOffer.Why).
@@ -88,8 +91,14 @@ func (s *server) whyNot(r *http.Request, check updates.BasalithCheck, set Update
 	case busy:
 		return whyRunning
 	}
-	// An inventory older than the end of the last update still shows it.
-	if up, at := s.upgradeInProgress(r, now); up != "" && (run == nil || at.After(run.At)) {
+	up, at := s.upgradeSeen(r)
+	switch {
+	case leftBetween(run) && (up == whyInterrupted || !at.After(run.At) || up == whyRunning && at.Sub(run.At) < cutSeen):
+		// Until an inventory taken since finds the server in order: the last one
+		// may date from before the cut, and show the update itself.
+		return whyInterrupted
+	case up != "" && now.Sub(at) <= inventoryFresh && (run == nil || at.After(run.At)):
+		// An inventory older than the end of the last update still shows it.
 		return up
 	}
 	switch {
@@ -101,20 +110,24 @@ func (s *server) whyNot(r *http.Request, check updates.BasalithCheck, set Update
 	return ""
 }
 
-// upgradeInProgress: what root saw in its last inventory. Without a recent one,
+// leftBetween: the update stopped without its end, or could not even be undone.
+func leftBetween(run *updates.Run) bool {
+	return run != nil && (run.State == updates.RunInterrupted || run.Inconsistent)
+}
+
+// upgradeSeen: what root saw in its last inventory, and when. Without one,
 // nothing is held back: root checks again before it does anything.
-func (s *server) upgradeInProgress(r *http.Request, now time.Time) (why string, at time.Time) {
+func (s *server) upgradeSeen(r *http.Request) (why string, at time.Time) {
 	if s.d.InventoryPath == "" {
 		return "", at
 	}
 	snap, _, err := inventory.Read(s.d.InventoryPath)
-	if err != nil {
-		return "", at // GET /api/v1/server/inventory logs it
-	}
-	if snap.Upgrade == nil || now.Sub(snap.At) > inventoryFresh {
+	switch {
+	case err != nil: // GET /api/v1/server/inventory logs it
 		return "", at
-	}
-	if snap.Upgrade.Phase == inventory.UpgradeRunning {
+	case snap.Upgrade == nil:
+		return "", snap.At
+	case snap.Upgrade.Phase == inventory.UpgradeRunning:
 		return whyRunning, snap.At
 	}
 	return whyInterrupted, snap.At

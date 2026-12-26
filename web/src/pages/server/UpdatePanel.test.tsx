@@ -138,6 +138,8 @@ describe("a version to install", () => {
     await open();
     expect(panel()).toHaveTextContent(/An earlier update was interrupted/);
     expect(within(panel()).getByText("sudo basalith upgrade", { selector: "code" })).toBeInTheDocument();
+    expect(panel()).not.toHaveTextContent("up to date");
+    expect(within(panel()).getByRole("heading")).toHaveTextContent("Basalith needs attention");
   });
 
   it("no stroke on the panel, no old class", async () => {

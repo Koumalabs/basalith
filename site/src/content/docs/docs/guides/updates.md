@@ -21,7 +21,9 @@ The page then follows the four steps: download and signature, backup of all the 
 | **Valkey** | writes wait while the keys are copied, then the cache does not answer for about 1 second; the keys are kept (see [When the cache keeps its keys](/docs/guides/valkey-cache/#when-the-cache-keeps-its-keys)) |
 | **Basalith** | the console restarts |
 
-A service whose version does not change is not restarted, with one exception: a version of Basalith that changes the settings of Postgres restarts it.
+These times are those of a server that is not busy: 3 seconds for Postgres and under a second for the cache on a small virtual machine. On an overloaded server, starting a container takes longer, and so do the waits.
+
+A service marked **no new version** is not restarted, with one exception: a version of Basalith that changes the settings of Postgres restarts it. A service marked **rebuilt** keeps its version but gets a new image, so it restarts too.
 
 The button installs **the latest version, and only that one**. The console cannot run commands as root: it leaves a request with a version number, and the server accepts it only if it is the latest signed version it knows and is newer than the one in place. The download and its signature are then checked again. The button never:
 
@@ -30,7 +32,7 @@ The button installs **the latest version, and only that one**. The console canno
 - skips the checks before the update (`--allow-unhealthy`);
 - moves Postgres to a new major version.
 
-It does not depend on the `updates` module, which only controls the automatic updates. There is no button when the server has nothing to install, when `BASALITH_UPDATES_NETWORK` is `off`, when the settings cannot be read, or while another command changes the server: the page says why, and gives the command to run.
+It does not depend on the `updates` module, which only controls the automatic updates. There is no button when the server has nothing to install, when `BASALITH_UPDATES_NETWORK` is `off`, when the settings cannot be read, or while another command changes the server: the page says why, and what to do.
 
 An update started from the console appears in **Latest attempts** with the others. If it fails, the nightly update can still try the same version, when it is a security update.
 

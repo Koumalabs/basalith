@@ -23,6 +23,8 @@ function head(r: UpdatesResponse, available: boolean): Head {
   const b = r.state?.basalith;
   if (!b) return { tone: "mute", title: "Not checked yet", detail: "The first check follows the install or update, then one a day." };
   if (available) return { tone: b.security ? "warn" : "new", title: `Basalith ${b.latest} is available` };
+  // The version in place may be the new one with half of its settings.
+  if (r.install?.why === "interrupted") return { tone: "warn", title: "Basalith needs attention" };
   switch (b.status) {
     case "ok": return { tone: "ok", title: "Basalith is up to date" };
     case "warning": return { tone: "warn", title: "Basalith needs attention", detail: b.error };

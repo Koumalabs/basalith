@@ -141,16 +141,22 @@ On a server that already runs a release with the button, with a newer release
 published. Keep a client reading through PgBouncer, and another one reading the
 cache, during the whole section.
 
+Run on 2026-12-26 on a disposable VM (Lima, Ubuntu 24.04 arm64, 3 CPUs, 3 GB),
+without a domain, with four trial versions signed by a test key: A (Postgres
+18.6, Valkey 9.2.1), B (18.7, 9.2.2, one more Postgres setting), C (Valkey
+9.1.4, a check that always fails) and D (one more Postgres setting). Still to
+do on a real server with published releases.
+
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 7a | **Server > Updates**: the versions shown, compared with `components.json` of the release | each service with its version before and after; the effects match the pool mode | |
-| 7b | with `/var/run/reboot-required` present and `sudo basalith updates auto-reboot on`, click **Install**, confirm | the four steps go by, the console restarts, the page reloads by itself; the server is **not** restarted (`uptime`) | |
-| 7c | the two clients | no failed read through PgBouncer in `transaction` mode, the longest wait measured; the cache keys and their expiry are still there | |
-| 7d | `systemctl status basalith-updates-request.service` during the update, then after | it runs to its end although the update rewrites and reloads its unit; `.path` active afterwards | |
-| 7e | a release that does not start | the previous version is back, the page says so, the nightly attempt is not used up | |
-| 7f | the same with `sudo systemctl kill -s KILL basalith-updates-request.service` during the installation | the page says "interrupted" and gives `sudo basalith upgrade`, which puts the server back in order, then installs | |
-| 7g | a request written by hand in `/run/basalith/updates/requests` with another version number | refused, nothing is changed | |
-| 7h | requests of the page in the browser's network tab: 20 s at rest, then during an update | one read when it opens, then none; one every 2 s during the update; none once it is over | |
+| 7a | **Server > Updates**: the versions shown, compared with `components.json` of the release | each service with its version before and after; the effects match the pool mode | pass (A to B, B to C) |
+| 7b | with `/var/run/reboot-required` present and `sudo basalith updates auto-reboot on`, click **Install**, confirm | the four steps go by, the console restarts, the page reloads by itself; the server is **not** restarted (`uptime`) | pass, 93 s; same boot ID. The reload was only seen in the demo and the tests: the browser run was C, which fails |
+| 7c | the two clients | no failed read through PgBouncer in `transaction` mode, the longest wait measured; the cache keys and their expiry are still there | pass: 0 failure on a kept connection and on a new one every 250 ms, longest wait 3.1 s and 5.4 s; 100,000 keys of 100,000 with their expiry; cache unreachable 0.4 s for reads, 0.6 s for writes. On an overloaded host: 14 s and 15 s, 12 of them spent by Docker creating and starting the container |
+| 7d | `systemctl status basalith-updates-request.service` during the update, then after | it runs to its end although the update rewrites and reloads its unit; `.path` active afterwards | pass, rollback included |
+| 7e | a release that does not start | the previous version is back, the page says so, the nightly attempt is not used up | pass (C): previous version back, keys kept both ways. The nightly attempt: automated tests only |
+| 7f | power cut during the installation (`limactl stop -f`), the new binary already in place | the page says "interrupted" and gives `sudo basalith upgrade`, which puts the server back in order, then installs | pass (D): said by the first answer, 23 s after power-on; the command repaired, then installed. The cache was empty, as after any restart of the server |
+| 7g | a request written by hand in `/run/basalith/updates/requests` with another version number | refused, nothing is changed | not run on the VM (automated tests) |
+| 7h | requests of the page in the browser's network tab: 20 s at rest, then during an update | one read when it opens, then none; one every 2 s during the update; none once it is over | pass: 0 in 20 s at rest, 179 in 541 s during C; no login screen, no loop |
 
 ## 8. Uninstall
 
