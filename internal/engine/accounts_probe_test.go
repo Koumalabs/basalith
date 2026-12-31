@@ -2,7 +2,7 @@ package engine
 
 // Preliminary checks of the accounts of a database (plan "Accounts of a
 // database", task 0). These tests pin down what the following tasks depend on,
-// on the production stack: PgBouncer 1.24 with the poolersetup
+// on the production stack: PgBouncer 1.26 with the poolersetup
 // configuration (TLS required, hba.conf), Postgres 18.6.
 
 import (
@@ -261,7 +261,7 @@ func TestProbe_KillClient(t *testing.T) {
 	con := p.console(t)
 	var version string
 	require.NoError(t, con.QueryRow(p.ctx, "SHOW VERSION").Scan(&version))
-	require.True(t, strings.HasPrefix(version, "PgBouncer 1.24."), version)
+	require.True(t, strings.HasPrefix(version, "PgBouncer 1.26."), version)
 
 	cols, _ := consoleRows(t, p.ctx, con, "SHOW CLIENTS")
 	t.Logf("SHOW CLIENTS columns: %v", cols)
@@ -364,7 +364,7 @@ func userCap(t *testing.T, ctx context.Context, con *pgx.Conn, user string) stri
 	return ""
 }
 
-// (c) Per-user client connection ceiling (PgBouncer 1.24).
+// (c) Per-user client connection ceiling (PgBouncer 1.26).
 // Nothing is enabled in production: the configuration is changed only in
 // the test's throwaway stack.
 func TestProbe_PerUserClientCap(t *testing.T) {
@@ -473,9 +473,9 @@ func TestProbe_PerUserClientCap(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, open, 3)
 
-	// 6. RELOAD answers without error even if the configuration does not load
-	// (missing included file: "config file loading failed" in the log
-	// only); the old configuration stays in place.
+	// 6. RELOAD says when the configuration does not load (missing included
+	// file); before 1.25 it answered without error. The old configuration stays
+	// in place.
 	writeUsers(probeAccount + " = max_user_client_connections=1\n")
 	waitUserCap(t, p.ctx, con, probeAccount, "1")
 	require.NoError(t, os.Remove(users))
@@ -485,7 +485,7 @@ func TestProbe_PerUserClientCap(t *testing.T) {
 			"test", "!", "-e", "/etc/pgbouncer/aliases/users.ini").Run() == nil
 	}, 10*time.Second, 100*time.Millisecond, "users.ini still visible in the container")
 	_, err = con.Exec(p.ctx, "RELOAD")
-	require.NoError(t, err, "RELOAD does not report the loading failure")
+	require.True(t, configNotLoaded(err), "RELOAD reports the loading failure: %v", err)
 	require.Equal(t, "1", userCap(t, p.ctx, con, probeAccount))
 	p.mustDial(t, probeBase, p.ownerPw, probeBase)
 }

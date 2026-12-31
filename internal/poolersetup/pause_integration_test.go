@@ -246,7 +246,7 @@ func TestPause_BlockedByOpenTransaction(t *testing.T) {
 	require.NoError(t, other.QueryRow(ctx, "SELECT 1").Scan(&one), "PgBouncer is no longer paused")
 }
 
-// A pause left by a killed run ("already suspended/paused"): the next pause
+// A pause left by a killed run ("already paused"): the next pause
 // takes it over, and its resume releases PgBouncer.
 func TestPause_AlreadyPausedIsTakenOver(t *testing.T) {
 	s := startPause(t)

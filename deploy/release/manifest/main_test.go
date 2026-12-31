@@ -17,9 +17,9 @@ import (
 )
 
 const dockerfile = `FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
-# pgbouncer=9.9.9-r9 in a comment: ignored.
-RUN (apk add --no-cache pgbouncer=1.24.0-r0 || apk add --no-cache 'pgbouncer~1.24') \
- && adduser -D -H -u 1001 pgbouncer
+# ENV PGBOUNCER_VERSION=9.9.9 in a comment: ignored.
+ENV PGBOUNCER_VERSION=1.26.2
+RUN adduser -D -H -u 1001 pgbouncer
 `
 
 // fakeRoot writes a minimal repository: security-since and the Dockerfile.
@@ -59,7 +59,7 @@ func TestManifest(t *testing.T) {
 	t.Run("empty security-since", func(t *testing.T) {
 		m, raw, err := generate(t, fakeRoot(t, "", dockerfile), "-version", "v1.4.3")
 		require.NoError(t, err)
-		assert.Equal(t, release.Manifest{Version: "v1.4.3", Postgres: pgsetup.Version(), PgBouncer: "1.24.0"}, m)
+		assert.Equal(t, release.Manifest{Version: "v1.4.3", Postgres: pgsetup.Version(), PgBouncer: "1.26.2"}, m)
 		assert.Contains(t, raw, `"securitySince": ""`)
 	})
 	t.Run("security-since kept", func(t *testing.T) {
@@ -119,18 +119,16 @@ func TestManifest_Dockerfile(t *testing.T) {
 		docker string
 		want   string // empty: refused
 	}{
-		"exact":                     {"RUN apk add --no-cache pgbouncer=1.24.1-r3 \\\n && true\n", "1.24.1"},
-		"no revision":               {"RUN apk add --no-cache pgbouncer=1.24.1\n", ""},
-		"approximate":               {"RUN apk add --no-cache pgbouncer~1.24\n", ""},
-		"fallback on the minor":     {"RUN (apk add --no-cache pgbouncer=1.24.1-r3 || apk add --no-cache 'pgbouncer~1.24') \\\n && true\n", "1.24.1"},
-		"fallback without quotes":   {"RUN apk add pgbouncer=1.24.1-r3 || apk add pgbouncer~1.24\n", "1.24.1"},
-		"fallback on another minor": {"RUN (apk add pgbouncer=1.24.1-r3 || apk add 'pgbouncer~1.25')\n", ""},
-		"fallback on another major": {"RUN (apk add pgbouncer=1.24.1-r3 || apk add 'pgbouncer~2.24')\n", ""},
-		"fallback too wide":         {"RUN (apk add pgbouncer=1.24.1-r3 || apk add 'pgbouncer~1')\n", ""},
-		"fallback without version":  {"RUN (apk add pgbouncer=1.24.1-r3 || apk add pgbouncer)\n", ""},
-		"missing":                   {"FROM alpine\n", ""},
-		"twice":                     {"RUN apk add pgbouncer=1.24.0-r0\nRUN apk add pgbouncer=1.24.1-r0\n", ""},
-		"comment only":              {"# apk add pgbouncer=1.24.0-r0\n", ""},
+		"exact":          {"ENV PGBOUNCER_VERSION=1.26.2\nRUN true\n", "1.26.2"},
+		"minor only":     {"ENV PGBOUNCER_VERSION=1.26\n", ""},
+		"not a number":   {"ENV PGBOUNCER_VERSION=latest\n", ""},
+		"build argument": {"ARG PGBOUNCER_VERSION=1.26.2\n", ""},
+		"with a suffix":  {"ENV PGBOUNCER_VERSION=1.26.2-rc1\n", ""},
+		"missing":        {"FROM alpine\n", ""},
+		"Alpine package": {"RUN apk add --no-cache pgbouncer=1.24.0-r0\n", ""},
+		"twice":          {"ENV PGBOUNCER_VERSION=1.26.1\nENV PGBOUNCER_VERSION=1.26.2\n", ""},
+		"changed later":  {"ENV PGBOUNCER_VERSION=1.26.2\nRUN PGBOUNCER_VERSION=1.26.1 make\n", ""},
+		"comment only":   {"# ENV PGBOUNCER_VERSION=1.26.2\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _, err := generate(t, fakeRoot(t, "", tc.docker), "-version", "v1.4.3")

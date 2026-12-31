@@ -397,8 +397,9 @@ func (p *PgBouncerPooler) lockProjects(ctx context.Context) (func(), error) {
 func (p *PgBouncerPooler) reloadAndConfirmPorts(ctx context.Context, aliases []string) error {
 	deadline := time.Now().Add(p.pollTimeout)
 	for {
-		if err := p.reload(ctx); err != nil {
-			return fmt.Errorf("reload PgBouncer: %w", err)
+		reloadErr := p.reload(ctx)
+		if reloadErr != nil && !configNotLoaded(reloadErr) {
+			return fmt.Errorf("reload PgBouncer: %w", reloadErr)
 		}
 		targets, err := p.aliasTargets(ctx)
 		if err != nil {
@@ -414,6 +415,9 @@ func (p *PgBouncerPooler) reloadAndConfirmPorts(ctx context.Context, aliases []s
 			return nil
 		}
 		if !time.Now().Add(p.pollInterval).Before(deadline) {
+			if reloadErr != nil {
+				return fmt.Errorf("reload PgBouncer: %w", reloadErr)
+			}
 			return fmt.Errorf("PgBouncer still does not target %s for %s after %s",
 				net.JoinHostPort(p.backendHost, strconv.Itoa(p.backendPort)), strings.Join(stale, ", "), p.pollTimeout)
 		}
@@ -555,14 +559,26 @@ func writeAtomic(path string, content []byte, mode os.FileMode) (err error) {
 	return nil
 }
 
+// configNotLoaded recognizes the answer of RELOAD when PgBouncer could not load
+// its configuration (config_file_error) and kept the former one. Before 1.25,
+// RELOAD answered without error in that case. On its own it is not a failure:
+// with the file sharing of Docker on a Mac, projects.ini is missing for an
+// instant after its rename (measured: 5 reloads out of 40, on 1.24 as on 1.26;
+// none on Linux). It is reported if it lasts.
+func configNotLoaded(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "F0000"
+}
+
 // reloadAndConfirm sends RELOAD then waits for PgBouncer to list (or no longer list)
 // the alias, sending RELOAD again between attempts: a renamed file
 // may take a moment to be visible in the container.
 func (p *PgBouncerPooler) reloadAndConfirm(ctx context.Context, alias string, wantPresent bool) error {
 	deadline := time.Now().Add(p.pollTimeout)
 	for {
-		if err := p.reload(ctx); err != nil {
-			return fmt.Errorf("reload PgBouncer: %w", err)
+		reloadErr := p.reload(ctx)
+		if reloadErr != nil && !configNotLoaded(reloadErr) {
+			return fmt.Errorf("reload PgBouncer: %w", reloadErr)
 		}
 		got, err := p.hasAlias(ctx, alias)
 		if err != nil {
@@ -572,6 +588,9 @@ func (p *PgBouncerPooler) reloadAndConfirm(ctx context.Context, alias string, wa
 			return nil
 		}
 		if !time.Now().Add(p.pollInterval).Before(deadline) {
+			if reloadErr != nil {
+				return fmt.Errorf("reload PgBouncer: %w", reloadErr)
+			}
 			state := "absent"
 			if !wantPresent {
 				state = "still present"
@@ -637,7 +656,7 @@ func (p *PgBouncerPooler) Waiting(ctx context.Context) (int, error) {
 const killUserPasses = 3
 
 // KillUserClients: SHOW CLIENTS, then KILL_CLIENT <id> for each client
-// whose user column is exactly user (checked on 1.24, see the "Accounts of a
+// whose user column is exactly user (checked on 1.26, see the "Accounts of a
 // database" plan, task 0). A client gone in the meantime ("client
 // not found", 08P01) is not an error. The list is read again until
 // no client of user remains, at most killUserPasses times: a client

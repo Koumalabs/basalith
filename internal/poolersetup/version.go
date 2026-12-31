@@ -8,12 +8,13 @@ import (
 	"github.com/basalith/basalith/deploy"
 )
 
-// pinRe matches the exact version of an "apk add ... pgbouncer=X.Y.Z-rN" line.
-var pinRe = regexp.MustCompile(`(?:^|\s)pgbouncer=(\d+\.\d+\.\d+)-r\d+(?:\s|\\|$)`)
+// pinRe matches the "ENV PGBOUNCER_VERSION=X.Y.Z" line: the same variable gives
+// the address of the archive that is compiled, so both cannot differ.
+var pinRe = regexp.MustCompile(`^ENV PGBOUNCER_VERSION=(\d+\.\d+\.\d+)$`)
 
 var version = mustVersion()
 
-// Version is the version of PgBouncer the embedded Dockerfile pins, "1.24.0".
+// Version is the version of PgBouncer the embedded Dockerfile compiles, "1.26.2".
 func Version() string { return version }
 
 func mustVersion() string {
@@ -28,44 +29,22 @@ func mustVersion() string {
 	return v
 }
 
-// PinnedVersion reads the exact version a PgBouncer Dockerfile pins, without
-// the Alpine revision. A comment line does not count; exactly one is required.
+// PinnedVersion reads the exact version a PgBouncer Dockerfile compiles. A
+// comment line does not count; exactly one is required.
 func PinnedVersion(dockerfile []byte) (string, error) {
 	var found []string
 	for _, line := range strings.Split(string(dockerfile), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") || !strings.Contains(line, "apk add") {
+		if !strings.Contains(line, "PGBOUNCER_VERSION=") || strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		m := pinRe.FindStringSubmatch(line)
+		m := pinRe.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
-			continue
-		}
-		if err := checkFallback(line, m[1]); err != nil {
-			return "", err
+			return "", fmt.Errorf("the PgBouncer Dockerfile must give the exact version as \"ENV PGBOUNCER_VERSION=X.Y.Z\", found: %q", strings.TrimSpace(line))
 		}
 		found = append(found, m[1])
 	}
 	if len(found) != 1 {
-		return "", fmt.Errorf("the PgBouncer Dockerfile must pin the exact version on one \"apk add ... pgbouncer=X.Y.Z-rN\" line (found: %d)", len(found))
+		return "", fmt.Errorf("the PgBouncer Dockerfile must have exactly one \"ENV PGBOUNCER_VERSION=X.Y.Z\" line (found: %d)", len(found))
 	}
 	return found[0], nil
-}
-
-// checkFallback checks the other "pgbouncer..." packages on the pinned line.
-// The only one allowed is the fallback on the same minor ("pgbouncer~X.Y"),
-// installed when Alpine no longer has the exact revision: release.json says
-// X.Y.Z, the server may get another revision of X.Y, never another minor.
-func checkFallback(line, pinned string) error {
-	minor := pinned[:strings.LastIndex(pinned, ".")]
-	for _, tok := range strings.Fields(line) {
-		tok = strings.Trim(tok, `'"();\`)
-		if !strings.HasPrefix(tok, "pgbouncer") || pinRe.MatchString(tok) {
-			continue
-		}
-		if tok != "pgbouncer~"+minor {
-			return fmt.Errorf("the PgBouncer Dockerfile may only fall back on the same minor (\"pgbouncer~%s\"), found: %q", minor, tok)
-		}
-	}
-	return nil
 }
