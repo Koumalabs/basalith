@@ -753,6 +753,9 @@ func TestEnsure_OtherImageRecreatesOnce(t *testing.T) {
 			require.Len(t, rm, 1)
 			require.Len(t, run, 1)
 			assert.True(t, stop[0] < rm[0] && rm[0] < run[0], "stop, rm, run in order: %v", lines)
+			// The container of an older version declares neither: it would wait
+			// 10 s for its clients to leave.
+			assert.Equal(t, "docker stop --signal SIGINT -t 3 basalith-pgbouncer", lines[stop[0]])
 			assert.Empty(t, idx("docker unpause"))
 			assert.Empty(t, idx("docker start"))
 			// The old images go, except the current and the previous one.

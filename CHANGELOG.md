@@ -21,6 +21,15 @@ and the project follows [semantic versioning](https://semver.org/).
   is verified: Alpine does not backport its security fixes. The compiler is
   removed in the same step; the update takes about a minute longer.
 
+### Fixed
+
+- **Replacing PgBouncer no longer waits for the apps to disconnect.** An update
+  that changes its image, or a new pooler port, refused connections for about
+  10 s: PgBouncer waited for clients that never leave, until Docker killed it.
+  It now ends the transactions in progress, for 3 s at most, then stops. A
+  connection left open through `DIRECT_URL`, or the `session` pool mode, makes
+  it wait for those 3 s.
+
 ## [0.4.0] - 2026-12-26
 
 ### Security

@@ -37,5 +37,10 @@ COPY pgbouncer.ini /etc/pgbouncer/pgbouncer.ini
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh && chown pgbouncer /etc/pgbouncer
 EXPOSE 6432
+# SIGINT: PgBouncer ends the transactions in progress, then stops. On SIGTERM,
+# the default, it waits since 1.23 until every client has left, while it refuses
+# new ones: applications keep their connections, so each stop lasted the 10 s
+# after which Docker kills it. The delay is in RunArgs (--stop-timeout).
+STOPSIGNAL SIGINT
 USER pgbouncer
 ENTRYPOINT ["/entrypoint.sh"]

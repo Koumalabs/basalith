@@ -552,9 +552,10 @@ func docker(ctx context.Context, r system.Runner, args ...string) (system.Result
 }
 
 // remove stops then deletes the container (its files are host mounts:
-// nothing is lost).
+// nothing is lost). The signal and the delay are those of the Dockerfile and of
+// RunArgs, which say why; a container created by an older version has neither.
 func remove(ctx context.Context, r system.Runner) error {
-	if _, err := docker(ctx, r, "stop", Container); err != nil {
+	if _, err := docker(ctx, r, "stop", "--signal", "SIGINT", "-t", stopTimeout, Container); err != nil {
 		return err
 	}
 	_, err := docker(ctx, r, "rm", Container)

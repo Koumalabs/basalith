@@ -92,6 +92,12 @@ func TestRunArgs_JournaldAndUser(t *testing.T) {
 	assert.Contains(t, joined, "-v /t:/etc/basalith/tls:ro")
 }
 
+// A connection left open through DIRECT_URL holds the stop until Docker kills
+// PgBouncer, and every application is cut meanwhile.
+func TestRunArgs_StopTimeout(t *testing.T) {
+	assert.Contains(t, strings.Join(poolersetup.RunArgs("t", 998, 997, "/c", "/t"), " "), "--stop-timeout 3")
+}
+
 func TestIni_BackendPort(t *testing.T) {
 	assert.Equal(t, 5432, poolersetup.DefaultConfig(6432).BackendPort)
 	c := poolersetup.DefaultConfig(6432)
