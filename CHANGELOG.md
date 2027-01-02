@@ -3,7 +3,7 @@
 This format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.1] - 2027-01-02
 
 ### Security
 
@@ -11,9 +11,10 @@ and the project follows [semantic versioning](https://semver.org/).
   reach the pooler port could crash or block it, which cuts every app
   (CVE-2026-6664, CVE-2026-6668, CVE-2026-19888, CVE-2026-145687). With one valid
   access, a client could run SQL as another user, in another database, in
-  transaction mode (CVE-2026-145683). Every server up to 0.4.0 is concerned. The
-  update recreates the PgBouncer container: connections are refused for a few
-  seconds.
+  transaction mode (CVE-2026-145683). Every server up to 0.4.0 is concerned:
+  those whose `updates` module is on (the default) install this version by
+  themselves, the next night. The update recreates the PgBouncer container:
+  connections are refused for a few seconds.
 
 ### Changed
 
