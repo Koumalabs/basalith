@@ -1,0 +1,25 @@
+Do not track search_path and default_transaction_read_only, as before 1.26.0.
+
+PgBouncer sets a tracked parameter again on every server connection, with the
+default read when the pool was opened. An "ALTER DATABASE ... SET search_path"
+run later never reached the clients until a RECONNECT, and an empty search_path
+(pg_dump, pg_restore) cut the client. No setting turns this off when Postgres
+reports the parameter (search_path since 18): ignore_startup_parameters only
+applies to the connection request.
+
+PgBouncer 1.26.0 to 1.26.2: https://github.com/pgbouncer/pgbouncer/issues/1663
+Before deleting this file, or if "patch" refuses it on a later version, run
+TestPooler_SearchPathNotTracked (internal/poolersetup): it covers both cases.
+
+--- a/src/varcache.c
++++ b/src/varcache.c
+@@ -101,9 +101,7 @@
+ 		"TimeZone",
+ 		"standard_conforming_strings",
+ 		"application_name",
+-		"default_transaction_read_only",
+ 		"IntervalStyle",
+-		"search_path",
+ 		"scram_iterations",
+ 		"session_authorization",
+ 		NULL

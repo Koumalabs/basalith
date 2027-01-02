@@ -3,6 +3,33 @@
 This format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- **PgBouncer 1.26.2 instead of 1.24.0.** Without a password, anyone who could
+  reach the pooler port could crash or block it, which cuts every app
+  (CVE-2026-6664, CVE-2026-6668, CVE-2026-19888, CVE-2026-145687). With one valid
+  access, a client could run SQL as another user, in another database, in
+  transaction mode (CVE-2026-145683). Every server up to 0.4.0 is concerned. The
+  update recreates the PgBouncer container: connections are refused for a few
+  seconds.
+
+### Changed
+
+- PgBouncer is compiled on the server from its release archive, whose checksum
+  is verified: Alpine does not backport its security fixes. The compiler is
+  removed in the same step; the update takes about a minute longer.
+
+### Fixed
+
+- **Replacing PgBouncer no longer waits for the apps to disconnect.** An update
+  that changes its image, or a new pooler port, refused connections for about
+  10 s: PgBouncer waited for clients that never leave, until Docker killed it.
+  It now ends the transactions in progress, for 3 s at most, then stops. A
+  connection left open through `DIRECT_URL`, or the `session` pool mode, makes
+  it wait for those 3 s.
+
 ## [0.4.0] - 2026-12-26
 
 ### Security

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -175,6 +176,54 @@ func TestPooler_ConfirmationRetriesReload(t *testing.T) {
 	}
 	require.NoError(t, p.AddMigrateAlias(context.Background(), "foo"))
 	require.GreaterOrEqual(t, atomic.LoadInt32(&reloads), int32(3))
+}
+
+// Since 1.25, RELOAD reports a configuration that could not be loaded. It is
+// sent again (projects.ini may be missing for an instant after its rename), and
+// reported only if it lasts.
+func TestPooler_ConfigNotLoadedIsRetried(t *testing.T) {
+	notLoaded := &pgconn.PgError{Severity: "ERROR", Code: "F0000", Message: "RELOAD failed, see logs for additional details"}
+	for name, run := range map[string]func(p *PgBouncerPooler) error{
+		"alias":   func(p *PgBouncerPooler) error { return p.AddMigrateAlias(context.Background(), "bar") },
+		"repoint": func(p *PgBouncerPooler) error { _, err := p.Repoint(context.Background()); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := func(failures int32) (*PgBouncerPooler, *int32) {
+				p, _ := newTestPooler(t, fooLine)
+				p.backendPort = 5433
+				var reloads int32
+				p.reload = func(context.Context) error {
+					if atomic.AddInt32(&reloads, 1) <= failures {
+						return notLoaded
+					}
+					return nil
+				}
+				// PgBouncer keeps its former databases until a RELOAD succeeds.
+				hasAlias, targets := p.hasAlias, p.aliasTargets
+				loaded := func() bool { return atomic.LoadInt32(&reloads) > failures }
+				p.hasAlias = func(ctx context.Context, a string) (bool, error) {
+					if !loaded() {
+						return false, nil
+					}
+					return hasAlias(ctx, a)
+				}
+				p.aliasTargets = func(ctx context.Context) (map[string]aliasTarget, error) {
+					if !loaded() {
+						return nil, nil
+					}
+					return targets(ctx)
+				}
+				return p, &reloads
+			}
+			p, reloads := start(2)
+			require.NoError(t, run(p))
+			assert.Equal(t, int32(3), atomic.LoadInt32(reloads))
+
+			p, _ = start(1 << 30)
+			err := run(p)
+			require.ErrorIs(t, err, notLoaded, "the cause is reported, not an absent alias")
+		})
+	}
 }
 
 func TestPooler_ConfirmationTimeoutNamesAlias(t *testing.T) {

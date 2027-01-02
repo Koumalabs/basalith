@@ -195,6 +195,12 @@ func contentDigest() string {
 // ImageRepo is the name (without tag) of the PgBouncer image built on the server.
 const ImageRepo = "basalith/pgbouncer"
 
+// stopTimeout: how many seconds a stop waits for the transactions in progress
+// (STOPSIGNAL in the Dockerfile). Short, because PgBouncer waits as long for a
+// connection left open through DIRECT_URL, even idle, and every application is
+// cut meanwhile.
+const stopTimeout = "3"
+
 // RunArgs returns the "docker run" arguments of the container. The network is
 // the host's and no port is published: only the host firewall
 // counts. The aliases/ folder is in confDir.
@@ -204,6 +210,7 @@ func RunArgs(tag string, uid, gid int, confDir, tlsDir string) []string {
 		"--network", "host",
 		"--log-driver", "journald",
 		"--ulimit", "nofile=4096:4096",
+		"--stop-timeout", stopTimeout,
 		"--user", strconv.Itoa(uid) + ":" + strconv.Itoa(gid),
 		"--entrypoint", "pgbouncer",
 		"-v", confDir + ":/etc/pgbouncer:ro",

@@ -268,8 +268,12 @@ signed `release.json`. The sequence:
    updates the tag and the digest of the multi-architecture index in
    `internal/pgsetup/container.go`, `deploy/dev/compose.yaml` and the Go files
    that quote the image. For PgBouncer, a request `image-watch/pgbouncer-…`
-   updates the Alpine image (digest) and the exact package version in
-   `deploy/pgbouncer/Dockerfile` (`pgbouncer=1.24.x-rN`, always on 1.24). For
+   updates the Alpine image (digest), the PgBouncer version and the checksum of
+   its archive in `deploy/pgbouncer/Dockerfile` (the latest release, whatever
+   its minor: it is compiled from source, Alpine does not backport the security
+   fixes). If the image no longer builds because a patch of `deploy/pgbouncer`
+   is refused, read the top of the patch: it says why it exists and which test
+   must pass without it. For
    Valkey, a request `image-watch/valkey-…` updates the digest of the pinned
    `valkey/valkey` tag in `internal/cachesetup/image.go` (the tag itself is
    moved by hand). Only one request is open at a time per image; a branch

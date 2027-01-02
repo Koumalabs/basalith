@@ -69,7 +69,7 @@ const (
 //   - the jail sets usedns = no: <HOST> then accepts only IP addresses,
 //     never a host name.
 //
-// Line break in a name: PgBouncer 1.24 does not escape it, it writes each
+// Line break in a name: PgBouncer 1.26 does not escape it, it writes each
 // continuation as a separate log line, preceded by a TAB.
 // fail2ban receives "host id[pid]: " + MESSAGE without trimming it
 // (filtersystemd.formatJournalEntry), so "host id[pid]: \t2026-...". The

@@ -9,9 +9,8 @@
 //	    security release); a number newer than the version is refused;
 //	    with -snapshot (make release-snapshot), it stays empty;
 //	  - postgres is the binary's (pgsetup.Version);
-//	  - pgbouncer is the one the Dockerfile pins ("pgbouncer=X.Y.Z-rN",
-//	    without the Alpine revision; the "pgbouncer~X.Y" fallback on the same
-//	    line is allowed, another minor is refused);
+//	  - pgbouncer is the one the Dockerfile compiles ("ENV
+//	    PGBOUNCER_VERSION=X.Y.Z");
 //	  - the output is read back by release.ParseManifest: what the server
 //	    would refuse is never written.
 //

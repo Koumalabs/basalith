@@ -129,7 +129,7 @@ func PauseAt(ctx context.Context, adminDSN string) (func(context.Context) error,
 	_, perr := conn.Exec(pctx, "PAUSE")
 	cancel()
 	// A pause left by a run killed before its RESUME: this one takes it over.
-	if perr == nil || strings.Contains(perr.Error(), "already suspended/paused") {
+	if perr == nil || alreadyPaused(perr) {
 		// The same connection sends RESUME: a new one could be refused when
 		// the waiting clients fill max_client_conn.
 		return func(ctx context.Context) error {
@@ -158,6 +158,13 @@ func PauseAt(ctx context.Context, adminDSN string) (func(context.Context) error,
 		busy = nil
 	}
 	return nil, &PauseBlocked{Clients: busy}
+}
+
+// alreadyPaused recognizes the refusal of PAUSE by a PgBouncer that is paused:
+// "already paused" since 1.26, "already suspended/paused" before. An update
+// pauses the PgBouncer that is still running, so both must be known.
+func alreadyPaused(err error) bool {
+	return strings.Contains(err.Error(), "already paused") || strings.Contains(err.Error(), "already suspended/paused")
 }
 
 // resumeOn renews the server connections and resumes PgBouncer on conn,

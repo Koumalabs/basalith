@@ -66,7 +66,7 @@ func rawStartupParams(t *testing.T, host string, port int, user, db string, extr
 }
 
 // TestPgBouncer_NewlineInjection guards the defense against names that contain
-// a line break. PgBouncer 1.24 does not escape them: it writes each
+// a line break. PgBouncer 1.26 does not escape them: it writes each
 // continuation on its own line, preceded by a TAB. fail2ban therefore receives
 // "host id[pid]: \t2026-... WARNING C-0x...: ...", which the regex anchored on the
 // year digit refuses. If PgBouncer, Docker or fail2ban changes this

@@ -13,9 +13,12 @@
 #              (internal/testenv, integration tests), with the digest of the
 #              multi-architecture index.
 #   pgbouncer  the Alpine image (same tag, new digest) and the latest PgBouncer
-#              1.24 revision it contains, against deploy/pgbouncer/Dockerfile.
-#              Stays on 1.24: the log format was only measured there
-#              (TestPgBouncer_NewlineInjection).
+#              release, whatever its minor, against deploy/pgbouncer/Dockerfile.
+#              Security fixes only come out on the latest minor. The CI of the
+#              request says whether the log format changed
+#              (TestPgBouncer_NewlineInjection) and whether a patch of
+#              deploy/pgbouncer no longer applies (its first lines say what to
+#              check before deleting or adapting it).
 #
 #   valkey     the digest of the pinned valkey/valkey tag (a rebuilt tag), against
 #              internal/cachesetup/image.go. The tag itself (9.2.2) is moved by
@@ -30,7 +33,8 @@
 #   IMAGE_WATCH_DIGEST             digest of the new Postgres image (tests)
 #   IMAGE_WATCH_ALPINE_DIGEST      digest of the new Alpine image (tests)
 #   IMAGE_WATCH_VALKEY_DIGEST      digest of the new Valkey image (tests)
-#   IMAGE_WATCH_PGBOUNCER          new "X.Y.Z-rN" package version (tests)
+#   IMAGE_WATCH_PGBOUNCER          new "X.Y.Z" PgBouncer version (tests)
+#   IMAGE_WATCH_PGBOUNCER_SHA256   checksum of its archive (tests)
 #   IMAGE_WATCH_BASE               base branch of the request (default: main)
 #   GITHUB_OUTPUT                  receives "<image>=<branch>" if a request is opened
 set -eu
@@ -177,42 +181,58 @@ watch_pgbouncer() {
 	[ -n "$from" ] || die "FROM alpine:<tag>@sha256:... not found in $dockerfile"
 	tag="${from% *}"
 	olddig="${from#* }"
-	oldpkg="$(sed -n 's/.*pgbouncer=\([0-9][0-9.]*-r[0-9][0-9]*\).*/\1/p' "$dockerfile")"
-	[ -n "$oldpkg" ] || die "exact PgBouncer version not found in $dockerfile"
-	line="${oldpkg%.*}" # 1.24.0-r0 -> 1.24
+	old="$(sed -n 's/^ENV PGBOUNCER_VERSION=\([0-9][0-9.]*\)$/\1/p' "$dockerfile")"
+	[ -n "$old" ] || die "ENV PGBOUNCER_VERSION=X.Y.Z not found in $dockerfile"
+	oldsum="$(sed -n 's/^ *sum=\([0-9a-f]\{64\}\);.*/\1/p' "$dockerfile")"
+	[ -n "$oldsum" ] || die "checksum of the PgBouncer archive not found in $dockerfile"
 
 	dig="${IMAGE_WATCH_ALPINE_DIGEST:-}"
 	[ -n "$dig" ] || dig="$(digest "alpine:$tag")"
 	check_digest "$dig"
 
-	pkg="${IMAGE_WATCH_PGBOUNCER:-}"
-	if [ -z "$pkg" ]; then
-		# The versions the candidate Alpine image offers, the newest of the pinned line.
-		pkg="$(docker run --rm "alpine:$tag@$dig" sh -c 'apk update >/dev/null 2>&1 && apk policy pgbouncer' |
-			sed -n "s/^ *\($line\.[0-9][0-9]*-r[0-9][0-9]*\):\$/\1/p" | sort -V | tail -n 1)"
+	new="${IMAGE_WATCH_PGBOUNCER:-}"
+	sum="${IMAGE_WATCH_PGBOUNCER_SHA256:-}"
+	if [ -z "$new" ]; then
+		rel="$(gh api repos/pgbouncer/pgbouncer/releases/latest)" || die "cannot read the PgBouncer releases"
+		new="$(printf '%s' "$rel" | jq -r '.tag_name | ltrimstr("pgbouncer_") | gsub("_"; ".")')"
+		sum="$(printf '%s' "$rel" | jq -r --arg n "pgbouncer-$new.tar.gz" '[.assets[] | select(.name == $n) | .digest // ""] | first // "" | ltrimstr("sha256:")')"
 	fi
-	printf '%s\n' "$pkg" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || die "no PgBouncer $line in alpine:$tag@$dig"
+	printf '%s\n' "$new" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "unreadable PgBouncer version: $new"
+	# Never backwards: a fix of an older minor can be published last.
+	if [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$old" ]; then
+		new="$old"
+		sum="$oldsum"
+	fi
 
-	if [ "$dig" = "$olddig" ] && [ "$pkg" = "$oldpkg" ]; then
-		echo "PgBouncer $oldpkg on alpine:$tag is up to date."
+	if [ "$dig" = "$olddig" ] && [ "$new" = "$old" ]; then
+		echo "PgBouncer $old on alpine:$tag is up to date."
 		return 0
 	fi
-	if [ "$pkg" = "$oldpkg" ]; then
+	if [ "$new" = "$old" ]; then
 		name="alpine-$(printf '%s' "$dig" | cut -c8-19)"
 	else
-		name="$pkg"
+		name="$new"
+		# The two addresses of the Dockerfile must give the same archive.
+		if [ -z "${IMAGE_WATCH_PGBOUNCER_SHA256:-}" ]; then
+			site="$(curl -fsSL --max-time 30 -A basalith-image-watch "https://www.pgbouncer.org/downloads/files/$new/pgbouncer-$new.tar.gz.sha256" | awk '{print $1; exit}')" ||
+				die "cannot read the checksum of PgBouncer $new on pgbouncer.org"
+			[ "$site" = "$sum" ] || die "PgBouncer $new: GitHub and pgbouncer.org give two checksums"
+		fi
+		printf '%s\n' "$sum" | grep -Eq '^[0-9a-f]{64}$' || die "unreadable checksum: $sum"
 	fi
 	branch="image-watch/pgbouncer-$name"
 	already "$branch" && return 0
 
 	replace "$olddig" "$dig" "$dockerfile"
-	replace "pgbouncer=$oldpkg" "pgbouncer=$pkg" "$dockerfile"
+	replace "ENV PGBOUNCER_VERSION=$old" "ENV PGBOUNCER_VERSION=$new" "$dockerfile"
+	replace "$oldsum" "$sum" "$dockerfile"
 	grep -q "$dig" "$dockerfile" || die "$dockerfile did not get the digest"
-	grep -q "pgbouncer=$pkg" "$dockerfile" || die "$dockerfile did not get the package version"
+	grep -qx "ENV PGBOUNCER_VERSION=$new" "$dockerfile" || die "$dockerfile did not get the version"
+	grep -q "sum=$sum;" "$dockerfile" || die "$dockerfile did not get the checksum"
 
-	publish "$branch" "chore(pgbouncer): PgBouncer $pkg on alpine:$tag (image watch)" "Base image \`alpine:$tag\`: \`$olddig\` becomes \`$dig\` (multi-architecture index). PgBouncer package: \`$oldpkg\` becomes \`$pkg\` in \`deploy/pgbouncer/Dockerfile\`.
+	publish "$branch" "chore(pgbouncer): PgBouncer $new on alpine:$tag (image watch)" "Base image \`alpine:$tag\`: \`$olddig\` becomes \`$dig\` (multi-architecture index). PgBouncer: \`$old\` becomes \`$new\` in \`deploy/pgbouncer/Dockerfile\` (changes: https://www.pgbouncer.org/changelog.html).
 
-The same workflow runs the CI on this branch: its result is added as a comment. The next version's \`release.json\` will pick up the package version. If the change fixes a vulnerability, publish a version marked \"security\" (\`docs/release.md\`)."
+The same workflow runs the CI on this branch: its result is added as a comment. If the image does not build because a patch of \`deploy/pgbouncer\` is refused, read the top of the patch: it says why it exists and which test must pass without it. The next version's \`release.json\` will pick up the version. If the change fixes a vulnerability, publish a version marked \"security\" (\`docs/release.md\`)."
 }
 
 watch_valkey() {
